@@ -37,3 +37,6 @@ venv/
 !/data/twitter/
 /data/twitter/*
 !/data/twitter/.gitkeep
+
+# Local research study assets; keep paper/ outside version control.
+/paper/
