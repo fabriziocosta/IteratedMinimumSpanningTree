@@ -1,0 +1,10 @@
+-e ..[preprocessing]
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+datashader>=0.16
+pandas>=2.0
+pillow>=10.0
+networkx>=3.2
+pydot>=2.0
+git+https://github.com/Xfcosta/NSPPK.git

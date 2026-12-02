@@ -13,6 +13,8 @@ text, images, or graph objects and vectorize them before fitting IMSTE.
 Browse the [documentation](https://imste.readthedocs.io/en/latest/) for getting started,
 the estimator API, and feature guides.
 
+For a standalone browser-based dataset explorer, see [`webapp/`](webapp/README.md).
+
 The package has two explicit estimators: `IteratedMinimumSpanningTreeEmbedder`
 learns coordinates for the training rows, while `InductiveIMSTE` also learns
 an MLP that maps new rows into that space.

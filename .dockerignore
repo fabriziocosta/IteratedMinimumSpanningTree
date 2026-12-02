@@ -1,0 +1,14 @@
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+data
+notebooks
+tests
+docs
+paper
+webapp/workspace
+webapp/frontend/node_modules
+webapp/frontend/dist
