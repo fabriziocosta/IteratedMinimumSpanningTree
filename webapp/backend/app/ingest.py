@@ -35,6 +35,9 @@ def parse_upload(
 def _parse_text(filename: str, payload: bytes, text_column: str, id_column: str) -> list[dict[str, Any]]:
     text = payload.decode("utf-8-sig")
     if filename.lower().endswith(".csv"):
+        # Text corpora can contain long documents (20 Newsgroups has some
+        # over 150k characters), beyond csv's 128 KiB default field limit.
+        csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024 * 1024))
         rows = list(csv.DictReader(io.StringIO(text)))
     else:
         value = json.loads(text)

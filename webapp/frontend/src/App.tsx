@@ -3,7 +3,9 @@ import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
-type Run = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; settings: { vectorizer: Record<string, unknown>; estimator: Record<string, unknown> } }
+type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; created_at: string; settings: { vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null } }
+type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
@@ -22,6 +24,12 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   return response.json() as Promise<T>
 }
 
+const CLASS_PALETTE = ['#526fdd', '#e87967', '#47a88e', '#e9aa48', '#8f72c8', '#4c9ab8', '#c26496', '#8b9d49', '#d78043', '#6873aa', '#63a67a', '#ba6d64', '#a68a48', '#6277a2', '#9a6d9f', '#477d72', '#cb9569', '#737f87', '#af5869', '#64845b']
+const PARAMETER_LABELS: Record<string, string> = {
+  label_strength: 'classification_target_strength',
+  target_strength: 'regression_target_strength',
+}
+
 function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
   cache.delete(key)
   cache.set(key, value)
@@ -34,17 +42,62 @@ function fileKind(modality: string) {
   return '.csv,.json'
 }
 
+function conventionalLabelColumn(columns: string[]) {
+  const normalized = (column: string) => column.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const names = new Map(columns.map((column) => [normalized(column), column]))
+  for (const name of ['label', 'labels', 'class', 'classes', 'target', 'category', 'categories', 'groundtruth', 'gt', 'digit', 'y']) {
+    if (names.has(name)) return names.get(name)!
+  }
+  return columns.find((column) => /^(label|class|target|category)/.test(normalized(column))) || ''
+}
+
+function formatDuration(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds))
+  if (total < 60) return `${total}s`
+  return `${Math.floor(total / 60)}m ${total % 60}s`
+}
+
+function hexCellStyle(row: number, col: number, diameter: number): React.CSSProperties {
+  const radius = Math.floor(diameter / 2)
+  const validCols = Array.from({ length: diameter }, (_, index) => index)
+    .filter((candidate) => Math.abs((candidate - radius) + (row - radius)) <= radius)
+  const cellUnit = 100 / diameter
+  const positionInRow = validCols.indexOf(col)
+  const rowStart = ((diameter - validCols.length) / 2) * cellUnit
+  const left = rowStart + positionInRow * cellUnit
+  return {
+    position: 'absolute',
+    left: `calc(${left}% + 1.5px)`,
+    top: `calc(${row * cellUnit}% + 1.5px)`,
+    width: `calc(${cellUnit}% - 3px)`,
+    height: `calc(${cellUnit}% - 3px)`,
+  }
+}
+
 function App() {
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [datasetId, setDatasetId] = useState('')
   const dataset = datasets.find((entry) => entry.id === datasetId)
   const [runs, setRuns] = useState<Run[]>([])
   const [runId, setRunId] = useState('')
+  const [startMode, setStartMode] = useState<'pipeline' | 'existing'>('pipeline')
+  const [preprocess, setPreprocess] = useState<Preprocess | null>(null)
+  const [preprocessing, setPreprocessing] = useState(false)
+  const [restoringPipelineConfiguration, setRestoringPipelineConfiguration] = useState(false)
   const run = runs.find((entry) => entry.id === runId)
   const [parameters, setParameters] = useState<Parameter[]>([])
   const [estimator, setEstimator] = useState<Record<string, unknown>>({})
   const [vectorizer, setVectorizer] = useState<Record<string, unknown>>({})
   const [targetColumn, setTargetColumn] = useState('')
+  const [targetCategories, setTargetCategories] = useState<string[]>([])
+  const [showTargetLabels, setShowTargetLabels] = useState(false)
+  const [colorColumn, setColorColumn] = useState('')
+  const [categoryValues, setCategoryValues] = useState<string[]>([])
+  const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null)
+  const [showDatasetStats, setShowDatasetStats] = useState(false)
+  const [hiddenCategories, setHiddenCategories] = useState<string[]>([])
+  const [isolatedCategory, setIsolatedCategory] = useState<string | null>(null)
+  const [rendererMode, setRendererMode] = useState<'auto' | 'datashader' | 'plotly'>('auto')
   const [modality, setModality] = useState<'text' | 'image' | 'graph'>('text')
   const [textColumn, setTextColumn] = useState('text')
   const [idColumn, setIdColumn] = useState('id')
@@ -53,10 +106,13 @@ function App() {
   const [fitting, setFitting] = useState(false)
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState('')
+  const [selectedPoint, setSelectedPoint] = useState<{ x: number; y: number } | null>(null)
   const [detail, setDetail] = useState<Item | null>(null)
+  const [imageNaturalSize, setImageNaturalSize] = useState(false)
   const [graphLayout, setGraphLayout] = useState('kamada_kawai')
   const [availableGraphLayouts, setAvailableGraphLayouts] = useState<string[]>(['kamada_kawai'])
-  const [gridSize, setGridSize] = useState(5)
+  const [imsteVersion, setImsteVersion] = useState('')
+  const [gridSize, setGridSize] = useState(7)
   const [gridShape, setGridShape] = useState<'square' | 'hex'>('square')
   const [neighbors, setNeighbors] = useState<Point[]>([])
   const [sourcePreviews, setSourcePreviews] = useState<Record<string, Item>>({})
@@ -66,12 +122,28 @@ function App() {
   const [rasterUrl, setRasterUrl] = useState('')
   const [pickedCount, setPickedCount] = useState(0)
   const [loading, setLoading] = useState(false)
-  const [showSettings, setShowSettings] = useState(false)
+  const [clockNow, setClockNow] = useState(Date.now())
+  const [detailOpen, setDetailOpen] = useState(false)
   const plotRef = useRef<HTMLDivElement | null>(null)
   const refreshTimer = useRef<number | undefined>(undefined)
+  const runLoadSequence = useRef(0)
+  const configurationRestoreSequence = useRef(0)
+  const restoredPipelineDataset = useRef('')
   const previewCache = useRef(new Map<string, Item>())
   const detailCache = useRef(new Map<string, Item>())
   const neighborsCache = useRef(new Map<string, NeighborResponse>())
+
+  useEffect(() => {
+    setDetailOpen(false)
+  }, [datasetId, runId, startMode])
+
+  useEffect(() => {
+    setShowDatasetStats(false)
+  }, [datasetId])
+
+  useEffect(() => {
+    setImageNaturalSize(false)
+  }, [detail?.id])
 
   const loadDatasets = useCallback(async () => {
     try { setDatasets(await api<Dataset[]>('/api/datasets')) } catch (e) { setError((e as Error).message) }
@@ -79,6 +151,7 @@ function App() {
 
   useEffect(() => {
     void loadDatasets()
+    api<{ imste_version: string }>('/api/health').then((result) => setImsteVersion(result.imste_version)).catch(() => {})
     api<Parameter[]>('/api/estimator-parameters').then((items) => {
       setParameters(items)
       setEstimator(Object.fromEntries(items.map((item) => [item.name, item.default])))
@@ -90,18 +163,132 @@ function App() {
   }, [])
 
   const loadRuns = useCallback(async (id: string) => {
+    const requestSequence = ++runLoadSequence.current
     if (!id) { setRuns([]); setRunId(''); return }
     try {
       const items = await api<Run[]>(`/api/datasets/${id}/runs`)
+      if (requestSequence !== runLoadSequence.current) return
       setRuns(items)
       if (!items.some((item) => item.id === runId)) setRunId(items.find((item) => item.status === 'succeeded')?.id || items[0]?.id || '')
     } catch (e) { setError((e as Error).message) }
   }, [runId])
 
+  const runName = (entry: Run) => entry.name || `${dataset?.name || 'Dataset'} · ${new Date(entry.created_at).toLocaleString()}`
+
+  const restoreRunConfiguration = useCallback(async (entry: Run | undefined) => {
+    if (!entry) return
+    const sequence = ++configurationRestoreSequence.current
+    setRestoringPipelineConfiguration(true)
+    setVectorizer(entry.settings.vectorizer || {})
+    setEstimator(entry.settings.estimator || {})
+    setTargetColumn(entry.settings.target_column || '')
+    if (!entry.settings.preprocess_id) { setPreprocess(null); setRestoringPipelineConfiguration(false); return }
+    try {
+      const cached = await api<Preprocess>(`/api/preprocesses/${entry.settings.preprocess_id}`)
+      if (sequence !== configurationRestoreSequence.current) return
+      if (cached.status === 'succeeded' && cached.dataset_id === entry.dataset_id) setPreprocess(cached)
+      else setPreprocess(null)
+    } catch (e) { if (sequence === configurationRestoreSequence.current) { setPreprocess(null); setError((e as Error).message) } }
+    finally { if (sequence === configurationRestoreSequence.current) setRestoringPipelineConfiguration(false) }
+  }, [])
+
+  const deleteEmbedding = async () => {
+    if (!run || !window.confirm(`Delete the saved embedding “${runName(run)}”? This cannot be undone.`)) return
+    try {
+      await api<{ deleted: boolean }>(`/api/runs/${run.id}`, { method: 'DELETE' })
+      const remaining = runs.filter((entry) => entry.id !== run.id)
+      setRuns(remaining)
+      setRunId(remaining.find((entry) => entry.status === 'succeeded')?.id || '')
+      setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
+    } catch (e) { setError((e as Error).message) }
+  }
+
+  const deleteDataset = async () => {
+    if (!dataset || !window.confirm(`Delete “${dataset.name}” and all of its saved embeddings and cached preprocessing? This cannot be undone.`)) return
+    try {
+      await api<{ deleted: boolean }>(`/api/datasets/${dataset.id}`, { method: 'DELETE' })
+      setDatasets((all) => all.filter((entry) => entry.id !== dataset.id))
+      runLoadSequence.current += 1
+      setDatasetId(''); setRuns([]); setRunId(''); setPreprocess(null)
+      setSelectedId(''); setSelectedPoint(null); setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({})
+      setView(null); setViewBounds(null); setRasterUrl(''); setPickedCount(0); setCategoryValues([])
+      setColorColumn(''); setTargetColumn(''); setVectorizer({}); setDetailOpen(false); setError('')
+      previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
+    } catch (e) { setError((e as Error).message) }
+  }
+
   useEffect(() => { void loadRuns(datasetId) }, [datasetId, loadRuns])
 
   useEffect(() => {
-    if (!run || !['queued', 'running'].includes(run.status)) return
+    if (startMode !== 'pipeline' || !dataset || restoredPipelineDataset.current === dataset.id) return
+    let live = true
+    const sequence = ++configurationRestoreSequence.current
+    setRestoringPipelineConfiguration(true)
+    api<Run[]>(`/api/datasets/${dataset.id}/runs`).then(async (history) => {
+      if (!live || sequence !== configurationRestoreSequence.current) return
+      restoredPipelineDataset.current = dataset.id
+      const previous = history.find((entry) => entry.status === 'succeeded' && entry.settings.preprocess_id)
+        || history.find((entry) => entry.status === 'succeeded')
+      if (previous) {
+        setRuns(history)
+        setRunId(previous.id)
+        await restoreRunConfiguration(previous)
+      }
+      if (live) setRestoringPipelineConfiguration(false)
+    }).catch((e) => {
+      if (live && sequence === configurationRestoreSequence.current) { setError((e as Error).message); setRestoringPipelineConfiguration(false) }
+    })
+    return () => { live = false; setRestoringPipelineConfiguration(false) }
+  }, [dataset?.id, startMode, restoreRunConfiguration])
+
+  useEffect(() => {
+    if (!dataset || !colorColumn) { setCategoryValues([]); return }
+    let live = true
+    api<{ categories: string[] }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(colorColumn)}`)
+      .then((result) => { if (live) setCategoryValues(result.categories) })
+      .catch((e) => { if (live) { setCategoryValues([]); setError((e as Error).message) } })
+    return () => { live = false }
+  }, [dataset?.id, colorColumn])
+
+  useEffect(() => {
+    if (!dataset || !targetColumn || !dataset.metadata_columns.includes(targetColumn)) { setTargetCategories([]); return }
+    let live = true
+    api<{ categories: string[] }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(targetColumn)}`)
+      .then((result) => { if (live) setTargetCategories(result.categories) })
+      .catch(() => { if (live) setTargetCategories([]) })
+    return () => { live = false }
+  }, [dataset?.id, targetColumn])
+
+  useEffect(() => {
+    if (!dataset || !colorColumn || !dataset.metadata_columns.includes(colorColumn)) { setDatasetSummary(null); return }
+    let live = true
+    setDatasetSummary(null)
+    api<DatasetSummary>(`/api/datasets/${dataset.id}/summary?column=${encodeURIComponent(colorColumn)}`)
+      .then((summary) => { if (live) setDatasetSummary(summary) })
+      .catch((e) => { if (live) { setDatasetSummary(null); setError((e as Error).message) } })
+    return () => { live = false }
+  }, [dataset?.id, colorColumn])
+
+  useEffect(() => {
+    setHiddenCategories([])
+    setIsolatedCategory(null)
+  }, [dataset?.id, colorColumn])
+
+  const isCategoryVisible = (category: string) => !hiddenCategories.includes(category)
+    && (isolatedCategory === null || isolatedCategory === category)
+  const toggleCategory = (category: string) => {
+    setIsolatedCategory(null)
+    setHiddenCategories((current) => current.includes(category)
+      ? current.filter((item) => item !== category)
+      : [...current, category])
+  }
+  const isolateCategory = (category: string) => {
+    setHiddenCategories([])
+    setIsolatedCategory((current) => current === category ? null : category)
+  }
+
+  useEffect(() => {
+    if (!run || !['queued', 'running', 'stopping'].includes(run.status)) return
     const timer = window.setInterval(async () => {
       try {
         const latest = await api<Run>(`/api/runs/${run.id}`)
@@ -110,6 +297,27 @@ function App() {
     }, 1200)
     return () => window.clearInterval(timer)
   }, [run?.id, run?.status])
+
+  useEffect(() => {
+    if (!preprocess || !['queued', 'running', 'stopping'].includes(preprocess.status)) return
+    const timer = window.setInterval(async () => {
+      try { setPreprocess(await api<Preprocess>(`/api/preprocesses/${preprocess.id}`)) }
+      catch (e) { setError((e as Error).message) }
+    }, 1200)
+    return () => window.clearInterval(timer)
+  }, [preprocess?.id, preprocess?.status])
+
+  useEffect(() => {
+    if (!run || !['queued', 'running', 'paused', 'stopping'].includes(run.status)) return
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [run?.id, run?.status])
+
+  useEffect(() => {
+    if (!preprocess || !['queued', 'running', 'paused', 'stopping'].includes(preprocess.status)) return
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [preprocess?.id, preprocess?.status])
 
   const uploadDataset = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -120,24 +328,66 @@ function App() {
       body.append('text_column', textColumn); body.append('id_column', idColumn)
       const created = await api<Dataset>('/api/datasets', { method: 'POST', body })
       const next = await api<Dataset[]>('/api/datasets')
-      setDatasets(next); setDatasetId(created.id); setSelectedId(''); setUpload(null)
+      const labelColumn = conventionalLabelColumn(created.metadata_columns)
+      setDatasets(next); setDatasetId(created.id); setSelectedId(''); setSelectedPoint(null); setUpload(null)
+      setColorColumn(labelColumn); setTargetColumn(labelColumn)
     } catch (e) { setError((e as Error).message) } finally { setUploading(false) }
   }
 
   const startFit = async () => {
-    if (!dataset) return
+    if (!dataset || preprocess?.status !== 'succeeded' || !preprocessMatches) return
     setError(''); setFitting(true)
+    const defaultImageMethod = 'none'
+    const imageMethod = String(vectorizer.method || defaultImageMethod)
     const vectorizerOptions = dataset.modality === 'graph'
       ? { radius: 2, distance: 3, nbits: 12, parallel: false, ...vectorizer }
-      : { model_name: 'google/embeddinggemma-2', batch_size: 32, device: 'auto', ...vectorizer }
+      : dataset.modality === 'image'
+        ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
+        : { model_name: 'google/embeddinggemma-2', batch_size: 32, device: 'auto', ...vectorizer }
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator, target_column: targetColumn || null }),
+        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator, target_column: targetColumn || null, preprocess_id: preprocess.id }),
       })
-      setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setViewBounds(null); setNeighborCenter(null)
+      setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
       setTimeout(() => { void loadRuns(dataset.id) }, 400)
     } catch (e) { setError((e as Error).message) } finally { setFitting(false) }
+  }
+
+  const vectorizerSettings = () => {
+    if (!dataset) return {}
+    const defaultImageMethod = 'none'
+    const imageMethod = String(vectorizer.method || defaultImageMethod)
+    return dataset.modality === 'graph'
+      ? { radius: 2, distance: 3, nbits: 12, parallel: false, ...vectorizer }
+      : dataset.modality === 'image'
+        ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
+        : { model_name: 'google/embeddinggemma-2', batch_size: 32, device: 'auto', ...vectorizer }
+  }
+  const preprocessMatches = !!dataset && !!preprocess && preprocess.dataset_id === dataset.id
+    && JSON.stringify(Object.fromEntries(Object.entries(preprocess.settings).sort(([a], [b]) => a.localeCompare(b))))
+      === JSON.stringify(Object.fromEntries(Object.entries(vectorizerSettings()).sort(([a], [b]) => a.localeCompare(b))))
+  const startPreprocess = async () => {
+    if (!dataset) return
+    setError(''); setPreprocessing(true)
+    try {
+      const created = await api<Preprocess>(`/api/datasets/${dataset.id}/preprocess`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vectorizer: vectorizerSettings() }) })
+      setPreprocess(created)
+    } catch (e) { setError((e as Error).message) } finally { setPreprocessing(false) }
+  }
+
+  const controlPreprocess = async (action: 'pause' | 'resume' | 'stop') => {
+    if (!preprocess) return
+    try { setPreprocess(await api<Preprocess>(`/api/preprocesses/${preprocess.id}/${action}`, { method: 'POST' })) }
+    catch (e) { setError((e as Error).message) }
+  }
+
+  const controlRun = async (action: 'pause' | 'resume' | 'stop') => {
+    if (!run) return
+    try {
+      const updated = await api<Run>(`/api/runs/${run.id}/${action}`, { method: 'POST' })
+      setRuns((all) => all.map((item) => item.id === updated.id ? updated : item))
+    } catch (e) { setError((e as Error).message) }
   }
 
   useEffect(() => {
@@ -146,12 +396,18 @@ function App() {
     setLoading(true)
     const params = new URLSearchParams()
     if (viewBounds) Object.entries(viewBounds).forEach(([key, value]) => params.set(key, String(value)))
+    params.set('limit', rendererMode === 'plotly' ? '1000000' : '10000')
     api<View>(`/api/runs/${run.id}/view?${params}`)
       .then(async (result) => {
         if (!live) return
         setView(result); setPickedCount(result.visible_count)
-        if (result.visible_count > 10_000 && viewBounds) {
-          const rasterParams = new URLSearchParams(Object.entries({ ...viewBounds, width: '1100', height: '760' }).map(([key, value]) => [key, String(value)]))
+        const useDatashader = rendererMode === 'datashader' || (rendererMode === 'auto' && result.visible_count > 10_000)
+        if (useDatashader && viewBounds) {
+          const rasterOptions: Record<string, string | number> = { ...viewBounds, width: 1100, height: 760 }
+          if (colorColumn) rasterOptions.color_column = colorColumn
+          const hidden = isolatedCategory === null ? hiddenCategories : categoryValues.filter((category) => category !== isolatedCategory)
+          if (hidden.length) rasterOptions.hidden_categories = JSON.stringify(hidden)
+          const rasterParams = new URLSearchParams(Object.entries(rasterOptions).map(([key, value]) => [key, String(value)]))
           setRasterUrl(`/api/runs/${run.id}/raster.png?${rasterParams}`)
         } else setRasterUrl('')
         if (!viewBounds) setViewBounds(result.bounds)
@@ -159,7 +415,7 @@ function App() {
       .catch((e) => setError(e.message))
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [run?.id, run?.status, viewBounds])
+  }, [run?.id, run?.status, viewBounds, colorColumn, rendererMode, hiddenCategories, isolatedCategory, categoryValues])
 
   useEffect(() => {
     if (!run || !dataset || !selectedId || run.status !== 'succeeded') { setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({}); return }
@@ -181,7 +437,9 @@ function App() {
         return local
       })
     Promise.all([itemPromise, neighborPromise]).then(([item, local]) => {
-      const visibleNeighbors = local.neighbors.slice(0, gridSize * gridSize - 1)
+      const radius = Math.floor(gridSize / 2)
+      const capacity = gridShape === 'hex' ? 3 * radius * (radius + 1) : gridSize * gridSize - 1
+      const visibleNeighbors = local.neighbors.slice(0, capacity)
       const previewIds = visibleNeighbors.map((neighbor) => neighbor.id)
       const missingIds = previewIds.filter((id) => !previewCache.current.has(`${dataset.id}|${id}`))
       const previewPromise = missingIds.length ? api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
@@ -201,48 +459,59 @@ function App() {
       })
     }).catch((e) => setError((e as Error).message))
     return () => { live = false }
-  }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, graphLayout])
+  }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape, graphLayout])
 
   const plotData = useMemo<Data[]>(() => {
-    if (rasterUrl) return neighborCenter ? [{
-      type: 'scattergl', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
-      marker: { size: 13, color: '#e87967', line: { color: '#fff', width: 2 } },
-      hoverinfo: 'skip', name: 'Selected item',
-    } as Data] : []
-    if (!view?.points) return []
-    const points = view.points
-    const traces: Data[] = [{
+    const points = view?.points || []
+    const categories = colorColumn ? categoryValues : []
+    const classTraces: Data[] = colorColumn && categories.length > 0 && categories.length <= CLASS_PALETTE.length ? categories.map((category, index) => {
+      const group = rasterUrl ? [] : points.filter((point) => String(point.metadata?.[colorColumn] ?? '') === category)
+      return {
+        type: 'scattergl', mode: 'markers', x: group.map((point) => point.x), y: group.map((point) => point.y),
+        customdata: group.map((point) => point.id), marker: { size: points.length > 3000 ? 5 : 8, color: CLASS_PALETTE[index], opacity: 0.92 },
+        visible: isCategoryVisible(category),
+        hovertemplate: `${colorColumn}: ${category}<br>ID: %{customdata}<extra></extra>`, name: category, showlegend: false,
+      } as Data
+    }) : []
+    const traces: Data[] = rasterUrl ? [...classTraces] : classTraces.length ? classTraces : points.length ? [{
       type: 'scattergl', mode: 'markers',
       x: points.map((point) => point.x), y: points.map((point) => point.y),
       customdata: points.map((point) => point.id),
-      marker: { size: points.length > 3000 ? 4 : 7, color: '#5273a4', opacity: 0.68 },
-      hovertemplate: 'ID: %{customdata}<extra></extra>',
-      name: 'Items',
-    } as Data]
+      marker: { size: points.length > 3000 ? 5 : 8, color: '#315486', opacity: 0.9 },
+      hovertemplate: 'ID: %{customdata}<extra></extra>', name: 'Items',
+    } as Data] : []
     if (neighborCenter) traces.push({ type: 'scattergl', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], marker: { size: 13, color: '#e87967', line: { color: '#fff', width: 2 } }, hoverinfo: 'skip', name: 'Selected item' } as Data)
     return traces
-  }, [view, rasterUrl, neighborCenter])
+  }, [view, rasterUrl, neighborCenter, colorColumn, categoryValues, hiddenCategories, isolatedCategory])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}
     const b = viewBounds || view.bounds
     return {
       autosize: true, showlegend: false, dragmode: 'pan',
-      margin: { l: 42, r: 16, t: 16, b: 38 },
-      paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: '#fbfcfe',
-      xaxis: { range: [b.xmin, b.xmax], showgrid: true, gridcolor: '#edf0f5', zeroline: false, title: { text: 'IMSTE 1', font: { size: 11 } } },
-      yaxis: { range: [b.ymin, b.ymax], showgrid: true, gridcolor: '#edf0f5', zeroline: false, scaleanchor: 'x', scaleratio: 1, title: { text: 'IMSTE 2', font: { size: 11 } } },
+      margin: { l: 0, r: 0, t: 0, b: 0 },
+      paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+      xaxis: { range: [b.xmin, b.xmax], visible: false, showgrid: false, zeroline: false },
+      yaxis: { range: [b.ymin, b.ymax], visible: false, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1 },
       images: rasterUrl ? [{ source: rasterUrl, xref: 'x', yref: 'y', x: b.xmin, y: b.ymax, sizex: b.xmax - b.xmin, sizey: b.ymax - b.ymin, sizing: 'stretch', opacity: 1, layer: 'below' }] : [],
       shapes: [],
     }
-  }, [view, viewBounds, rasterUrl, selectedId, detail])
+  }, [view, viewBounds, rasterUrl, selectedId, detail, colorColumn, categoryValues])
 
   const refreshViewport = (event: Record<string, unknown>) => {
     const left = event['xaxis.range[0]']; const right = event['xaxis.range[1]']
     const bottom = event['yaxis.range[0]']; const top = event['yaxis.range[1]']
     if ([left, right, bottom, top].every((value) => typeof value === 'number')) {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current)
-      refreshTimer.current = window.setTimeout(() => setViewBounds({ xmin: left as number, xmax: right as number, ymin: bottom as number, ymax: top as number }), 250)
+      const next = { xmin: left as number, xmax: right as number, ymin: bottom as number, ymax: top as number }
+      const old = viewBounds || view?.bounds
+      const zoomingIn = old && (next.xmax - next.xmin < old.xmax - old.xmin || next.ymax - next.ymin < old.ymax - old.ymin)
+      if (zoomingIn && selectedPoint) {
+        const width = next.xmax - next.xmin; const height = next.ymax - next.ymin
+        next.xmin = selectedPoint.x - width / 2; next.xmax = selectedPoint.x + width / 2
+        next.ymin = selectedPoint.y - height / 2; next.ymax = selectedPoint.y + height / 2
+      }
+      refreshTimer.current = window.setTimeout(() => setViewBounds(next), 250)
     }
   }
 
@@ -259,7 +528,7 @@ function App() {
       const x = full.xaxis.p2d(px); const y = full.yaxis.p2d(py)
       const span = Math.max(Math.abs((viewBounds?.xmax || 1) - (viewBounds?.xmin || 0)), Math.abs((viewBounds?.ymax || 1) - (viewBounds?.ymin || 0)))
       const maxDistance = Math.max(span * 0.025, 1e-8)
-      api<{ id: string }>(`/api/runs/${run.id}/pick?x=${x}&y=${y}&max_distance=${maxDistance}`).then((picked) => setSelectedId(picked.id)).catch(() => {})
+      api<{ id: string; x: number; y: number }>(`/api/runs/${run.id}/pick?x=${x}&y=${y}&max_distance=${maxDistance}`).then((picked) => { setSelectedId(picked.id); setSelectedPoint(picked); setDetailOpen(false) }).catch(() => {})
     }
     root.addEventListener('click', handleMapClick)
     return () => root.removeEventListener('click', handleMapClick)
@@ -269,6 +538,8 @@ function App() {
     const half = Math.floor(gridSize / 2)
     const cells: Cell[] = []
     for (let row = 0; row < gridSize; row++) for (let col = 0; col < gridSize; col++) {
+      const q = col - half; const r = row - half
+      if (gridShape === 'hex' && Math.abs(q + r) > half) continue
       if (row === half && col === half) cells.push({ row, col, center: true })
       else cells.push({ row, col })
     }
@@ -283,17 +554,19 @@ function App() {
       let best: Cell | undefined; let bestScore = Infinity
       for (const cell of available) {
         if (placed.has(`${cell.row}-${cell.col}`)) continue
-        const dx = cell.col - half; const dy = half - cell.row
+        const q = cell.col - half; const r = cell.row - half
+        const dx = gridShape === 'hex' ? Math.sqrt(3) * (q + r / 2) : q
+        const dy = gridShape === 'hex' ? -1.5 * r : -r
         const cellAngle = Math.atan2(dy, dx)
         let angleDiff = Math.abs(angle - cellAngle); angleDiff = Math.min(angleDiff, Math.PI * 2 - angleDiff)
-        const cellRadius = Math.hypot(dx, dy) / Math.hypot(half, half)
+        const cellRadius = Math.hypot(dx, dy) / (gridShape === 'hex' ? Math.max(Math.sqrt(3) * half, 1) : Math.hypot(half, half))
         const score = angleDiff + Math.abs(radius - cellRadius) * 0.65
         if (score < bestScore) { best = cell; bestScore = score }
       }
       if (best) placed.set(`${best.row}-${best.col}`, point)
     }
     return cells.map((cell) => cell.center ? cell : { ...cell, point: placed.get(`${cell.row}-${cell.col}`) })
-  }, [gridSize, selectedId, neighbors, view, neighborCenter])
+  }, [gridSize, gridShape, selectedId, neighbors, view, neighborCenter])
 
   const renderGraph = () => {
     const graph = detail?.graph_view
@@ -308,54 +581,120 @@ function App() {
     </svg>
   }
 
-  const busy = run && ['queued', 'running'].includes(run.status)
+  const busy = run && ['queued', 'running', 'paused', 'stopping'].includes(run.status)
+  const elapsedSeconds = run ? (clockNow - Date.parse(run.created_at)) / 1000 : 0
+  const etaSeconds = run && run.progress > 0.05 ? elapsedSeconds * (1 / run.progress - 1) : null
+  const imageUsesPixels = dataset?.modality === 'image' && (vectorizer.method === 'none' || vectorizer.method === 'pixels' || (!vectorizer.method && dataset.name.toLowerCase().includes('mnist')))
   return <main className="app-shell">
     <header className="topbar">
-      <div className="brand-mark">i</div>
-      <div><div className="brand-title">IMSTE <span>Explorer</span></div><div className="brand-subtitle">Map a dataset. Find its neighborhoods.</div></div>
-      <div className="topbar-right"><span className="server-pill"><i /> Local workspace</span><button className="quiet-button" onClick={() => setShowSettings((value) => !value)}>{showSettings ? 'Hide fit settings' : 'Fit settings'}</button></div>
+      <div className="brand-lockup"><div className="brand-title">IMSTE <span>Explorer</span></div>{imsteVersion && <span className="brand-version">v{imsteVersion}</span>}</div>
     </header>
 
-    <section className="workspace-bar">
-      <div className="dataset-select"><label htmlFor="dataset-select">DATASET</label><select id="dataset-select" value={datasetId} onChange={(e) => { setDatasetId(e.target.value); setSelectedId(''); setViewBounds(null); setNeighborCenter(null); setTargetColumn('') }}><option value="">Choose a dataset</option>{datasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()} {item.modality}</option>)}</select></div>
+    <section className="start-choice pipeline-step">
+      <div className="start-choice-top"><div><h2>Start with an existing embedding or build a new one</h2><p>Completed embeddings remain available while you create new versions.</p></div>
+      <div className="start-choice-buttons"><button className={startMode === 'pipeline' ? 'active' : ''} onClick={() => { setStartMode('pipeline') }}>New</button><button className={startMode === 'existing' ? 'active' : ''} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}>Load</button></div>
+      </div>
+      {startMode === 'existing' && <div className="start-existing-controls">
+        <label className="field"><span>Dataset</span><select value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); setDatasetId(e.target.value); if (selectedDataset) { setModality(selectedDataset.modality); const label = conventionalLabelColumn(selectedDataset.metadata_columns); setColorColumn(label); setTargetColumn(label) } setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
+        {dataset && <label className="field"><span>Completed embedding</span><select value={run?.status === 'succeeded' ? runId : ''} onChange={(e) => { setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null) }}><option value="">Choose an embedding</option>{runs.filter((entry) => entry.status === 'succeeded').map((entry) => <option key={entry.id} value={entry.id}>{runName(entry)}</option>)}</select></label>}
+        {dataset && <button className="delete-button" onClick={() => void deleteDataset()}>Delete dataset</button>}
+        {run?.status === 'succeeded' && <button className="delete-button" onClick={() => void deleteEmbedding()}>Delete embedding</button>}
+        {dataset && datasetSummary && <div className="existing-dataset-breakdown">
+          <button className="dataset-stats-toggle" type="button" aria-expanded={showDatasetStats} onClick={() => setShowDatasetStats((open) => !open)}><span>Data and label statistics</span><span className="dataset-stats-chevron" aria-hidden="true">{showDatasetStats ? '−' : '+'}</span></button>
+          {showDatasetStats && <div className="dataset-stats-content">
+            <div className="dataset-breakdown-heading"><strong>{datasetSummary.total.toLocaleString()} data points</strong><span><b>{datasetSummary.class_column}</b> → <b>{datasetSummary.name_column || datasetSummary.class_column}</b> · {datasetSummary.classes.length} classes</span></div>
+            <div className="dataset-class-list">{datasetSummary.classes.map((item, index) => <div className="dataset-class-row" key={item.value} title={`${item.value} → ${item.name}: ${item.count.toLocaleString()} items`}>
+              <i style={{ backgroundColor: CLASS_PALETTE[index % CLASS_PALETTE.length] }} />
+              <code>{item.value}</code><span className="dataset-class-arrow" aria-hidden="true">→</span><span className="dataset-class-name">{item.name}</span>
+              <b>{item.count.toLocaleString()}</b>
+            </div>)}</div>
+          </div>}
+        </div>}
+        {!dataset && <p className="start-hint">Choose a dataset to see its completed embeddings.</p>}
+        {dataset && !runs.some((entry) => entry.status === 'succeeded') && <p className="start-hint">This dataset has no completed embedding yet. Switch to “New” to create one.</p>}
+      </div>}
+    </section>
+
+    {startMode === 'pipeline' && <div className="pipeline-setup-row">
+    <section className="pipeline-step setup-step">
+      <div className="pipeline-step-title"><span>1</span><div><h2>Select data type</h2><p>Choose the kind of source items to explore.</p></div></div>
+      <div className="pipeline-data-type-control"><label className="field"><span>Data type</span><select value={modality} onChange={(e) => { setModality(e.target.value as typeof modality); setDatasetId(''); setVectorizer({}); setPreprocess(null); setRunId(''); setRuns([]); setSelectedId(''); setSelectedPoint(null) }} aria-label="Data type"><option value="image">Images</option><option value="text">Text</option><option value="graph">Graphs</option></select></label></div>
+    </section>
+
+    <section className="pipeline-step setup-step">
+      <div className="pipeline-step-title"><span>2</span><div><h2>Choose preprocessing</h2><p>{modality === 'image' ? 'Use raw pixel values or EmbeddingGemma 2 image vectors.' : modality === 'text' ? 'Create text vectors with EmbeddingGemma 2.' : 'Create graph feature vectors from graph structure.'}</p></div></div>
+      <div className="pipeline-preprocess-fields">
+        {modality === 'image' ? <>
+          <Field label="Image representation" value={vectorizer.method ?? 'none'} onChange={(value) => { setVectorizer((v) => ({ ...v, method: value })) }} kind="choice" choices={['none', 'embeddinggemma']} />
+          {(vectorizer.method === 'none' || vectorizer.method === 'pixels' || (!vectorizer.method && dataset?.name.toLowerCase().includes('mnist'))) && <><Field label="Pixel canvas size" value={vectorizer.pixel_size ?? 28} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_size: value })) }} kind="choice" choices={['28', '56']} /><Field label="Pixel channels" value={vectorizer.pixel_color ?? 'grayscale'} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_color: value })) }} kind="choice" choices={['grayscale', 'rgb']} /></>}
+          {vectorizer.method === 'embeddinggemma' && <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /></>}
+        </> : modality === 'text' ? <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /><Field label="Max tokens" value={vectorizer.max_seq_length ?? 2048} onChange={(value) => { setVectorizer((v) => ({ ...v, max_seq_length: value })) }} kind="number" /></> : <><Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => { setVectorizer((v) => ({ ...v, radius: value })) }} kind="number" /><Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => { setVectorizer((v) => ({ ...v, distance: value })) }} kind="number" /><Field label="Bits" value={vectorizer.nbits ?? 12} onChange={(value) => { setVectorizer((v) => ({ ...v, nbits: value })) }} kind="number" /><Field label="Parallel" value={vectorizer.parallel ?? false} onChange={(value) => { setVectorizer((v) => ({ ...v, parallel: value })) }} kind="boolean" /></>}
+      </div>
+    </section>
+
+    <section className={`workspace-bar pipeline-step setup-step ${dataset ? 'has-dataset' : ''}`}>
+      <div className="pipeline-step-title pipeline-inline-title"><span>3</span><div><h2>Choose or import a dataset</h2><p>{dataset ? `${dataset.name} · ${dataset.item_count.toLocaleString()} items` : 'Load records from the local file system.'}</p></div></div>
+      <div className="dataset-select"><label htmlFor="dataset-select">DATASET</label><select id="dataset-select" value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); const labelColumn = conventionalLabelColumn(selectedDataset?.metadata_columns || []); setDatasetId(e.target.value); if (selectedDataset) setModality(selectedDataset.modality); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setTargetColumn(labelColumn); setColorColumn(labelColumn); setVectorizer(selectedDataset?.modality === 'image' ? { method: 'none' } : {}); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()} {item.modality}</option>)}</select></div>
       {dataset && <div className="dataset-summary"><span className={`modality-tag ${dataset.modality}`}>{dataset.modality}</span><span>{dataset.item_count.toLocaleString()} items</span><span>{dataset.metadata_columns.length} metadata fields</span></div>}
-      {dataset && <div className="run-select"><label htmlFor="run-select">RUN</label><select id="run-select" value={runId} onChange={(e) => { setRunId(e.target.value); setSelectedId(''); setViewBounds(null); setNeighborCenter(null) }}><option value="">No run yet</option>{runs.map((item) => <option key={item.id} value={item.id}>{new Date(item.created_at).toLocaleString()} · {item.status} · {item.id.slice(0, 6)}</option>)}</select></div>}
+      {dataset && <div className="run-select"><label htmlFor="run-select">SAVED EMBEDDINGS</label><select id="run-select" value={runId} onChange={(e) => { const selectedRun = runs.find((item) => item.id === e.target.value); setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); void restoreRunConfiguration(selectedRun) }}><option value="">Choose embedding</option>{runs.map((item) => <option key={item.id} value={item.id}>{runName(item)} · {item.status}</option>)}</select></div>}
       <form className="upload-inline" onSubmit={uploadDataset}>
-        <select value={modality} onChange={(e) => setModality(e.target.value as typeof modality)} aria-label="Upload modality"><option value="text">Text</option><option value="image">Images</option><option value="graph">Graphs</option></select>
         {modality === 'text' && <><input className="column-input" value={textColumn} onChange={(e) => setTextColumn(e.target.value)} aria-label="Text column" title="Text column name" placeholder="text column"/><input className="column-input id-column" value={idColumn} onChange={(e) => setIdColumn(e.target.value)} aria-label="ID column" title="ID column name (optional)" placeholder="ID column"/></>}
         <label className="file-button">{upload?.name || 'Choose file'}<input type="file" accept={fileKind(modality)} onChange={(e) => setUpload(e.target.files?.[0] || null)} /></label>
         <button className="secondary-button" type="submit" disabled={!upload || uploading}>{uploading ? 'Importing…' : 'Import'}</button>
       </form>
-      {dataset && <button className="primary-button" onClick={startFit} disabled={fitting || !!busy}>{fitting || busy ? 'Fitting…' : 'Run IMSTE'} <span>↗</span></button>}
     </section>
+    </div>}
+
+    {startMode === 'pipeline' && !dataset && <aside className={`import-guide import-guide-${modality}`}>
+      <span className="import-guide-kicker">IMPORT GUIDE · {modality.toUpperCase()}</span>
+      {modality === 'text' ? <p>Upload CSV or JSON with one document per record. Use <code>text</code> for the document and optionally <code>id</code> for its identifier; other columns become metadata. A <code>label</code> or <code>category</code> column is picked up for coloring.</p>
+        : modality === 'image' ? <p>Upload a ZIP of images. Add an optional <code>manifest.csv</code> with <code>path</code>, <code>id</code>, and metadata columns such as <code>label</code>.</p>
+          : <p>Upload JSON containing a <code>graphs</code> array. Each graph needs an <code>id</code>, <code>nodes</code>, and <code>edges</code>; metadata can include a <code>label</code> or <code>category</code>.</p>}
+    </aside>}
 
     {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
-    {showSettings && dataset && <section className="settings-panel">
-      <div className="settings-heading"><div><h2>Fit configuration</h2><p>Settings are saved with each run.</p></div><button onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button></div>
+    {startMode === 'pipeline' && dataset && <section className={`pipeline-step preprocess-step ${preprocess?.status === 'succeeded' ? 'step-done' : ''}`}>
+      <div className="pipeline-step-title"><span>4</span><div><h2>Preprocess and cache data</h2><p>{preprocessMatches ? 'Features cached and ready for IMSTE.' : preprocess?.status === 'succeeded' ? 'Settings changed. Reprocess to refresh the cached features.' : 'Vectorize the selected data and save reusable features.'}</p></div><b>{restoringPipelineConfiguration ? 'Restoring cache' : preprocessMatches ? 'Cached' : preprocess?.status === 'succeeded' ? 'Out of date' : preprocess?.status || 'Waiting'}</b>{dataset && <button className="primary-button" onClick={startPreprocess} disabled={restoringPipelineConfiguration || preprocessing || !!(preprocess && ['queued', 'running', 'stopping'].includes(preprocess.status))}>{restoringPipelineConfiguration ? 'Restoring cache…' : preprocessing || preprocess?.status === 'running' ? 'Processing…' : preprocessMatches ? 'Reuse cached features' : 'Process data'} <span>↗</span></button>}</div>
+      {preprocess && ['queued', 'running', 'paused', 'stopping'].includes(preprocess.status) && <div className={`progress-card ${preprocess.status === 'paused' ? 'is-paused' : ''}`}><div className="progress-copy"><span>{preprocess.status === 'paused' ? 'Paused · ' : ''}{preprocess.stage}</span><b>{Math.round(preprocess.progress * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, preprocess.progress * 100)}%` }} /></div><div className="progress-times"><span>{formatDuration((clockNow - Date.parse(preprocess.created_at)) / 1000)} elapsed</span><span>{preprocess.status === 'paused' ? 'Paused' : preprocess.progress > .05 ? `${formatDuration((clockNow - Date.parse(preprocess.created_at)) / 1000 * (1 / preprocess.progress - 1))} ETA` : 'ETA estimating…'}</span></div><div className="progress-actions">{preprocess.status === 'paused' ? <button onClick={() => void controlPreprocess('resume')}>Resume</button> : preprocess.status !== 'stopping' && <button onClick={() => void controlPreprocess('pause')}>Pause</button>}{preprocess.status !== 'stopping' && <button onClick={() => void controlPreprocess('stop')}>Stop</button>}</div></div>}
+      {preprocess?.status === 'failed' && <div className="error-banner">Preprocessing failed: {preprocess.error || preprocess.stage}</div>}
+    </section>}
+    {startMode === 'pipeline' && dataset && preprocessMatches && <section className="settings-panel pipeline-step">
+      <div className="pipeline-step-title"><span>5</span><div><h2>IMSTE parameters</h2><p>Choose metadata supervision and parameters for the two-dimensional embedding.</p></div><button className="reset-button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button></div>
       <div className="settings-content">
         <div className="settings-group"><h3>Vectorizer</h3>{dataset.modality === 'graph' ? <>
           <Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => setVectorizer((v) => ({ ...v, radius: value }))} kind="number" />
           <Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => setVectorizer((v) => ({ ...v, distance: value }))} kind="number" />
           <Field label="Bits" value={vectorizer.nbits ?? 12} onChange={(value) => setVectorizer((v) => ({ ...v, nbits: value }))} kind="number" />
           <Field label="Parallel" value={vectorizer.parallel ?? false} onChange={(value) => setVectorizer((v) => ({ ...v, parallel: value }))} kind="boolean" />
+        </> : dataset.modality === 'image' ? <>
+          <Field label="Image representation" value={vectorizer.method ?? (dataset.name.toLowerCase().includes('mnist') ? 'none' : 'embeddinggemma')} onChange={(value) => setVectorizer((v) => ({ ...v, method: value }))} kind="choice" choices={['none', 'embeddinggemma']} />
+          <small className="vectorizer-note">Recognized label metadata is selected for map coloring and as the optional supervision target.</small>
+          {imageUsesPixels && <>
+            <Field label="Pixel canvas size" value={vectorizer.pixel_size ?? 28} onChange={(value) => setVectorizer((v) => ({ ...v, pixel_size: value }))} kind="choice" choices={['28', '56']} />
+            <Field label="Pixel channels" value={vectorizer.pixel_color ?? 'grayscale'} onChange={(value) => setVectorizer((v) => ({ ...v, pixel_color: value }))} kind="choice" choices={['grayscale', 'rgb']} />
+            <small className="vectorizer-note">No learned image model: images of any size are fitted without cropping to a square canvas and flattened as raw pixel values.</small>
+          </>}
+          {!imageUsesPixels && <>
+            <Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => setVectorizer((v) => ({ ...v, model_name: value }))} kind="string" />
+            <Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => setVectorizer((v) => ({ ...v, batch_size: value }))} kind="number" />
+            <Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => setVectorizer((v) => ({ ...v, device: value }))} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} />
+          </>}
         </> : <>
           <Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => setVectorizer((v) => ({ ...v, model_name: value }))} kind="string" />
           <Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => setVectorizer((v) => ({ ...v, batch_size: value }))} kind="number" />
           <Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => setVectorizer((v) => ({ ...v, device: value }))} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} />
         </>}</div>
-        <div className="settings-group"><h3>Supervision</h3><label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select><small>Choose a metadata column when label_strength or target_strength is positive.</small></label></div>
-        <div className="settings-group estimator-group"><h3>IMSTE estimator</h3><div className="parameter-grid">{parameters.map((parameter) => <Field key={parameter.name} label={parameter.name} value={estimator[parameter.name] ?? parameter.default} kind={parameter.kind} onChange={(value) => setEstimator((current) => ({ ...current, [parameter.name]: value }))} />)}</div></div>
+        <div className="settings-group estimator-group"><div className="parameter-grid"><label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>{parameters.map((parameter) => <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name} value={estimator[parameter.name] ?? parameter.default} kind={parameter.kind} onChange={(value) => setEstimator((current) => ({ ...current, [parameter.name]: value }))} />)}</div><small className="vectorizer-note supervision-note">Use the classification target strength for class labels or regression target strength for numeric values. Only one can be positive.</small></div>
       </div>
+      <div className="pipeline-fit"><button className="primary-button" onClick={startFit} disabled={!preprocessMatches || fitting || !!busy}>{fitting || busy ? 'Embedding…' : 'Run IMSTE'} <span>↗</span></button>{!preprocessMatches && <small>Complete preprocessing with the current dataset and settings first.</small>}</div>
     </section>}
 
-    {busy && <div className="progress-card"><div className="progress-copy"><span>{run?.stage || 'Preparing'}</span><b>{Math.round((run?.progress || 0) * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, (run?.progress || 0) * 100)}%` }} /></div><small>Vectorization and fitting run on this server. You can keep this page open while the job completes.</small></div>}
+    {busy && <div className={`progress-card ${run?.status === 'paused' ? 'is-paused' : ''}`}><div className="pipeline-step-title"><span>6</span><div><h2>Build the 2D embedding</h2><p>IMSTE optimization progress</p></div></div><div className="progress-copy"><span>{run?.status === 'paused' ? 'Paused · ' : run?.status === 'stopping' ? 'Stopping · ' : ''}{run?.stage || 'Preparing'}</span><b>{Math.round((run?.progress || 0) * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, (run?.progress || 0) * 100)}%` }} /></div><div className="progress-times"><span>{formatDuration(elapsedSeconds)} elapsed</span><span>{run?.status === 'paused' ? 'Paused' : etaSeconds === null ? 'ETA estimating…' : `${formatDuration(etaSeconds)} ETA`}</span></div><div className="progress-actions">{run?.status === 'paused' ? <button onClick={() => void controlRun('resume')}>Resume</button> : run?.status !== 'stopping' && <button onClick={() => void controlRun('pause')}>Pause</button>}{run?.status !== 'stopping' && <button onClick={() => void controlRun('stop')}>Stop</button>}</div><small>Vectorization and fitting run on this server. Pausing keeps the current operation available to resume.</small></div>}
     {run?.status === 'failed' && <div className="error-banner"><span>Run failed: {run.error || run.stage}</span></div>}
 
-    <section className="explorer-heading"><div><div className="eyebrow">EMBEDDING WORKSPACE</div><h1>{dataset ? dataset.name : 'Explore your data'}</h1><p>{dataset ? 'Select a point to follow its neighborhood from the map to the original item.' : 'Import text, images, or graphs to build your first IMSTE map.'}</p></div>{run?.status === 'succeeded' && <div className="fit-badge"><span className="check">✓</span><span>Embedding ready<br/><b>{pickedCount.toLocaleString()} visible points</b></span></div>}</section>
-
-    <section className="panels">
+    {run?.status === 'succeeded' && <section className="panels">
       <article className="panel global-panel">
-        <PanelHeading index="A" title="Global view" subtitle="Zoomable embedding" trailing={run?.status === 'succeeded' ? <span className="renderer-tag">{rasterUrl ? 'DATASHADER' : 'PLOTLY WEBGL'}</span> : null} />
+        <PanelHeading title="Global view" trailing={<div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<select value={rendererMode} onChange={(e) => setRendererMode(e.target.value as typeof rendererMode)} aria-label="Map renderer"><option value="auto">Renderer: Auto</option><option value="datashader">Renderer: Datashader</option><option value="plotly">Renderer: Plotly</option></select></div>} />
         <div className="global-plot">
           {run?.status === 'succeeded' && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
@@ -363,41 +702,51 @@ function App() {
             onRelayout={refreshViewport as any}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-orbit orbit-one"/><div className="map-orbit orbit-two"/><div className="map-center">{loading ? 'Loading map…' : dataset ? 'Run IMSTE to create a map' : 'Your map will appear here'}</div></div>}
-          {selectedId && <div className="selection-chip"><span className="selection-dot"/>Selected <b>{selectedId}</b></div>}
         </div>
-        <div className="panel-footer"><span>Each point is one source item</span><span>Click the map to select · drag to pan</span></div>
+        <div className="panel-footer global-legend-footer" aria-label="Class color legend">
+          {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length && <div className="class-legend">{categoryValues.map((category, index) => <button type="button" className={`class-legend-item ${isCategoryVisible(category) ? '' : 'is-hidden'}`} key={category || '(empty)'} title={`Click to show or hide ${category || '(empty)'}. Double-click to isolate it.`} aria-pressed={isCategoryVisible(category)} onClick={() => toggleCategory(category)} onDoubleClick={() => isolateCategory(category)}><i style={{ backgroundColor: CLASS_PALETTE[index] }} />{category || '(empty)'}</button>)}</div>}
+        </div>
       </article>
 
-      <article className="panel neighborhood-panel">
-        <PanelHeading index="B" title="Neighborhood" subtitle="Nearby items, arranged by direction" trailing={<div className="grid-controls"><select value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Grid size">{[5, 7, 9, 11].map((size) => <option key={size} value={size}>{size}×{size}</option>)}</select><select value={gridShape} onChange={(e) => setGridShape(e.target.value as typeof gridShape)} aria-label="Grid shape"><option value="square">Square</option><option value="hex">Hex</option></select></div>} />
-        <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
+      {!detailOpen ? <article className="panel neighborhood-panel">
+        <PanelHeading title="Neighborhood" trailing={<div className="grid-controls"><label className="grid-size-control"><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div><label className="show-label-control" title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'}><input type="checkbox" checked={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onChange={(e) => setShowTargetLabels(e.target.checked)} /><span>Labels</span></label></div>} />
+        {!selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon">⌖</span><strong>Select a point on the map</strong><span>Its closest items will appear in a {gridShape === 'hex' ? 'hexagonal' : 'square'} neighborhood.</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
-            return <button key={`${cell.row}-${cell.col}`} className={`neighbor-cell ${cell.center ? 'center-cell' : ''} ${point ? 'has-point' : ''} ${selectedId === point?.id ? 'is-selected' : ''} ${gridShape === 'hex' ? 'hex-cell' : ''}`} style={{ gridRow: cell.row + 1, gridColumn: cell.col + 1, transform: gridShape === 'hex' && cell.row % 2 ? 'translateX(14%)' : undefined }} onClick={() => cell.center ? undefined : point && setSelectedId(point.id)} title={point ? `${point.id} · ${point.distance?.toPrecision(3) || ''}` : cell.center ? 'Selected item' : 'No item in this direction'} disabled={!cell.center && !point}>
-              {cell.center ? selectedId ? <><div className="center-instance"><NeighborPreview item={sourcePreviews[selectedId] || detail} /></div><small>{selectedId.slice(0, 12)}</small></> : <><span className="center-cross">✦</span><small>SELECT</small></> : point ? <><NeighborPreview item={sourcePreviews[point.id]} /><small>{point.id.slice(0, 10)}</small></> : <span className="empty-cell-dot"/>}
+            const previewItem = cell.center ? (selectedId ? sourcePreviews[selectedId] || detail : undefined) : (point ? sourcePreviews[point.id] : undefined)
+            const textPreview = previewItem?.modality === 'text'
+            const labelValue = targetColumn ? previewItem?.metadata?.[targetColumn] : undefined
+            const labelIndex = showTargetLabels && labelValue !== undefined ? targetCategories.indexOf(String(labelValue)) : -1
+            const labelStyle = labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? { '--target-label-color': CLASS_PALETTE[labelIndex] } as React.CSSProperties : undefined
+            const cellStyle = gridShape === 'hex' ? hexCellStyle(cell.row, cell.col, gridSize) : { gridRow: cell.row + 1, gridColumn: cell.col + 1 }
+            return <button key={`${cell.row}-${cell.col}`} className={`neighbor-cell ${cell.center ? 'center-cell' : ''} ${point ? 'has-point' : ''} ${selectedId === point?.id ? 'is-selected' : ''} ${textPreview ? 'text-cell' : ''} ${labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? 'target-label-edge' : ''} ${gridShape === 'hex' ? 'hex-cell' : ''}`} style={{ ...cellStyle, ...labelStyle }} onClick={() => { if (cell.center) { if (selectedPoint) setDetailOpen(true) } else if (point) { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) } }} title={point ? `${point.id} · ${point.distance?.toPrecision(3) || ''}` : cell.center ? selectedId || 'Select an item' : 'No item in this direction'} disabled={!cell.center && !point}>
+          {cell.center ? selectedId ? <NeighborPreview item={previewItem} /> : <span className="center-cross">✦</span> : point ? <NeighborPreview item={previewItem} /> : <span className="empty-cell-dot"/>}
             </button>
           })}
-        </div>
-        <div className="panel-footer"><span>{selectedId ? `${neighbors.length} nearest neighbors` : 'Select a point to populate the grid'}</span><span>Closer items appear near the center</span></div>
-      </article>
+        </div>}
+        <div className="panel-footer neighborhood-footer">{selectedId ? `${neighbors.length} nearest neighbors` : ''}</div>
+      </article> :
 
       <article className="panel detail-panel">
-        <PanelHeading index="C" title="Selected item" subtitle={detail ? `ID · ${detail.id}` : 'Original dataset record'} trailing={detail?.modality === 'graph' ? <select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value)} aria-label="Graph layout">{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'Kamada–Kawai'}</option>)}</select> : null} />
-        <div className="detail-content">
-          {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>Choose an item from the map or neighborhood.</span></div> : detail.modality === 'image' ? <div className="image-detail"><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} /><div className="detail-caption">{detail.id}</div></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p><span className="detail-caption">{detail.id}</span></div> : renderGraph()}
+        <PanelHeading title="Selected item" trailing={<div className="detail-heading-actions">{detail?.modality === 'graph' && <select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value)} aria-label="Graph layout">{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'Kamada–Kawai'}</option>)}</select>}<button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
+        <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
+          {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>Choose an item from the map or neighborhood.</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
         </div>
-        {detail && <div className="metadata-list"><div className="metadata-title">ITEM DETAILS</div>{Object.entries(detail.metadata || {}).slice(0, 8).map(([key, value]) => <div className="metadata-row" key={key}><span>{key}</span><b>{String(value)}</b></div>)}</div>}
-        <div className="panel-footer"><span>{detail ? detail.modality.toUpperCase() : 'SOURCE PREVIEW'}</span>{detail?.modality === 'graph' && <span>{String(detail.metadata?.node_count ?? 0)} nodes · {String(detail.metadata?.edge_count ?? 0)} edges</span>}</div>
+        {detail && <div className="item-report" aria-label="Selected item information">
+          <span><b>ID:</b><strong>{detail.id}</strong></span>
+          {Object.entries(detail.metadata || {}).filter(([key]) => key.toLowerCase() !== 'id').map(([key, value]) => <span key={key}><b>{key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}:</b><strong>{String(value)}</strong></span>)}
+          <span><b>Type:</b><strong>{detail.modality}</strong></span>
+        </div>}
       </article>
-    </section>
-    <footer className="app-footer"><span>IMSTE Explorer · self-hosted workspace</span><span>Data and embeddings remain on this server</span></footer>
+      }
+    </section>}
   </main>
 }
 
 function Field({ label, value, onChange, kind, choices }: { label: string; value: unknown; onChange: (value: unknown) => void; kind: string; choices?: string[] }) {
-  if (kind === 'bool' || kind === 'boolean') return <label className="field boolean-field"><span>{label}</span><input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} /></label>
-  if (kind === 'choice' && choices) return <label className="field"><span>{label}</span><select value={String(value)} onChange={(e) => onChange(e.target.value)}>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select></label>
-  if (typeof value === 'boolean') return <label className="field boolean-field"><span>{label}</span><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /></label>
+  if (kind === 'bool' || kind === 'boolean') return <label className="field boolean-field"><span>{label}</span><span className="boolean-control"><input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} /></span></label>
+  if (kind === 'choice' && choices) return <label className="field"><span>{label}</span><select value={String(value)} onChange={(e) => onChange(e.target.value)}>{choices.map((choice) => <option key={choice} value={choice}>{choice === 'embeddinggemma' ? 'EmbeddingGemma 2' : choice === 'none' || choice === 'pixels' ? 'None (raw pixels)' : choice === 'grayscale' ? 'Grayscale' : choice === 'rgb' ? 'RGB' : choice}</option>)}</select></label>
+  if (typeof value === 'boolean') return <label className="field boolean-field"><span>{label}</span><span className="boolean-control"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /></span></label>
   if (kind === 'json') return <JsonField label={label} value={value} onChange={onChange} />
   const optionalNumber = kind === 'NoneType'
   return <label className="field"><span>{label}</span><input type={kind === 'int' || kind === 'float' || typeof value === 'number' || optionalNumber ? 'number' : 'text'} step={kind === 'float' || (typeof value === 'number' && !Number.isInteger(value)) ? 'any' : '1'} value={value === null ? '' : String(value)} placeholder={value === null ? 'None' : ''} onChange={(e) => {
@@ -418,8 +767,8 @@ function JsonField({ label, value, onChange }: { label: string; value: unknown; 
   }} />{invalid && <small>Enter valid JSON.</small>}</label>
 }
 
-function PanelHeading({ index, title, subtitle, trailing }: { index: string; title: string; subtitle: string; trailing?: React.ReactNode }) {
-  return <div className="panel-heading"><div className="panel-heading-main"><span className="panel-index">{index}</span><div><h2>{title}</h2><p>{subtitle}</p></div></div>{trailing}</div>
+function PanelHeading({ title, trailing }: { title: string; trailing?: React.ReactNode }) {
+  return <div className="panel-heading"><h2>{title}</h2>{trailing}</div>
 }
 
 const NeighborPreview = memo(function NeighborPreview({ item }: { item?: Item }) {

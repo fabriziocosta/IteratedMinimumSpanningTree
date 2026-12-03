@@ -4,13 +4,25 @@ A self-hosted browser app for preparing datasets, fitting IMSTE, and exploring
 the resulting embedding. The app is kept separate from the core Python package
 and imports that package from the repository root.
 
-## Run with Docker Compose
+## Launch
 
-From this directory:
+On macOS, double-click `IMSTE Explorer.command`. It opens the app in your
+browser. The launcher uses the IMSTE source in the parent repository folder.
+It needs Python 3.10 or newer, Node.js 20 or newer, and an internet connection
+on first launch. It creates `webapp/.venv`, installs the Python dependencies,
+installs frontend packages, and builds the browser app; keep the Terminal
+window open while it runs.
+
+From a terminal, run:
 
 ```bash
-docker compose up --build
+./run.sh
 ```
+
+The launcher creates or reuses the local `webapp/.venv`, installs missing
+dependencies there, builds the frontend, and launches the API. It works when
+called by its path from another directory. Set `IMSTE_WEBAPP_OPEN_BROWSER=0`
+to suppress automatic browser opening.
 
 Then open <http://localhost:8000>. Dataset files, vectorized features, run
 coordinates, and SQLite metadata are stored in `webapp/workspace/` on the host.
@@ -52,6 +64,61 @@ Example graph collection:
 the browser. Callback hooks and the duplicate raw-input preprocessor option are
 managed by the server; explicit initialization coordinates can be supplied as
 JSON.
+
+Long-running vectorization and IMSTE runs can be paused, resumed, or stopped
+from their progress card. Progress shows elapsed time and an estimated
+remaining time. A paused run can be resumed after a server restart; if its
+feature matrix was saved, resuming reuses it and restarts the optimization
+stage.
+
+For image datasets, choose **EmbeddingGemma 2** or **None (raw pixels)** in the
+preprocessing stage. The raw pixel option accepts mixed image dimensions, fits each image
+without cropping into a square canvas, and offers 28 px or 56 px output in
+grayscale or RGB. Metadata columns named
+`label`, `class`, `target`, `category`, `ground_truth`, `gt`, `digit`, or `y`
+(including suffixed variants such as `class_name`) are automatically selected
+for map coloring and as the optional supervision target. Change them with the
+map's **Color by** selector or the **Metadata target** selector in Fit settings.
+
+### Try the app with MNIST
+
+The repository's MNIST cache can be packed into a balanced image archive. From
+the repository root:
+
+```bash
+python webapp/tools/prepare_mnist_zip.py \
+  data/mnist/cache/mnist_784_v1.npz /tmp/mnist-sample.zip --per-class 100
+```
+
+Import that ZIP as **Images**, select `label` as the map color, and choose
+**None (raw pixels)** in Fit settings. Each grayscale image becomes a 784-value
+pixel vector; labels remain metadata for coloring and inspection. The default
+sample is 1,000 images; increase `--per-class` for a
+larger run.
+
+To package every row in the cached MNIST dataset (70,000 images):
+
+```bash
+python webapp/tools/prepare_mnist_zip.py \
+  data/mnist/cache/mnist_784_v1.npz webapp/workspace/mnist-full.zip --all
+```
+
+Import `webapp/workspace/mnist-full.zip` as **Images** to explore the full set.
+
+### Try the app with 20 Newsgroups
+
+Prepare the text corpus as an upload-ready CSV (the first run downloads the
+public dataset):
+
+```bash
+python webapp/tools/prepare_news20.py
+```
+
+The output is `webapp/workspace/news20-text.csv`. Import it as **Text**, keeping
+the `text` and `id` columns selected. `label` contains the stable numeric class
+used for coloring, `category` contains the newsgroup name, and `split` marks
+the original train/test partition. Headers, footers, quoted replies, and empty
+documents are removed for cleaner text embeddings.
 
 ## Development
 

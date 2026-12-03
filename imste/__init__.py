@@ -1,5 +1,12 @@
 """IMSTE (Iterated Minimum Spanning Tree Embedding)."""
 
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("imste")
+except PackageNotFoundError:
+    __version__ = "development"
+
 from ._estimator import IteratedMinimumSpanningTreeEmbedder
 from ._api import fit_graph_transform
 from ._tuning import spatial_coverage_score
@@ -10,6 +17,7 @@ from .losses import (
 )
 
 __all__ = [
+    "__version__",
     "IteratedMinimumSpanningTreeEmbedder",
     "fit_graph_transform",
     "spatial_coverage_score",

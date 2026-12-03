@@ -5,9 +5,13 @@ from __future__ import annotations
 import inspect
 import io
 import json
+import os
 import shutil
 import threading
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -18,10 +22,10 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from scipy.sparse import issparse, save_npz
+from scipy.sparse import issparse, load_npz, save_npz
 from scipy.spatial import cKDTree
 
-from imste import IteratedMinimumSpanningTreeEmbedder
+from imste import IteratedMinimumSpanningTreeEmbedder, __version__ as imste_version
 from imste._preprocessing import fit_transform_input, make_preprocessor
 
 from .ingest import parse_upload
@@ -42,8 +46,47 @@ if (_frontend_dist / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=_frontend_dist / "assets"), name="frontend-assets")
 _trees: dict[str, cKDTree] = {}
 _tree_lock = threading.Lock()
+_run_controls: dict[str, "RunControl"] = {}
+_run_controls_lock = threading.Lock()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
 _excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
+
+
+class RunControl:
+    def __init__(self) -> None:
+        self.resume_event = threading.Event()
+        self.resume_event.set()
+        self.cancel_event = threading.Event()
+
+
+class RunCancelled(Exception):
+    pass
+
+
+def _run_control(run_id: str) -> RunControl:
+    with _run_controls_lock:
+        return _run_controls.setdefault(run_id, RunControl())
+
+
+def _operation_checkpoint(
+    operation_id: str,
+    control: RunControl,
+    stage: str,
+    progress: float,
+    *,
+    operation: str = "run",
+) -> None:
+    update = store.update_preprocess if operation == "preprocess" else store.update_run
+    if control.cancel_event.is_set():
+        raise RunCancelled()
+    if not control.resume_event.is_set():
+        update(operation_id, status="paused", stage=stage, progress=progress)
+        while not control.resume_event.wait(0.25):
+            if control.cancel_event.is_set():
+                raise RunCancelled()
+        if control.cancel_event.is_set():
+            raise RunCancelled()
+        update(operation_id, status="running", stage=stage, progress=progress, error=None)
 
 
 def _json_value(value: Any) -> Any:
@@ -142,6 +185,51 @@ def _raw_inputs(dataset: dict[str, Any], items: list[dict[str, Any]]) -> list[An
     return _graph_objects(items)
 
 
+def _raw_image_pixels(
+    paths: list[str], pixel_size: int = 28, pixel_color: str = "grayscale", progress_callback=None
+) -> np.ndarray:
+    """Fit any image size into a fixed canvas and flatten raw pixel intensities."""
+    from PIL import Image, ImageOps
+
+    if not 8 <= pixel_size <= 128:
+        raise ValueError("Pixel canvas size must be between 8 and 128 pixels.")
+    if pixel_color not in {"grayscale", "rgb"}:
+        raise ValueError("Pixel color mode must be 'grayscale' or 'rgb'.")
+    image_mode = "L" if pixel_color == "grayscale" else "RGB"
+    pad_color = 0 if image_mode == "L" else (0, 0, 0)
+
+    def load_pixels(path: str) -> np.ndarray:
+        with Image.open(path) as source:
+            # Fashion-MNIST/MNIST are already grayscale 28×28 images. Avoid
+            # converting and running the resampler when the target is identical.
+            if source.mode == image_mode and source.size == (pixel_size, pixel_size):
+                pixels = np.array(source, dtype=np.uint8, copy=True)
+            else:
+                canvas = ImageOps.pad(
+                    source.convert(image_mode),
+                    (pixel_size, pixel_size),
+                    method=Image.Resampling.LANCZOS,
+                    color=pad_color,
+                )
+                pixels = np.asarray(canvas, dtype=np.uint8)
+        return pixels.reshape(-1).astype(np.float32) / np.float32(255.0)
+
+    if not paths:
+        return np.empty((0, pixel_size * pixel_size * (3 if image_mode == "RGB" else 1)), dtype=np.float32)
+
+    width = pixel_size * pixel_size * (3 if image_mode == "RGB" else 1)
+    features = np.empty((len(paths), width), dtype=np.float32)
+    workers = min(8, os.cpu_count() or 4, len(paths))
+    chunk_size = 512
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="image-decode") as pool:
+        for start in range(0, len(paths), chunk_size):
+            end = min(start + chunk_size, len(paths))
+            features[start:end] = np.asarray(list(pool.map(load_pixels, paths[start:end])))
+            if progress_callback:
+                progress_callback(end, len(paths))
+    return features
+
+
 def _save_matrix(path: Path, matrix: Any) -> None:
     if issparse(matrix):
         save_npz(path.with_suffix(".npz"), matrix.tocsr())
@@ -149,31 +237,176 @@ def _save_matrix(path: Path, matrix: Any) -> None:
         np.save(path.with_suffix(".npy"), np.asarray(matrix, dtype=np.float32))
 
 
-def _run_fit(run_id: str) -> None:
+def _load_matrix(path: Path) -> Any:
+    return load_npz(path) if path.suffix == ".npz" else np.load(path, mmap_mode="r")
+
+
+def _vectorize_dataset(
+    dataset: dict[str, Any],
+    items: list[dict[str, Any]],
+    options: dict[str, Any],
+    report_progress,
+) -> Any:
+    vectorizer_options = dict(options)
+    image_method = vectorizer_options.pop("method", "embeddinggemma") if dataset["modality"] == "image" else None
+    raw_inputs = _raw_inputs(dataset, items)
+    report_progress(0.01)
+    if dataset["modality"] == "image" and image_method in {"none", "pixels"}:
+        pixel_size = int(vectorizer_options.pop("pixel_size", 28))
+        pixel_color = str(vectorizer_options.pop("pixel_color", "grayscale"))
+        def report_pixels(done: int, total: int) -> None:
+            report_progress(0.01 + 0.95 * done / max(total, 1))
+        features = _raw_image_pixels(raw_inputs, pixel_size, pixel_color, report_pixels)
+    elif dataset["modality"] in {"text", "image"}:
+        if dataset["modality"] == "image" and image_method != "embeddinggemma":
+            raise ValueError("Image method must be 'embeddinggemma' or 'none'.")
+        preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
+        preprocessor.fit(raw_inputs)
+        batch_size = int(vectorizer_options.get("batch_size", 32))
+        feature_batches = []
+        for start in range(0, len(raw_inputs), batch_size):
+            batch = preprocessor.transform(raw_inputs[start:start + batch_size])
+            feature_batches.append(np.asarray(batch, dtype=np.float32))
+            done = min(start + batch_size, len(raw_inputs))
+            report_progress(0.01 + 0.95 * done / max(len(raw_inputs), 1))
+        features = np.concatenate(feature_batches, axis=0)
+    else:
+        preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
+        features = fit_transform_input(preprocessor, raw_inputs)
+        report_progress(0.96)
+    return features
+
+
+def _run_preprocess(preprocess_id: str, resume_after_restart: bool = False) -> None:
+    operation = store.preprocess(preprocess_id)
+    if not operation:
+        return
+    if operation["status"] not in {"queued", "paused"} and not (resume_after_restart and operation["status"] == "running"):
+        return
+    control_key = f"preprocess:{preprocess_id}"
+    control = _run_control(control_key)
+    dataset = store.dataset(operation["dataset_id"])
+    if not dataset:
+        store.update_preprocess(preprocess_id, status="failed", stage="failed", error="Dataset was not found.")
+        with _run_controls_lock:
+            _run_controls.pop(control_key, None)
+        return
+    try:
+        store.update_preprocess(preprocess_id, status="running", stage="processing", progress=0.01, error=None)
+        def report_progress(progress: float) -> None:
+            progress = min(0.98, max(0.01, progress))
+            _operation_checkpoint(preprocess_id, control, "processing", progress, operation="preprocess")
+            store.update_preprocess(preprocess_id, status="running", stage="processing", progress=progress)
+        features = _vectorize_dataset(dataset, store.items(dataset["id"]), operation["settings"], report_progress)
+        _operation_checkpoint(preprocess_id, control, "caching", 0.98, operation="preprocess")
+        store.update_preprocess(preprocess_id, status="running", stage="caching", progress=0.98)
+        output_dir = store.preprocess_dir(preprocess_id)
+        output_path = output_dir / ("features.npz" if issparse(features) else "features.npy")
+        _save_matrix(output_dir / "features", features)
+        store.update_preprocess(
+            preprocess_id,
+            status="succeeded",
+            stage="cached",
+            progress=1.0,
+            feature_path=str(output_path),
+            error=None,
+        )
+    except RunCancelled:
+        store.update_preprocess(preprocess_id, status="cancelled", stage="cancelled", error=None)
+    except Exception as exc:
+        store.update_preprocess(preprocess_id, status="failed", stage="failed", error=f"{type(exc).__name__}: {exc}")
+    finally:
+        if store.preprocess(preprocess_id)["status"] != "paused":
+            with _run_controls_lock:
+                _run_controls.pop(control_key, None)
+
+
+def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     run = store.run(run_id)
     if not run:
         return
+    if run["status"] not in {"queued", "paused"} and not (resume_after_restart and run["status"] == "running"):
+        return
+    control = _run_control(run_id)
     dataset = store.dataset(run["dataset_id"])
     if not dataset:
         store.update_run(run_id, status="failed", stage="failed", error="Dataset was not found.")
+        with _run_controls_lock:
+            _run_controls.pop(run_id, None)
         return
     work_dir = store.run_dir(run_id)
     items = store.items(dataset["id"])
     settings = run["settings"]
     try:
-        store.update_run(run_id, status="running", stage="vectorizing", progress=0.01, error=None)
-        preprocessor = make_preprocessor(dataset["modality"], options=settings.get("vectorizer", {}))
-        features = fit_transform_input(preprocessor, _raw_inputs(dataset, items))
-        feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
-        _save_matrix(work_dir / "features", features)
+        preprocess_id = settings.get("preprocess_id")
+        preprocess = store.preprocess(preprocess_id) if preprocess_id else None
+        if preprocess_id and (not preprocess or preprocess["status"] != "succeeded" or not preprocess.get("feature_path")):
+            raise ValueError("Complete preprocessing before starting the IMSTE embedding.")
+        feature_path = Path(preprocess["feature_path"]) if preprocess else (Path(run["feature_path"]) if run.get("feature_path") else None)
+        if preprocess and feature_path and feature_path.is_file():
+            features = _load_matrix(feature_path)
+            store.update_run(run_id, status="running", stage="optimizing", progress=0.1, error=None, feature_path=str(feature_path))
+        elif (run["status"] == "paused" or resume_after_restart) and feature_path and feature_path.is_file():
+            features = _load_matrix(feature_path)
+            store.update_run(run_id, status="running", stage="optimizing", progress=max(0.1, run["progress"]), error=None)
+        else:
+            store.update_run(run_id, status="running", stage="vectorizing", progress=0.01, error=None)
+            _operation_checkpoint(run_id, control, "vectorizing", 0.01)
+            vectorizer_options = dict(settings.get("vectorizer", {}))
+            image_method = vectorizer_options.pop("method", "embeddinggemma") if dataset["modality"] == "image" else None
+            raw_inputs = _raw_inputs(dataset, items)
+            if dataset["modality"] == "image" and image_method in {"none", "pixels"}:
+                pixel_size = int(vectorizer_options.pop("pixel_size", 28))
+                pixel_color = str(vectorizer_options.pop("pixel_color", "grayscale"))
+                def report_pixels(done: int, total: int) -> None:
+                    progress = 0.01 + 0.09 * done / max(total, 1)
+                    _operation_checkpoint(run_id, control, "vectorizing", progress)
+                    store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
+
+                features = _raw_image_pixels(
+                    raw_inputs,
+                    pixel_size,
+                    pixel_color,
+                    report_pixels,
+                )
+            elif dataset["modality"] in {"text", "image"}:
+                preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
+                preprocessor.fit(raw_inputs)
+                batch_size = int(vectorizer_options.get("batch_size", 32))
+                feature_batches = []
+                for start in range(0, len(raw_inputs), batch_size):
+                    _operation_checkpoint(run_id, control, "vectorizing", 0.01 + 0.09 * start / max(len(raw_inputs), 1))
+                    batch = preprocessor.transform(raw_inputs[start:start + batch_size])
+                    feature_batches.append(np.asarray(batch, dtype=np.float32))
+                    done = min(start + batch_size, len(raw_inputs))
+                    progress = 0.01 + 0.09 * done / max(len(raw_inputs), 1)
+                    store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
+            else:
+                preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
+                _operation_checkpoint(run_id, control, "vectorizing", 0.01)
+                features = fit_transform_input(preprocessor, raw_inputs)
+                _operation_checkpoint(run_id, control, "vectorizing", 0.1)
+            if dataset["modality"] in {"text", "image"} and image_method not in {"none", "pixels"}:
+                features = np.concatenate(feature_batches, axis=0)
+            feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
+            _save_matrix(work_dir / "features", features)
+            store.update_run(run_id, status="running", stage="optimizing", progress=0.1, feature_path=str(feature_path))
+        _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
 
         estimator_options = dict(settings.get("estimator", {}))
-        estimator_options["progress_callback"] = lambda done, total: store.update_run(
-            run_id, status="running", stage="optimizing", progress=0.1 + 0.9 * done / max(total, 1)
-        )
-        estimator_options["mst_progress_callback"] = lambda done, total, detail: store.update_run(
-            run_id, status="running", stage=f"building graph: {detail}", progress=min(0.1, 0.01 + 0.09 * done / max(total, 1))
-        )
+        def report_optimization(done: int, total: int) -> None:
+            progress = 0.1 + 0.9 * done / max(total, 1)
+            _operation_checkpoint(run_id, control, "optimizing", progress)
+            store.update_run(run_id, status="running", stage="optimizing", progress=progress)
+
+        def report_mst(done: int, total: int, detail: str) -> None:
+            progress = min(0.1, 0.01 + 0.09 * done / max(total, 1))
+            stage = f"building graph: {detail}"
+            _operation_checkpoint(run_id, control, stage, progress)
+            store.update_run(run_id, status="running", stage=stage, progress=progress)
+
+        estimator_options["progress_callback"] = report_optimization
+        estimator_options["mst_progress_callback"] = report_mst
         estimator = IteratedMinimumSpanningTreeEmbedder(**estimator_options)
         target_column = settings.get("target_column")
         y = None
@@ -181,7 +414,9 @@ def _run_fit(run_id: str) -> None:
             y = np.asarray([item.get("metadata", {}).get(target_column) for item in items])
             if float(estimator_options.get("target_strength") or 0) > 0:
                 y = y.astype(float)
+        _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
         coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
+        _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
         store.update_run(
@@ -193,13 +428,19 @@ def _run_fit(run_id: str) -> None:
             coordinate_path=str(coordinates_path),
         )
         _trees.pop(run_id, None)
+    except RunCancelled:
+        store.update_run(run_id, status="cancelled", stage="cancelled", error=None)
     except Exception as exc:  # expose a concise job failure to the UI
         store.update_run(run_id, status="failed", stage="failed", error=f"{type(exc).__name__}: {exc}")
+    finally:
+        if store.run(run_id)["status"] != "paused":
+            with _run_controls_lock:
+                _run_controls.pop(run_id, None)
 
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "imste_version": imste_version}
 
 
 @app.get("/api/graph-layouts")
@@ -268,6 +509,182 @@ def get_dataset(dataset_id: str) -> dict[str, Any]:
     return dataset
 
 
+@app.get("/api/datasets/{dataset_id}/categories")
+def dataset_categories(dataset_id: str, column: str) -> dict[str, Any]:
+    dataset = store.dataset(dataset_id)
+    if not dataset:
+        raise HTTPException(404, "Dataset not found.")
+    if column not in dataset["metadata_columns"]:
+        raise HTTPException(400, "Color column is not present in the dataset metadata.")
+    categories = sorted({str(item.get("metadata", {}).get(column, "")) for item in store.summaries(dataset_id)})
+    return {"column": column, "categories": categories}
+
+
+@app.get("/api/datasets/{dataset_id}/summary")
+def dataset_summary(dataset_id: str, column: str) -> dict[str, Any]:
+    """Return class counts and an unambiguous label-to-name mapping when available."""
+    dataset = store.dataset(dataset_id)
+    if not dataset:
+        raise HTTPException(404, "Dataset not found.")
+    if column not in dataset["metadata_columns"]:
+        raise HTTPException(400, "Target label column is not present in the dataset metadata.")
+
+    rows = store.summaries(dataset_id)
+    counts: Counter[str] = Counter()
+    names_by_column: dict[str, dict[str, set[str]]] = {
+        name: defaultdict(set) for name in dataset["metadata_columns"] if name != column
+    }
+    for item in rows:
+        metadata = item.get("metadata", {})
+        raw = metadata.get(column)
+        value = "(missing)" if raw is None or str(raw).strip() == "" else str(raw)
+        counts[value] += 1
+        if value != "(missing)":
+            for name_column, mapping in names_by_column.items():
+                candidate = metadata.get(name_column)
+                if candidate is not None and str(candidate).strip():
+                    mapping[value].add(str(candidate).strip())
+
+    preferred_names = ("class_name", "label_name", "target_name", "category", "class", "name")
+    ordered_columns = sorted(
+        names_by_column,
+        key=lambda name: (preferred_names.index(name.lower()) if name.lower() in preferred_names else len(preferred_names), name.lower()),
+    )
+    name_column = None
+    class_names: dict[str, str] = {}
+    for candidate_column in ordered_columns:
+        mapping = names_by_column[candidate_column]
+        if all(len(mapping.get(value, set())) == 1 for value in counts if value != "(missing)"):
+            name_column = candidate_column
+            class_names = {value: next(iter(mapping[value])) for value in counts if value != "(missing)"}
+            break
+
+    def sort_key(value: str) -> tuple[int, float | str]:
+        try:
+            return (0, float(value))
+        except ValueError:
+            return (1, value.casefold())
+
+    classes = [
+        {"value": value, "name": class_names.get(value, value), "count": counts[value]}
+        for value in sorted(counts, key=sort_key)
+    ]
+    return {
+        "total": dataset["item_count"],
+        "labeled": sum(counts.values()) - counts.get("(missing)", 0),
+        "class_column": column,
+        "name_column": name_column,
+        "classes": classes,
+    }
+
+
+def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise HTTPException(400, "Vectorizer settings must be an object.")
+    if dataset["modality"] == "text":
+        allowed = {"model_name", "batch_size", "device", "max_seq_length"}
+    elif dataset["modality"] == "image":
+        allowed = {"method", "pixel_size", "pixel_color", "model_name", "batch_size", "device"}
+        if value.get("method") not in {None, "none", "pixels", "embeddinggemma"}:
+            raise HTTPException(400, "Image method must be 'embeddinggemma' or 'none'.")
+    else:
+        allowed = {"radius", "distance", "nbits", "parallel"}
+    unknown = set(value) - allowed
+    if unknown:
+        raise HTTPException(400, f"Unknown vectorizer settings: {sorted(unknown)}")
+    if dataset["modality"] == "text" and "max_seq_length" in value:
+        limit = value["max_seq_length"]
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 32 <= limit <= 8192:
+            raise HTTPException(400, "Text max sequence length must be an integer from 32 to 8192.")
+    return dict(value)
+
+
+@app.post("/api/datasets/{dataset_id}/preprocess")
+def start_preprocess(
+    dataset_id: str,
+    background_tasks: BackgroundTasks,
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    dataset = store.dataset(dataset_id)
+    if not dataset:
+        raise HTTPException(404, "Dataset not found.")
+    if dataset["item_count"] < 2:
+        raise HTTPException(400, "At least two items are required to preprocess a dataset.")
+    vectorizer = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
+    cached = store.find_cached_preprocess(dataset_id, vectorizer)
+    if cached and cached.get("feature_path") and Path(cached["feature_path"]).is_file():
+        return cached
+    preprocess = store.create_preprocess(dataset_id, vectorizer)
+    _run_control(f"preprocess:{preprocess['id']}")
+    background_tasks.add_task(_run_preprocess, preprocess["id"])
+    return preprocess
+
+
+@app.get("/api/preprocesses/{preprocess_id}")
+def get_preprocess(preprocess_id: str) -> dict[str, Any]:
+    preprocess = store.preprocess(preprocess_id)
+    if not preprocess:
+        raise HTTPException(404, "Preprocessing operation not found.")
+    return preprocess
+
+
+@app.post("/api/preprocesses/{preprocess_id}/pause")
+def pause_preprocess(preprocess_id: str) -> dict[str, Any]:
+    preprocess = store.preprocess(preprocess_id)
+    if not preprocess:
+        raise HTTPException(404, "Preprocessing operation not found.")
+    if preprocess["status"] == "paused":
+        return preprocess
+    if preprocess["status"] not in {"queued", "running"}:
+        raise HTTPException(409, f"Cannot pause preprocessing with status {preprocess['status']}.")
+    control = _run_control(f"preprocess:{preprocess_id}")
+    control.resume_event.clear()
+    store.update_preprocess(preprocess_id, status="paused")
+    return store.preprocess(preprocess_id)
+
+
+@app.post("/api/preprocesses/{preprocess_id}/resume")
+def resume_preprocess(preprocess_id: str, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    preprocess = store.preprocess(preprocess_id)
+    if not preprocess:
+        raise HTTPException(404, "Preprocessing operation not found.")
+    if preprocess["status"] != "paused":
+        raise HTTPException(409, f"Cannot resume preprocessing with status {preprocess['status']}.")
+    control_key = f"preprocess:{preprocess_id}"
+    with _run_controls_lock:
+        control = _run_controls.get(control_key)
+        restart_worker = control is None
+        if control is None:
+            control = RunControl()
+            _run_controls[control_key] = control
+    if restart_worker:
+        store.update_preprocess(preprocess_id, status="running", error=None)
+        background_tasks.add_task(_run_preprocess, preprocess_id, True)
+    else:
+        control.resume_event.set()
+        store.update_preprocess(preprocess_id, status="running", error=None)
+    return store.preprocess(preprocess_id)
+
+
+@app.post("/api/preprocesses/{preprocess_id}/stop")
+def stop_preprocess(preprocess_id: str) -> dict[str, Any]:
+    preprocess = store.preprocess(preprocess_id)
+    if not preprocess:
+        raise HTTPException(404, "Preprocessing operation not found.")
+    if preprocess["status"] not in {"queued", "running", "paused", "stopping"}:
+        raise HTTPException(409, f"Cannot stop preprocessing with status {preprocess['status']}.")
+    control_key = f"preprocess:{preprocess_id}"
+    with _run_controls_lock:
+        control = _run_controls.get(control_key)
+    if control is None:
+        store.update_preprocess(preprocess_id, status="cancelled", stage="cancelled", error=None)
+    else:
+        control.cancel_event.set()
+        control.resume_event.set()
+        store.update_preprocess(preprocess_id, status="stopping", stage=preprocess["stage"])
+    return store.preprocess(preprocess_id)
+
+
 @app.post("/api/datasets/{dataset_id}/runs")
 def create_run(
     dataset_id: str,
@@ -279,19 +696,12 @@ def create_run(
         raise HTTPException(404, "Dataset not found.")
     if len(store.items(dataset_id)) < 2:
         raise HTTPException(400, "At least two items are required to fit IMSTE.")
-    vectorizer_options = settings.get("vectorizer", {})
+    vectorizer_options = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
     estimator_options = settings.get("estimator", {})
     allowed = {item["name"] for item in estimator_parameters()}
     unknown = set(estimator_options) - allowed
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
-    if dataset["modality"] in {"text", "image"}:
-        vectorizer_allowed = {"model_name", "batch_size", "device"}
-    else:
-        vectorizer_allowed = {"radius", "distance", "nbits", "parallel"}
-    unknown_vectorizer = set(vectorizer_options) - vectorizer_allowed
-    if unknown_vectorizer:
-        raise HTTPException(400, f"Unknown vectorizer settings: {sorted(unknown_vectorizer)}")
     target_column = settings.get("target_column")
     label_strength = float(estimator_options.get("label_strength") or 0)
     target_strength = float(estimator_options.get("target_strength") or 0)
@@ -308,11 +718,22 @@ def create_run(
                 target_values = [float(value) for value in target_values]
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, "target_strength requires a numeric metadata column.") from exc
+    preprocess_id = settings.get("preprocess_id")
+    if not preprocess_id:
+        raise HTTPException(400, "Complete preprocessing before starting the IMSTE embedding.")
+    preprocess = store.preprocess(str(preprocess_id))
+    if not preprocess or preprocess["dataset_id"] != dataset_id or preprocess["status"] != "succeeded":
+        raise HTTPException(400, "The selected preprocessing cache is not ready for this dataset.")
+    if preprocess["settings"] != vectorizer_options:
+        raise HTTPException(400, "Preprocessing settings changed. Reprocess the dataset before fitting IMSTE.")
+    run_name = f"{dataset['name']} · {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}"
     run = store.create_run(dataset_id, {
         "vectorizer": vectorizer_options,
         "estimator": estimator_options,
         "target_column": target_column,
-    })
+        "preprocess_id": preprocess_id,
+    }, run_name)
+    _run_control(run["id"])
     background_tasks.add_task(_run_fit, run["id"])
     return run
 
@@ -324,12 +745,101 @@ def list_runs(dataset_id: str) -> list[dict[str, Any]]:
     return store.runs(dataset_id)
 
 
+@app.delete("/api/runs/{run_id}")
+def delete_run(run_id: str) -> dict[str, bool]:
+    try:
+        deleted = store.delete_run(run_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, "Embedding not found.")
+    shutil.rmtree(store.runs_dir / run_id, ignore_errors=True)
+    with _tree_lock:
+        _trees.pop(run_id, None)
+    return {"deleted": True}
+
+
+@app.delete("/api/datasets/{dataset_id}")
+def delete_dataset(dataset_id: str) -> dict[str, bool]:
+    try:
+        deleted = store.delete_dataset(dataset_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, "Dataset not found.")
+    for run_id in deleted["run_ids"]:
+        shutil.rmtree(store.runs_dir / run_id, ignore_errors=True)
+        with _tree_lock:
+            _trees.pop(run_id, None)
+    for preprocess_id in deleted["preprocess_ids"]:
+        shutil.rmtree(store.runs_dir / "preprocessed" / preprocess_id, ignore_errors=True)
+    shutil.rmtree(store.datasets_dir / dataset_id, ignore_errors=True)
+    _cached_graph_preview.cache_clear()
+    _cached_graph_detail.cache_clear()
+    return {"deleted": True}
+
+
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str) -> dict[str, Any]:
     run = store.run(run_id)
     if not run:
         raise HTTPException(404, "Run not found.")
     return run
+
+
+@app.post("/api/runs/{run_id}/pause")
+def pause_run(run_id: str) -> dict[str, Any]:
+    run = store.run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found.")
+    if run["status"] == "paused":
+        return run
+    if run["status"] not in {"queued", "running"}:
+        raise HTTPException(409, f"Cannot pause a run with status {run['status']}.")
+    control = _run_control(run_id)
+    control.resume_event.clear()
+    store.update_run(run_id, status="paused")
+    return store.run(run_id)
+
+
+@app.post("/api/runs/{run_id}/resume")
+def resume_run(run_id: str, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    run = store.run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found.")
+    if run["status"] != "paused":
+        raise HTTPException(409, f"Cannot resume a run with status {run['status']}.")
+    with _run_controls_lock:
+        control = _run_controls.get(run_id)
+        restart_worker = control is None
+        if control is None:
+            control = RunControl()
+            _run_controls[run_id] = control
+    if restart_worker:
+        store.update_run(run_id, status="running", error=None)
+        background_tasks.add_task(_run_fit, run_id, True)
+    else:
+        control.resume_event.set()
+        store.update_run(run_id, status="running", error=None)
+    return store.run(run_id)
+
+
+@app.post("/api/runs/{run_id}/stop")
+def stop_run(run_id: str) -> dict[str, Any]:
+    run = store.run(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found.")
+    if run["status"] not in {"queued", "running", "paused", "stopping"}:
+        raise HTTPException(409, f"Cannot stop a run with status {run['status']}.")
+    with _run_controls_lock:
+        control = _run_controls.get(run_id)
+    if control is None:
+        store.update_run(run_id, status="cancelled", stage="cancelled", error=None)
+    else:
+        control.cancel_event.set()
+        control.resume_event.set()
+        store.update_run(run_id, status="stopping", stage=run["stage"])
+    return store.run(run_id)
 
 
 @app.get("/api/runs/{run_id}/view")
@@ -339,7 +849,7 @@ def view_points(
     xmax: float | None = None,
     ymin: float | None = None,
     ymax: float | None = None,
-    limit: int = Query(10_000, ge=1, le=10_000),
+    limit: int = Query(10_000, ge=1, le=1_000_000),
 ) -> dict[str, Any]:
     run = store.run(run_id)
     if not run or run["status"] != "succeeded":
@@ -378,6 +888,8 @@ def raster(
     ymax: float,
     width: int = Query(1000, ge=100, le=2400),
     height: int = Query(700, ge=100, le=1800),
+    color_column: str | None = None,
+    hidden_categories: str | None = None,
 ) -> Response:
     run = store.run(run_id)
     if not run or run["status"] != "succeeded":
@@ -391,9 +903,24 @@ def raster(
     coords = _xy(_coordinates(run))
     frame = pd.DataFrame({"x": coords[:, 0], "y": coords[:, 1]})
     canvas = ds.Canvas(plot_width=width, plot_height=height, x_range=(xmin, xmax), y_range=(ymin, ymax))
-    aggregate = canvas.points(frame, "x", "y", agg=ds.count())
-    shaded = tf.shade(aggregate, cmap=["#161b2d", "#5ea5ff", "#f6c96b"], how="eq_hist")
-    image = shaded.to_pil()
+    summaries = store.summaries(run["dataset_id"])
+    color_values = [str(item.get("metadata", {}).get(color_column, "")) for item in summaries] if color_column else []
+    categories = sorted(set(color_values)) if color_values else []
+    try:
+        hidden = set(json.loads(hidden_categories)) if hidden_categories else set()
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, "hidden_categories must be a JSON array of label values.") from exc
+    if color_column and color_column in store.dataset(run["dataset_id"])["metadata_columns"] and 0 < len(categories) <= 20:
+        frame["category"] = pd.Categorical(color_values, categories=categories)
+        if hidden:
+            frame = frame.loc[~frame["category"].astype(str).isin(hidden)]
+        aggregate = canvas.points(frame, "x", "y", agg=ds.count_cat("category"))
+        palette = ["#526fdd", "#e87967", "#47a88e", "#e9aa48", "#8f72c8", "#4c9ab8", "#c26496", "#8b9d49", "#d78043", "#6873aa", "#63a67a", "#ba6d64", "#a68a48", "#6277a2", "#9a6d9f", "#477d72", "#cb9569", "#737f87", "#af5869", "#64845b"]
+        shaded = tf.shade(aggregate, color_key=dict(zip(categories, palette)), how="eq_hist", alpha=255)
+    else:
+        aggregate = canvas.points(frame, "x", "y", agg=ds.count())
+        shaded = tf.shade(aggregate, cmap=["#161b2d", "#5ea5ff", "#f6c96b"], how="eq_hist", alpha=255)
+    image = tf.set_background(shaded, "white").to_pil().convert("RGB")
     output = io.BytesIO()
     image.save(output, format="PNG")
     return Response(output.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -409,7 +936,12 @@ def pick_point(run_id: str, x: float, y: float, max_distance: float | None = Non
     if max_distance is not None and distance > max_distance:
         raise HTTPException(404, "No point is close to the selected location.")
     dataset = store.dataset(run["dataset_id"])
-    return {"id": store.item_ids(dataset["id"])[int(index)], "distance": float(distance)}
+    return {
+        "id": store.item_ids(dataset["id"])[int(index)],
+        "distance": float(distance),
+        "x": float(coords[int(index), 0]),
+        "y": float(coords[int(index), 1]),
+    }
 
 
 @app.get("/api/runs/{run_id}/neighbors")

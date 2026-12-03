@@ -45,7 +45,15 @@ class Store:
                     id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL,
                     status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0,
                     stage TEXT NOT NULL DEFAULT 'queued', error TEXT,
-                    settings TEXT NOT NULL, feature_path TEXT, coordinate_path TEXT,
+                    settings TEXT NOT NULL, feature_path TEXT, coordinate_path TEXT, name TEXT,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    FOREIGN KEY(dataset_id) REFERENCES datasets(id)
+                );
+                CREATE TABLE IF NOT EXISTS preprocesses (
+                    id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL,
+                    status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0,
+                    stage TEXT NOT NULL DEFAULT 'queued', error TEXT,
+                    settings TEXT NOT NULL, feature_path TEXT,
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                     FOREIGN KEY(dataset_id) REFERENCES datasets(id)
                 );
@@ -58,10 +66,18 @@ class Store:
                 CREATE INDEX IF NOT EXISTS items_by_id ON items(dataset_id, item_id);
             """)
             db.execute(
-                "UPDATE runs SET status='failed', stage='interrupted', "
-                "error='Server restarted while this run was active.' "
+                "UPDATE runs SET status='paused', "
+                "error='Server restarted; resume this operation to continue.' "
                 "WHERE status IN ('queued', 'running')"
             )
+            db.execute(
+                "UPDATE preprocesses SET status='paused', "
+                "error='Server restarted; resume this operation to continue.' "
+                "WHERE status IN ('queued', 'running')"
+            )
+            run_columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)").fetchall()}
+            if "name" not in run_columns:
+                db.execute("ALTER TABLE runs ADD COLUMN name TEXT")
 
     def new_id(self) -> str:
         return uuid.uuid4().hex
@@ -150,16 +166,65 @@ class Store:
             ]
         return self._summary_cache[dataset_id]
 
-    def create_run(self, dataset_id: str, settings: dict[str, Any]) -> dict[str, Any]:
+    def create_run(self, dataset_id: str, settings: dict[str, Any], name: str) -> dict[str, Any]:
         run_id = self.new_id()
         stamp = now()
         with self.connect() as db:
             db.execute(
-                "INSERT INTO runs (id,dataset_id,status,progress,stage,settings,created_at,updated_at) "
-                "VALUES (?,?,'queued',0,'queued',?,?,?)",
-                (run_id, dataset_id, json.dumps(settings), stamp, stamp),
+                "INSERT INTO runs (id,dataset_id,status,progress,stage,settings,created_at,updated_at,name) "
+                "VALUES (?,?,'queued',0,'queued',?,?,?,?)",
+                (run_id, dataset_id, json.dumps(settings), stamp, stamp, name),
             )
         return self.run(run_id)
+
+    def create_preprocess(self, dataset_id: str, settings: dict[str, Any]) -> dict[str, Any]:
+        preprocess_id = self.new_id()
+        stamp = now()
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO preprocesses (id,dataset_id,status,progress,stage,settings,created_at,updated_at) "
+                "VALUES (?,?,'queued',0,'queued',?,?,?)",
+                (preprocess_id, dataset_id, json.dumps(settings, sort_keys=True), stamp, stamp),
+            )
+        return self.preprocess(preprocess_id)
+
+    def find_cached_preprocess(self, dataset_id: str, settings: dict[str, Any]) -> dict[str, Any] | None:
+        encoded = json.dumps(settings, sort_keys=True)
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT id FROM preprocesses WHERE dataset_id=? AND settings=? AND status='succeeded' "
+                "ORDER BY updated_at DESC LIMIT 1",
+                (dataset_id, encoded),
+            ).fetchone()
+        return self.preprocess(row["id"]) if row else None
+
+    def update_preprocess(self, preprocess_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        allowed = {"status", "progress", "stage", "error", "feature_path"}
+        if set(fields) - allowed:
+            raise ValueError("Unsupported preprocessing field")
+        fields["updated_at"] = now()
+        assignments = ", ".join(f"{field}=?" for field in fields)
+        with self.connect() as db:
+            db.execute(
+                f"UPDATE preprocesses SET {assignments} WHERE id=?",
+                (*fields.values(), preprocess_id),
+            )
+
+    def preprocess(self, preprocess_id: str) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM preprocesses WHERE id=?", (preprocess_id,)).fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        result["settings"] = json.loads(result["settings"])
+        return result
+
+    def preprocess_dir(self, preprocess_id: str) -> Path:
+        path = self.runs_dir / "preprocessed" / preprocess_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
@@ -190,6 +255,31 @@ class Store:
                 "SELECT id FROM runs WHERE dataset_id=? ORDER BY created_at DESC", (dataset_id,)
             ).fetchall()
         return [self.run(row["id"]) for row in rows]
+
+    def delete_run(self, run_id: str) -> dict[str, Any] | None:
+        record = self.run(run_id)
+        if not record:
+            return None
+        if record["status"] in {"queued", "running", "paused", "stopping"}:
+            raise ValueError("Stop or finish this embedding before deleting it.")
+        with self.connect() as db:
+            db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        return record
+
+    def delete_dataset(self, dataset_id: str) -> dict[str, Any] | None:
+        if not self.dataset(dataset_id):
+            return None
+        with self.connect() as db:
+            runs = db.execute("SELECT id,status FROM runs WHERE dataset_id=?", (dataset_id,)).fetchall()
+            preprocesses = db.execute("SELECT id,status FROM preprocesses WHERE dataset_id=?", (dataset_id,)).fetchall()
+            if any(row["status"] in {"queued", "running", "paused", "stopping"} for row in [*runs, *preprocesses]):
+                raise ValueError("Stop or finish active operations before deleting this dataset.")
+            db.execute("DELETE FROM runs WHERE dataset_id=?", (dataset_id,))
+            db.execute("DELETE FROM preprocesses WHERE dataset_id=?", (dataset_id,))
+            db.execute("DELETE FROM items WHERE dataset_id=?", (dataset_id,))
+            db.execute("DELETE FROM datasets WHERE id=?", (dataset_id,))
+        self._summary_cache.pop(dataset_id, None)
+        return {"run_ids": [row["id"] for row in runs], "preprocess_ids": [row["id"] for row in preprocesses]}
 
     def run_dir(self, run_id: str) -> Path:
         path = self.runs_dir / run_id
