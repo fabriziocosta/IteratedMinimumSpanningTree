@@ -38,7 +38,9 @@ For graph datasets, **Display → Graph layout** controls the selected-item pane
 Single clicks keep the neighborhood on cached, circular previews. Double-click
 a graph tile to open the full view. When Graphviz dot is selected, the server
 renders and caches a native SVG on demand from the saved nodes, edges, and
-labels. Older exports work without saved DOT source or reimporting. Graphviz
+labels. Typed graphs use a left-to-right diagram, with distinct colors for
+node types and dashed context edges. Provenance and numeric details appear
+when saved with the item. Older exports work without DOT source or reimporting. Graphviz
 (`dot`) must be installed on the host; Kamada–Kawai is available without it.
 
 ### Import a precomputed 2D layout

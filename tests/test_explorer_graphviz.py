@@ -83,6 +83,32 @@ class ExplorerGraphvizTests(unittest.TestCase):
         self.assertIn(b"<polygon", first.body)  # Graphviz arrowhead.
 
     @unittest.skipUnless(shutil.which("dot"), "Graphviz is not installed")
+    def test_notebook_style_uses_stored_types_and_provenance(self):
+        graph = {
+            "title": "Example with prior context",
+            "directed": True,
+            "nodes": [
+                {"id": "a", "node_type": "event", "label": "Selected & <current>", "focal": True},
+                {"id": "b", "node_type": "resource", "label": "Resource", "provenance": [{"source_field": "resource.name"}]},
+            ],
+            "edges": [{"source": "a", "target": "b",
+                       "label": "PRECEDES_SHARED_ACTOR|PRECEDES_SHARED_RESOURCE",
+                       "numeric_features": {"time_delta_seconds": 24}}],
+        }
+        dataset = self.store.create_dataset("Styled fixture", "graph", [{"id": "styled", "graph": graph, "metadata": {}}])
+        svg = self.app.graphviz_svg(dataset["id"], "styled").body
+        root = ElementTree.fromstring(svg)
+        captions = [node.text for node in root.iter("{http://www.w3.org/2000/svg}text")]
+        self.assertIn("Example with prior context", captions)
+        self.assertIn("Selected & <current>", captions)
+        self.assertIn("prov: resource.name", captions)
+        self.assertIn("[time_delta_s=24]", captions)
+        self.assertIn("PRECEDES_SHARED_ACTOR", captions)
+        self.assertIn("PRECEDES_SHARED_RESOURCE", captions)
+        for expected in (b"#ffedd5", b"#dcfce7", b"#7c3aed", b"stroke-dasharray"):
+            self.assertIn(expected, svg)
+
+    @unittest.skipUnless(shutil.which("dot"), "Graphviz is not installed")
     def test_saved_graph_is_rendered_without_executing_uploaded_dot(self):
         result = self.app.graphviz_svg(self.dataset_id, "has-dot")
         self.assertIn(b"Structured graph", result.body)

@@ -29,6 +29,7 @@ from scipy.spatial import cKDTree
 from imste import IteratedMinimumSpanningTreeEmbedder, __version__ as imste_version
 from imste._preprocessing import fit_transform_input, make_preprocessor
 
+from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
 
@@ -174,25 +175,6 @@ def _cached_graph_detail(dataset_id: str, item_id: str, graph_layout: str) -> tu
     return graph_view, graph.number_of_nodes(), graph.number_of_edges()
 
 
-def _graphviz_source(graph: nx.Graph) -> str:
-    """Build DOT from graph data. Do not pass uploaded DOT directives to Graphviz."""
-    def label(value: object) -> str:
-        plain = "".join(c if c == "\n" or c.isprintable() else " " for c in str(value))
-        return '"' + plain.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
-
-    directed = graph.is_directed()
-    lines = ["digraph {" if directed else "graph {",
-             'node [shape=box, style="rounded", color="#3a5b7d", fontname="Arial"];',
-             'edge [color="#526479", fontname="Arial"];']
-    ids = {node: f"n{i}" for i, node in enumerate(graph)}
-    for node, attrs in graph.nodes(data=True):
-        lines.append(f'{ids[node]} [label={label(attrs.get("label") or node)}];')
-    for source, target, attrs in graph.edges(data=True):
-        caption = f' [label={label(attrs["label"])}]' if attrs.get("label") else ""
-        lines.append(f'{ids[source]} {"->" if directed else "--"} {ids[target]}{caption};')
-    return "\n".join([*lines, "}"])
-
-
 @lru_cache(maxsize=256)
 def _cached_graphviz_svg(dataset_id: str, item_id: str) -> str:
     item = store.item(dataset_id, item_id)
@@ -202,8 +184,10 @@ def _cached_graphviz_svg(dataset_id: str, item_id: str) -> str:
     if dot is None:
         raise HTTPException(503, "Graphviz dot is not available on this server.")
     try:
+        graph = item["graph"]
+        title = graph.get("title") or item.get("metadata", {}).get("graph_title")
         return subprocess.run(
-            [dot, "-Tsvg"], input=_graphviz_source(_graph_objects([item])[0]),
+            [dot, "-Tsvg"], input=graphviz_source(graph, title if isinstance(title, str) else None),
             encoding="utf-8", capture_output=True, check=True, timeout=30,
         ).stdout
     except subprocess.TimeoutExpired as exc:
@@ -637,6 +621,7 @@ async def import_layout(file: UploadFile = File(...)) -> dict[str, Any]:
                 "id": item_id, "nodes": graph["nodes"], "edges": graph["edges"],
                 "metadata": metadata, "directed": bool(graph.get("directed", False)),
                 "dot": point.get("dot"),
+                "title": graph.get("title") or point.get("title"),
             })
             point_texts.append(text)
         if not np.isfinite(coordinates).all():
@@ -1243,7 +1228,7 @@ def get_item(dataset_id: str, item_id: str, graph_layout: str = "kamada_kawai") 
     if dataset["modality"] == "graph":
         if graph_layout in {"preview", "dot"}:
             graph_view, node_count, edge_count = _cached_graph_preview(dataset_id, item_id)
-            result["graph_svg_url"] = f"/api/datasets/{quote(dataset_id, safe='')}/graphviz.svg?item_id={quote(item_id, safe='')}"
+            result["graph_svg_url"] = f"/api/datasets/{quote(dataset_id, safe='')}/graphviz.svg?item_id={quote(item_id, safe='')}&style=studio-v1"
         else:
             graph_view, node_count, edge_count = _cached_graph_detail(dataset_id, item_id, graph_layout)
         result["graph_view"] = graph_view
