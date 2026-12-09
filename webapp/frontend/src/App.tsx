@@ -641,18 +641,35 @@ function App() {
       autosize: true, showlegend: false, dragmode: 'pan',
       margin: { l: 0, r: 0, t: 0, b: 0 },
       paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
-      xaxis: { range: [b.xmin, b.xmax], visible: false, showgrid: false, zeroline: false },
-      yaxis: { range: [b.ymin, b.ymax], visible: false, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1 },
+      xaxis: { range: [b.xmin, b.xmax], autorange: false, visible: false, showgrid: false, zeroline: false },
+      yaxis: { range: [b.ymin, b.ymax], autorange: false, visible: false, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1 },
       images: rasterUrl ? [{ source: rasterUrl, xref: 'x', yref: 'y', x: b.xmin, y: b.ymax, sizex: b.xmax - b.xmin, sizey: b.ymax - b.ymin, sizing: 'stretch', opacity: 1, layer: 'below' }] : [],
       shapes: [],
     }
   }, [view, viewBounds, rasterUrl, selectedId, detail, colorColumn, categoryValues])
 
+  const resetViewport = () => {
+    if (refreshTimer.current !== undefined) {
+      window.clearTimeout(refreshTimer.current)
+      refreshTimer.current = undefined
+    }
+    // The server returns the full embedding bounds even for a viewport-limited request.
+    if (view) setViewBounds({ ...view.bounds })
+  }
+
   const refreshViewport = (event: Record<string, unknown>) => {
-    const left = event['xaxis.range[0]']; const right = event['xaxis.range[1]']
-    const bottom = event['yaxis.range[0]']; const top = event['yaxis.range[1]']
-    if ([left, right, bottom, top].every((value) => typeof value === 'number')) {
-      if (refreshTimer.current) window.clearTimeout(refreshTimer.current)
+    if (event['xaxis.autorange'] === true || event['yaxis.autorange'] === true) {
+      resetViewport()
+      return
+    }
+    const xRange = event['xaxis.range']
+    const yRange = event['yaxis.range']
+    const left = Array.isArray(xRange) ? xRange[0] : event['xaxis.range[0]']
+    const right = Array.isArray(xRange) ? xRange[1] : event['xaxis.range[1]']
+    const bottom = Array.isArray(yRange) ? yRange[0] : event['yaxis.range[0]']
+    const top = Array.isArray(yRange) ? yRange[1] : event['yaxis.range[1]']
+    if ([left, right, bottom, top].every((value) => typeof value === 'number' && Number.isFinite(value))) {
+      if (refreshTimer.current !== undefined) window.clearTimeout(refreshTimer.current)
       const next = { xmin: left as number, xmax: right as number, ymin: bottom as number, ymax: top as number }
       const old = viewBounds || view?.bounds
       const zoomingIn = old && (next.xmax - next.xmin < old.xmax - old.xmin || next.ymax - next.ymin < old.ymax - old.ymin)
@@ -661,7 +678,10 @@ function App() {
         next.xmin = selectedPoint.x - width / 2; next.xmax = selectedPoint.x + width / 2
         next.ymin = selectedPoint.y - height / 2; next.ymax = selectedPoint.y + height / 2
       }
-      refreshTimer.current = window.setTimeout(() => setViewBounds(next), 250)
+      refreshTimer.current = window.setTimeout(() => {
+        refreshTimer.current = undefined
+        setViewBounds(next)
+      }, 250)
     }
   }
 
@@ -987,7 +1007,14 @@ function App() {
         <div className="global-plot">
           {ready && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
-            data={plotData} layout={plotLayout} config={{ responsive: true, displaylogo: false, modeBarButtonsToRemove: ['lasso2d', 'select2d'] }}
+            data={plotData} layout={plotLayout} config={{
+              responsive: true, displaylogo: false,
+              modeBarButtonsToRemove: ['lasso2d', 'select2d', 'resetScale2d'],
+              modeBarButtonsToAdd: [{
+                name: 'Reset axes', title: 'Reset axes', click: resetViewport,
+                icon: { width: 24, height: 24, path: 'M2 11l10-9 10 9-2 2-2-2v10h-5v-6h-2v6H6V11l-2 2z' },
+              }],
+            }}
             onRelayout={refreshViewport as any}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
