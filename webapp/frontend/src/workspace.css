@@ -190,6 +190,8 @@ main.explorer-shell {
 .parameters-sidebar .global-controls select { width: 100%; max-width: none; color: var(--ink); border-color: var(--line); }
 .parameters-sidebar .shape-toggle { height: auto; background: var(--surface); border-color: var(--line); }
 .parameters-sidebar .shape-toggle button { min-height: 28px; }
+.parameters-sidebar .renderer-toggle button:disabled { opacity: .5; cursor: default; }
+.parameters-sidebar .graph-layout-controls { display: flex; margin-bottom: 5px; }
 .parameters-sidebar :is(.grid-size-control, .text-font-control) { flex: 1 0 100%; margin: 3px 0; color: var(--muted); }
 .parameters-sidebar :is(.grid-size-control, .text-font-control) input { width: auto; min-width: 0; flex: 1; }
 

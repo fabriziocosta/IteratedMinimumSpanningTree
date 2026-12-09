@@ -929,12 +929,20 @@ function App() {
         {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading">
           <StudioHeading icon="display" id="display-heading">Display</StudioHeading>
           {dataset?.modality === 'graph' && <div className="display-setting-group">
-            <label className="field"><span>Graph layout</span><select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value as 'dot' | 'force')}>{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'D3 force layout'}</option>)}</select></label>
+            <h3>Graph layout</h3>
+            <div className="graph-layout-controls">
+              <RendererToggle label="Graph layout" value={graphLayout} onChange={setGraphLayout} options={[
+                { value: 'dot', label: 'Graphviz dot', disabled: !availableGraphLayouts.includes('dot') },
+                { value: 'force', label: 'D3 force' },
+              ]} />
+            </div>
             <small className="vectorizer-note">Double-click an item to see its full graph.</small>
             {graphLayout === 'force' && <ForceLayoutSettings options={forceOptions} onChange={setForceOptions} icon={<StudioIcon name="settings" />} />}
           </div>}
           <h3>Global view</h3>
-          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button></div></div>
+          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<RendererToggle label="Map renderer" value={rendererMode} onChange={setRendererMode} options={[
+            { value: 'plotly', label: 'Plotly' }, { value: 'datashader', label: 'Datashader' },
+          ]} /></div>
           {rendererMode === 'plotly' && <details className="settings-disclosure plot-appearance">
             <summary><StudioIcon name="settings" />Map appearance</summary>
             <label className="field plot-dot-size"><span>Dot size <output aria-hidden="true">{plotAppearance.dotSize}%</output></span>
@@ -1028,6 +1036,20 @@ const STUDIO_ICONS = {
   upload: 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
   play: 'm8 4 12 8-12 8V4Z',
   trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+}
+
+function RendererToggle<T extends string>({ label, value, options, onChange }: {
+  label: string
+  value: T
+  options: readonly { value: T; label: string; disabled?: boolean }[]
+  onChange: (value: T) => void
+}) {
+  return <div className="shape-toggle renderer-toggle" role="group" aria-label={label}>
+    {options.map((option) => <button key={option.value} type="button"
+      className={value === option.value ? 'active' : ''} aria-pressed={value === option.value}
+      disabled={option.disabled} title={option.disabled ? `${option.label} is unavailable on this server` : undefined}
+      onClick={() => onChange(option.value)}>{option.label}</button>)}
+  </div>
 }
 
 function StudioIcon({ name }: { name: keyof typeof STUDIO_ICONS }) {
