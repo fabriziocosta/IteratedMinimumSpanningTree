@@ -1,6 +1,8 @@
 /* Align one or more measured bars in the centered Studio header. */
 .studio-progress {
   --studio-action-space: 4.25rem;
+  --studio-label-height: 1rem;
+  --studio-label-gap: .18rem;
   width: min(34rem, calc(100% - 2 * var(--studio-action-space)));
   max-width: 100%;
   margin: 0 auto;
@@ -31,6 +33,18 @@
   display: grid;
   gap: .36rem;
 }
+.studio-progress__meter {
+  display: grid;
+  min-width: 0;
+  gap: var(--studio-label-gap);
+}
+.studio-progress__label {
+  min-width: 0;
+  font-size: .74rem;
+  font-weight: 600;
+  line-height: var(--studio-label-height);
+  overflow-wrap: anywhere;
+}
 .studio-progress__track {
   height: .55rem;
   border-radius: 1rem;
@@ -50,7 +64,8 @@
 .studio-progress__actions {
   position: absolute;
   inset-inline-start: calc(100% + .45rem);
-  inset-block-start: 50%;
+  /* Center against the tracks, rather than the text above each track. */
+  inset-block-start: calc(50% + (var(--studio-label-height) + var(--studio-label-gap)) / 2);
   transform: translateY(-50%);
   display: flex;
   gap: .12rem;

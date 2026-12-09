@@ -725,6 +725,21 @@ function App() {
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
   const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'CSV or JSON' : 'Graph JSON'
   const prepActive = !!preprocess && runningStatus(preprocess.status)
+  const fitUsesCurrentFeatures = ready && featuresReady && run?.settings.preprocess_id === preprocess?.id
+  const fitWasTuned = !!run?.settings.tuning
+  const fitUsesCurrentSettings = !!run && parameters.every((parameter) =>
+    (fitWasTuned && Object.hasOwn(run.settings.tuning_results?.best_params || {}, parameter.name))
+      || JSON.stringify(estimator[parameter.name] ?? parameter.default) === JSON.stringify(run.settings.estimator?.[parameter.name] ?? parameter.default))
+  const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
+  const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
+  const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : 'documents'
+  const inspectHint = 'Select a point, then double-click a neighborhood tile to inspect it.'
+  const workflowSteps = [
+    { id: 'workflow-dataset', name: 'Dataset', note: dataset ? 'Loaded' : 'Choose or import' },
+    { id: 'workflow-prepare', name: 'Prepare features', note: featuresReady ? 'Ready' : prepActive || preprocessing ? 'In progress' : dataset ? 'Prepare to fit' : 'Needs a dataset' },
+    { id: 'workflow-fit', name: 'Fit embedding', note: fitMatches ? 'Complete' : busy || fitting ? 'In progress' : featuresReady ? 'Ready to fit' : 'Needs features' },
+    { id: 'workflow-explore', name: 'Explore', note: fitMatches ? 'Map ready' : ready ? 'Previous map' : 'Needs a fit' },
+  ]
   const mapStatus = ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.' : startMode === 'existing'
       ? 'Choose a saved embedding or import a 2D layout.'
       : !dataset ? 'Choose or import a dataset to get started.'
@@ -738,12 +753,13 @@ function App() {
       const trials = run.settings.tuning_progress
       return {
         title: run.settings.tuning ? 'Tuning embedding' : 'Building embedding',
-        description: trials ? `${run.stage} · ${trials.completed}/${trials.total} trials · Best score ${trials.best_score.toFixed(3)}` : run.stage,
+        label: 'Overall fit',
+        description: trials && Number.isFinite(trials.best_score) ? `${run.stage} · Best score ${trials.best_score.toFixed(3)}` : run.stage,
         status: run.status,
         fraction: run.progress,
         elapsed: formatDuration(elapsed),
         eta: run.progress > .05 ? formatDuration(elapsed * (1 / run.progress - 1)) : undefined,
-        subprogress: trials && trials.total > 0 ? { label: `Tuning trials: ${trials.completed} of ${trials.total}`, fraction: trials.completed / trials.total } : undefined,
+        subprogress: trials && trials.total > 0 ? { label: `Trials · ${trials.completed} of ${trials.total}`, fraction: trials.completed / trials.total } : undefined,
         onPause: () => void controlRun('pause'),
         onResume: () => void controlRun('resume'),
         onStop: () => void controlRun('stop'),
@@ -752,7 +768,7 @@ function App() {
     if (preprocess && runningStatus(preprocess.status)) {
       const elapsed = Math.max(0, (clockNow - Date.parse(preprocess.created_at)) / 1000)
       return {
-        title: 'Preparing features', description: preprocess.stage, status: preprocess.status,
+        title: 'Preparing features', label: 'Feature preparation', description: preprocess.stage, status: preprocess.status,
         fraction: preprocess.progress, elapsed: formatDuration(elapsed),
         eta: preprocess.progress > .05 ? formatDuration(elapsed * (1 / preprocess.progress - 1)) : undefined,
         onPause: () => void controlPreprocess('pause'),
@@ -764,7 +780,8 @@ function App() {
       const elapsed = run.updated_at && run.stage !== 'imported' ? (Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000 : NaN
       return {
         title: ready ? run.stage === 'imported' ? 'Layout ready' : 'Embedding complete' : run.status === 'cancelled' ? 'Embedding stopped' : 'Embedding failed',
-        description: ready ? 'Select a point to explore its neighborhood.' : run.error || run.stage,
+        label: run.stage === 'imported' ? 'Layout' : 'Overall fit',
+        description: ready ? startMode === 'pipeline' && !fitMatches ? `Previous embedding. ${inspectHint}` : inspectHint : run.error || run.stage,
         status: ready ? 'succeeded' as const : run.status === 'cancelled' ? 'cancelled' as const : 'failed' as const,
         fraction: run.progress,
         elapsed: Number.isFinite(elapsed) ? formatDuration(elapsed) : undefined,
@@ -784,6 +801,18 @@ function App() {
       <StudioHeading icon="layers">Embedding</StudioHeading>
       <p className="card-intro">{startMode === 'pipeline' ? 'Start from a dataset and fit a new embedding.' : 'Explore a completed embedding without fitting again.'}</p>
       <div className="start-choice-buttons" role="group" aria-label="Embedding mode"><button className={startMode === 'pipeline' ? 'active' : ''} aria-pressed={startMode === 'pipeline'} onClick={() => { setStartMode('pipeline') }}><StudioIcon name="plus" />Build new</button><button className={startMode === 'existing' ? 'active' : ''} aria-pressed={startMode === 'existing'} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}><StudioIcon name="folder" />Open saved</button></div>
+      {startMode === 'pipeline' && <ol className="workflow-path" aria-label="Build workflow">
+        {workflowSteps.map((step, index) => <li key={step.id} data-state={index === activeStage ? 'current' : index < activeStage ? 'done' : 'upcoming'}>
+          <button type="button" aria-current={index === activeStage ? 'step' : undefined} aria-controls={step.id} onClick={() => {
+            const section = document.getElementById(step.id)
+            section?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            section?.focus({ preventScroll: true })
+          }}>
+            <span className="workflow-step-number" aria-hidden="true">{index < activeStage ? '✓' : index + 1}</span>
+            <span><strong>{step.name}</strong><small>{step.note}</small></span>
+          </button>
+        </li>)}
+      </ol>}
       {startMode === 'existing' && <div className="start-existing-controls">
         <label className="field"><span>Dataset</span><select value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); setDatasetId(e.target.value); if (selectedDataset) { setModality(selectedDataset.modality); const label = conventionalLabelColumn(selectedDataset.metadata_columns); setColorColumn(label); setTargetColumn(label) } setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
         {dataset && <label className="field"><span>Completed embedding</span><select disabled={!completedRuns.length} value={run?.status === 'succeeded' ? runId : ''} onChange={(e) => { setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null) }}><option value="">{completedRuns.length ? 'Choose an embedding' : 'No completed embeddings'}</option>{completedRuns.map((entry) => <option key={entry.id} value={entry.id}>{runName(entry)}</option>)}</select></label>}
@@ -814,11 +843,12 @@ function App() {
       </div>}
     </section>
 
-    {startMode === 'pipeline' && <section className="pipeline-step dataset-intake">
+    {startMode === 'pipeline' && <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake">
       <StudioHeading icon="database">Dataset</StudioHeading>
       <div className="dataset-fields">
         <label className="field"><span>Data type</span><select value={modality} onChange={(e) => { setModality(e.target.value as typeof modality); setDatasetId(''); setUpload(null); setViewBounds(null); setVectorizer({}); setPreprocess(null); setRunId(''); setRuns([]); setSelectedId(''); setSelectedPoint(null) }} aria-label="Data type"><option value="image">Images</option><option value="text">Text</option><option value="graph">Graphs</option></select></label>
       <label className="field" htmlFor="dataset-select"><span>Saved dataset</span><select id="dataset-select" value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); const labelColumn = conventionalLabelColumn(selectedDataset?.metadata_columns || []); setDatasetId(e.target.value); if (selectedDataset) setModality(selectedDataset.modality); setRuns([]); setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setTargetColumn(labelColumn); setColorColumn(labelColumn); setVectorizer(selectedDataset?.modality === 'image' ? { method: 'none' } : {}); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
+      {dataset && <p className="dataset-loaded intake-hint" role="status"><strong>{dataset.item_count.toLocaleString()} {dataset.item_count === 1 ? dataUnit.slice(0, -1) : dataUnit} loaded</strong></p>}
       {dataset && runs.length > 0 && <details className="settings-disclosure previous-settings"><summary>Reuse settings from a previous run</summary><label className="field" htmlFor="run-select"><span>Previous run</span><select id="run-select" value={runId} onChange={(e) => { const selectedRun = runs.find((item) => item.id === e.target.value); setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); void restoreRunConfiguration(selectedRun) }}><option value="">Choose a run</option>{runs.map((item) => <option key={item.id} value={item.id}>{runName(item)} · {item.status}</option>)}</select></label></details>}
       </div>
       <form className="dataset-upload" onSubmit={uploadDataset}>
@@ -836,8 +866,9 @@ function App() {
     </section>}
 
     {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
-    {startMode === 'pipeline' && dataset && <section className={`pipeline-step preprocess-step workflow-preprocess ${featuresReady ? 'step-done' : ''}`}>
-      <StudioHeading icon="layers">Preprocessing</StudioHeading>
+    {startMode === 'pipeline' && <section id="workflow-prepare" tabIndex={-1} className="pipeline-step workflow-preprocess">
+      <StudioHeading icon="layers">Prepare features</StudioHeading>
+      {dataset ? <>
       <p className="intake-hint">{modality === 'image' ? 'Choose how to turn images into features.' : modality === 'text' ? 'Text features use EmbeddingGemma 2 by default.' : 'Graph features use the nodes and connections.'}</p>
       {modality === 'image' && <div className="pipeline-preprocess-fields primary-preprocess">
         <Field label="Image representation" value={vectorizer.method ?? 'none'} onChange={(value) => { setVectorizer((v) => ({ ...v, method: value })) }} kind="choice" choices={['none', 'embeddinggemma']} />
@@ -852,13 +883,16 @@ function App() {
       </div>
       </details>
       <div className="preprocess-next">
-        <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved features…' : featuresReady ? 'Features ready. You can fit an embedding.' : prepActive ? 'See the progress above.' : preprocess?.status === 'succeeded' ? 'Settings changed. Prepare features again.' : 'Prepare features to enable fitting.'}</span>
-        {!featuresReady && !prepActive && <button type="button" className="primary-button" onClick={startPreprocess} disabled={restoringPipelineConfiguration || preprocessing}><StudioIcon name="play" />{preprocessing ? 'Preparing…' : 'Prepare features'}</button>}
+        <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved features…' : featuresReady ? 'Features ready. You can fit an embedding.' : prepActive ? 'See the progress above.' : preprocess?.status === 'succeeded' ? 'Preprocessing settings changed. The saved features no longer match.' : 'Prepare features to enable fitting.'}</span>
+        {!featuresReady && !prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={restoringPipelineConfiguration || preprocessing || busy || fitting}><StudioIcon name="play" />{preprocessing ? 'Preparing…' : preprocess?.status === 'succeeded' ? 'Prepare again' : 'Prepare features'}</button>}
       </div>
       {preprocess?.status === 'failed' && <div className="error-banner">Preprocessing failed: {preprocess.error || preprocess.stage}</div>}
+      </> : <p className="intake-hint workflow-requirement">Choose a dataset to enable feature preparation.</p>}
     </section>}
-    {startMode === 'pipeline' && dataset && featuresReady && <section className="settings-panel pipeline-step">
-      <div className="pipeline-step-title"><StudioIcon name="settings" /><div><h2>Fit an embedding</h2><p>Use the defaults or adjust the fit below.</p></div></div>
+    {startMode === 'pipeline' && <section id="workflow-fit" tabIndex={-1} className="settings-panel pipeline-step workflow-fit">
+      <StudioHeading icon="settings">Fit embedding</StudioHeading>
+      {dataset && featuresReady ? <>
+      <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : ready ? 'Fit with these settings to update the map.' : 'Use the defaults or adjust the fit below.'}</p>
       <div className="settings-content">
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure advanced-fit">
@@ -879,8 +913,12 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button className="primary-button" onClick={startFit} disabled={!featuresReady || fitting || !!busy || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={fitting || busy || prepActive || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
+      </> : <div className="workflow-locked">
+        <p className="intake-hint workflow-requirement">Available after features are ready.</p>
+        <button type="button" className="primary-button" disabled><StudioIcon name="play" />Fit embedding</button>
+      </div>}
     </section>}
 
     {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results"><strong>Best tuning result</strong><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
@@ -913,7 +951,7 @@ function App() {
       </aside>
 
     <section className="panels explorer-views" aria-label="Embedding views">
-      <article className="panel global-panel">
+      <article id="workflow-explore" tabIndex={-1} className="panel global-panel">
         <PanelHeading icon="scatter" title="Global view" />
         <div className="global-plot">
           {ready && view ? <Plot
@@ -930,7 +968,7 @@ function App() {
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel">
         <PanelHeading icon="grid" title="Neighborhood" />
-        {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? `Its closest items will appear in a ${gridShape === 'hex' ? 'hexagonal' : 'square'} neighborhood.` : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
+        {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? 'Then double-click a neighborhood tile to inspect it.' : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
             const previewItem = cell.center ? (selectedId ? sourcePreviews[selectedId] || detail : undefined) : (point ? sourcePreviews[point.id] : undefined)
@@ -953,7 +991,7 @@ function App() {
             </button>
           })}
         </div>}
-        <div className="panel-footer neighborhood-footer">{selectedId ? `${neighbors.length} nearest neighbors` : ''}</div>
+        <div className="panel-footer neighborhood-footer">{selectedId ? `${neighbors.length} nearest neighbors · Double-click a tile to inspect it` : ''}</div>
       </article> :
 
       <article className="panel detail-panel">

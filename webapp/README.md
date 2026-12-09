@@ -84,7 +84,9 @@ again. Files selected but not yet imported need to be chosen again.
 
 In **Build new**, choose a data type and either select a saved dataset or import
 a new one. Pick the representation, then select **Prepare features**. Once the
-features are ready, fit the embedding. Less frequently changed controls are
+features are ready, fit the embedding. The workflow at the top shows what’s
+ready and what’s still needed. When the map is ready, select a point and
+double-click a neighborhood tile to inspect it. Less frequently changed controls are
 under **Advanced preprocessing** and **Advanced IMSTE parameters**. Use
 **Reuse settings from a previous run** to restore a prior fit configuration.
 

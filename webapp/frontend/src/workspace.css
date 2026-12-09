@@ -322,7 +322,8 @@ main.explorer-shell { --header-offset: var(--header-height); }
   max-height: calc(100dvh - var(--header-offset) - 2 * var(--gutter));
 }
 .explorer-views > .panel {
-  height: clamp(440px, calc(100dvh - var(--header-offset) - 2 * var(--gutter)), 1100px);
+  --view-panel-height: clamp(440px, calc(100dvh - var(--header-offset) - 2 * var(--gutter)), 1100px);
+  height: var(--view-panel-height);
 }
 .parameters-sidebar .start-existing-controls { gap: 10px; }
 .parameters-sidebar .start-choice-buttons { justify-content: flex-start; }
@@ -412,11 +413,11 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .parameters-sidebar .advanced-fit .parameter-grid > .field > span { overflow-wrap: anywhere; }
 .parameters-sidebar .advanced-fit .json-field { grid-column: 1 / -1; }
 @media (max-width: 1000px) {
-  .explorer-views > .panel { height: clamp(400px, 72dvh, 680px); }
+  .explorer-views > .panel { --view-panel-height: clamp(400px, 72dvh, 680px); }
 }
 @media (max-width: 720px) {
   .parameters-sidebar { position: static; max-height: none; }
-  .explorer-views > .panel { height: clamp(340px, 68dvh, 520px); }
+  .explorer-views > .panel { --view-panel-height: clamp(340px, 68dvh, 520px); }
 }
 
 /* Keep metadata visible under the selected item instead of hiding columns offscreen. */
@@ -451,3 +452,84 @@ main.explorer-shell { --header-offset: var(--header-height); }
 
 .explorer-views .panel-heading { padding-inline: 12px; }
 .explorer-views .panel-heading > h2 { display: inline-flex; align-items: center; gap: 11px; }
+
+/* Show the build path upfront without exposing advanced form controls early. */
+.parameters-sidebar .workflow-path {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.workflow-path li { min-width: 0; }
+.parameters-sidebar .workflow-path button {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 39px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ink);
+  background: var(--bar);
+  text-align: left;
+}
+.parameters-sidebar .workflow-path button > span:last-child { min-width: 0; }
+.workflow-step-number {
+  display: grid;
+  flex: 0 0 17px;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 700;
+}
+.workflow-path strong, .workflow-path small { display: block; line-height: 1.25; overflow-wrap: anywhere; }
+.workflow-path strong { font-size: 11px; }
+.workflow-path small { margin-top: 2px; color: var(--muted); font-size: 10px; }
+.parameters-sidebar .workflow-path li[data-state=current] button { border-color: #9cb1c8; background: var(--active); }
+.workflow-path li[data-state=current] .workflow-step-number { color: white; background: var(--blue); }
+.parameters-sidebar .workflow-path button:hover { border-color: var(--line); }
+.parameters-sidebar .dataset-loaded { color: var(--blue); }
+.parameters-sidebar .workflow-requirement { margin-top: 9px; }
+.parameters-sidebar .workflow-locked { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.parameters-sidebar .workflow-locked .workflow-requirement { margin-block: 4px 0; }
+.parameters-sidebar .workflow-locked button { margin-inline-start: auto; }
+.parameters-sidebar .primary-button.workflow-action-next { background: var(--blue); color: white; border-color: var(--blue); }
+.parameters-sidebar .primary-button.workflow-action-next:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); }
+[id^="workflow-"]:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.explorer-views .panel-footer.neighborhood-footer { white-space: normal; height: auto; min-height: 30px; padding-block: 5px; }
+
+/* Wrap every legend label and let the panel grow if the map needs more room. */
+.explorer-views > .global-panel:has(.class-legend) {
+  height: auto;
+  min-height: var(--view-panel-height);
+}
+.explorer-views .global-panel:has(.class-legend) .global-plot {
+  flex: 1 0 260px;
+  min-width: 0;
+}
+.explorer-views .global-legend-footer:has(.class-legend) {
+  min-height: 0;
+  overflow: visible;
+}
+.explorer-views .class-legend {
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  gap: 2px 10px;
+}
+.explorer-views .class-legend-item {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
