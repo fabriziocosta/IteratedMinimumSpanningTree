@@ -4,6 +4,7 @@ import type { Data, Layout } from 'plotly.js'
 import { StudioProgress } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
 import { ForceGraphDetail } from './ForceGraphDetail'
+import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSettings'
 import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor } from './plotlyAppearance'
 import type { Outline, PaletteId } from './plotlyAppearance'
 import { loadExplorerSession, saveExplorerSession } from './explorerSession'
@@ -107,6 +108,7 @@ function App() {
   const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
   const [isolatedCategory, setIsolatedCategory] = useState<string | null>(initialSession.isolatedCategory)
   const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>(initialSession.rendererMode)
+  const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
   const mapPalette = rendererMode === 'plotly' ? PALETTES[plotAppearance.palette].colors : CLASS_PALETTE
   useEffect(() => { saveAppearance(plotAppearance) }, [plotAppearance])
@@ -714,7 +716,7 @@ function App() {
     const result = fullGraph?.key === fullGraphKey ? fullGraph : null
     if (result?.error) return <div className="empty-detail">{result.error}</div>
     if (!result?.view) return <div className="empty-detail">Loading graph layout…</div>
-    return <ForceGraphDetail key={fullGraphKey} sessionKey={fullGraphKey} graph={result.view} fullViewSource={dataset ? `/api/datasets/${encodeURIComponent(dataset.id)}/item?item_id=${encodeURIComponent(selectedId)}&graph_layout=force` : undefined} />
+    return <ForceGraphDetail key={fullGraphKey} sessionKey={fullGraphKey} graph={result.view} options={forceOptions} fullViewSource={dataset ? `/api/datasets/${encodeURIComponent(dataset.id)}/item?item_id=${encodeURIComponent(selectedId)}&graph_layout=force` : undefined} />
   }
 
   const runningStatus = (status?: string): status is 'queued' | 'running' | 'paused' | 'stopping' =>
@@ -928,6 +930,7 @@ function App() {
           {dataset?.modality === 'graph' && <div className="display-setting-group">
             <label className="field"><span>Graph layout</span><select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value as 'dot' | 'force')}>{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'D3 force layout'}</option>)}</select></label>
             <small className="vectorizer-note">Double-click an item to see its full graph.</small>
+            {graphLayout === 'force' && <ForceLayoutSettings options={forceOptions} onChange={setForceOptions} icon={<StudioIcon name="settings" />} />}
           </div>}
           <h3>Global view</h3>
           <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button></div></div>

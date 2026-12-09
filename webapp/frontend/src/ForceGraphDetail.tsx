@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force'
 import type { Simulation, SimulationLinkDatum, SimulationNodeDatum } from 'd3-force'
+import type { ForceLayoutOptions } from './ForceLayoutSettings'
 import { FullGraphLink } from './FullGraphLink'
 import './ForceGraphDetail.css'
 
@@ -82,7 +83,7 @@ function edgeGeometry(a: Point, b: Point, offset: number, directed: boolean) {
     x: (start.x + 2 * middle.x + end.x) / 4, y: (start.y + 2 * middle.y + end.y) / 4 - 3 }
 }
 
-export function ForceGraphDetail({ graph, sessionKey, fullViewSource }: { graph: ForceGraph; sessionKey?: string; fullViewSource?: string }) {
+export function ForceGraphDetail({ graph, sessionKey, fullViewSource, options }: { graph: ForceGraph; options: ForceLayoutOptions; sessionKey?: string; fullViewSource?: string }) {
   const svg = useRef<SVGSVGElement>(null)
   const simulation = useRef<Simulation<Body, Spring> | null>(null)
   const bodies = useRef(new Map<string, Body>())
@@ -146,9 +147,9 @@ export function ForceGraphDetail({ graph, sessionKey, fullViewSource }: { graph:
         }
         draw(current.nodes())
       }
-      current?.force('x', forceX<Body>(next.width / 2).strength(.07))
-        .force('y', forceY<Body>(next.height / 2).strength(.07))
-        .alpha(.28).restart()
+      current?.force<ReturnType<typeof forceX<Body>>>('x')?.x(next.width / 2)
+      current?.force<ReturnType<typeof forceY<Body>>>('y')?.y(next.height / 2)
+      current?.alpha(.28).restart()
     })
     observer.observe(svg.current)
     return () => observer.disconnect()
@@ -176,11 +177,11 @@ export function ForceGraphDetail({ graph, sessionKey, fullViewSource }: { graph:
       springs.push({ source: edge.source, target: edge.target })
     }
     const current = forceSimulation<Body, Spring>(nodes)
-      .force('link', forceLink<Body, Spring>(springs).id((node) => node.id).distance(76).strength(.46))
-      .force('charge', forceManyBody<Body>().strength(-150))
+      .force('link', forceLink<Body, Spring>(springs).id((node) => node.id))
+      .force('charge', forceManyBody<Body>())
       .force('collide', forceCollide<Body>(nodes.length < 50 ? 23 : 14))
-      .force('x', forceX<Body>(width / 2).strength(.07))
-      .force('y', forceY<Body>(height / 2).strength(.07))
+      .force('x', forceX<Body>(width / 2))
+      .force('y', forceY<Body>(height / 2))
       .on('tick', () => draw(nodes))
     simulation.current = current
     draw(nodes)
@@ -190,6 +191,18 @@ export function ForceGraphDetail({ graph, sessionKey, fullViewSource }: { graph:
       drag.current = null
     }
   }, [graph.nodes, edges, sessionKey])
+
+  // Retune the existing simulation so slider changes never recreate nodes or clear pins.
+  useEffect(() => {
+    const current = simulation.current
+    if (!current) return
+    current.force<ReturnType<typeof forceLink<Body, Spring>>>('link')
+      ?.distance(options.distance).strength(options.link / 100)
+    current.force<ReturnType<typeof forceManyBody<Body>>>('charge')?.strength(-options.repulsion)
+    current.force<ReturnType<typeof forceX<Body>>>('x')?.strength(options.center / 100)
+    current.force<ReturnType<typeof forceY<Body>>>('y')?.strength(options.center / 100)
+    current.alpha(Math.max(current.alpha(), .55)).restart()
+  }, [options, graph.nodes, edges, sessionKey])
 
   function pointAt(event: PointerEvent<SVGGElement>): Point {
     const element = svg.current

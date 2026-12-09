@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { ForceGraphDetail } from './ForceGraphDetail'
 import type { ForceGraph } from './ForceGraphDetail'
+import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSettings'
 import { FullGraphLink } from './FullGraphLink'
 import './GraphViewport.css'
 
@@ -151,6 +152,7 @@ export function GraphvizDetail(props: { url: string; id: string }) {
 }
 
 function FullForceGraph({ source, sessionKey }: { source: string; sessionKey: string }) {
+  const [options, setOptions] = useForceLayoutOptions()
   const [graph, setGraph] = useState<ForceGraph | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -168,7 +170,10 @@ function FullForceGraph({ source, sessionKey }: { source: string; sessionKey: st
     return () => controller.abort()
   }, [source])
   if (failed) return <p role="alert">This graph could not be loaded.</p>
-  return graph ? <ForceGraphDetail graph={graph} sessionKey={sessionKey} /> : <p role="status">Loading graph…</p>
+  return graph ? <>
+    <ForceLayoutSettings options={options} onChange={setOptions} />
+    <ForceGraphDetail graph={graph} sessionKey={sessionKey} options={options} />
+  </> : <p role="status">Loading graph…</p>
 }
 
 export function FullGraphPage({ source, layout }: { source: string; layout: 'dot' | 'force' }) {
