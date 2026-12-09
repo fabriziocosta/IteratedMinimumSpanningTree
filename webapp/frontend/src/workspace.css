@@ -290,7 +290,11 @@ main.explorer-shell {
   color: currentColor;
   pointer-events: none;
 }
-.parameters-sidebar .workspace-bar.setup-step .file-button { padding-inline-start: 30px; }
+/* The old dataset-toolbar shorthand otherwise resets the space reserved for icons. */
+.parameters-sidebar .workspace-bar.setup-step :is(.file-button, .secondary-button) {
+  padding-inline-start: 30px;
+}
+.parameters-sidebar .workspace-bar.setup-step .secondary-button { white-space: nowrap; }
 .parameters-sidebar .primary-button { border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
 .parameters-sidebar .primary-button:hover:not(:disabled) { border-color: #a8b9ca; background: var(--active); }
 .parameters-sidebar :is(.start-existing-controls .field select, .field input:not([type=checkbox]), .field textarea, .field select, .dataset-select select, .run-select select, .boolean-control) {
