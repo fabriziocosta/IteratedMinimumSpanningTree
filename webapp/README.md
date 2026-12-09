@@ -41,6 +41,37 @@ renders and caches a native SVG on demand from the saved nodes, edges, and
 labels. Older exports work without saved DOT source or reimporting. Graphviz
 (`dot`) must be installed on the host; Kamada–Kawai is available without it.
 
+### Import a precomputed 2D layout
+
+To explore coordinates produced outside the app, import an
+`imste-layout-v1` JSON file from **Open saved → Import a 2D layout**. This
+creates a saved embedding using the supplied coordinates as-is; it does not
+vectorize or refit them. Each point needs a unique `id`, finite numeric `x` and
+`y`, a saved `graph` with `nodes` and `edges`, and optional `metadata` and
+`text` fields. Metadata columns can be used with **Color by**. Double-click a neighborhood tile to open its full graph in the selected-item panel.
+
+```json
+{
+  "format": "imste-layout-v1",
+  "name": "Imported layout",
+  "coordinate_system": "IMSTE 2D",
+  "points": [
+    {"id": "train-0001", "x": 0.12, "y": -0.4,
+     "graph": {"directed": true, "nodes": [{"id": "n0", "label": "EVENT"}], "edges": []},
+     "metadata": {"label": "benign", "split": "train"},
+     "text": "Example point"}
+  ]
+}
+```
+
+## Build a new embedding
+
+In **Build new**, choose a data type and either select a saved dataset or import
+a new one. Pick the representation, then select **Prepare features**. Once the
+features are ready, fit the embedding. Less frequently changed controls are
+under **Advanced preprocessing** and **Advanced IMSTE parameters**. Use
+**Reuse settings from a previous run** to restore a prior fit configuration.
+
 ## Supported uploads
 
 - **Text:** CSV or JSON array / `items` array of records. Choose the text and
@@ -73,7 +104,7 @@ managed by the server; explicit initialization coordinates can be supplied as
 JSON.
 
 Long-running vectorization and IMSTE runs can be paused, resumed, or stopped
-from their progress card. Progress shows elapsed time and an estimated
+from the progress controls beneath the app title. Progress shows elapsed time and an estimated
 remaining time. A paused run can be resumed after a server restart; if its
 feature matrix was saved, resuming reuses it and restarts the optimization
 stage.

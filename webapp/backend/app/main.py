@@ -599,6 +599,69 @@ async def upload_dataset(
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post("/api/layouts/import")
+async def import_layout(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Import a saved 2D layout without refitting its coordinates."""
+    try:
+        root = json.loads((await file.read()).decode("utf-8"))
+        if not isinstance(root, dict) or root.get("format") != "imste-layout-v1":
+            raise ValueError("Expected an imste-layout-v1 JSON document.")
+        points = root.get("points")
+        if not isinstance(points, list) or not points:
+            raise ValueError("Layout must contain a non-empty points array.")
+        graph_items = []
+        point_texts = []
+        coordinates = np.empty((len(points), 2), dtype=np.float64)
+        seen_ids: set[str] = set()
+        for index, point in enumerate(points):
+            if not isinstance(point, dict):
+                raise ValueError(f"Point {index + 1} must be an object.")
+            item_id = str(point.get("id", ""))
+            if not item_id or item_id in seen_ids:
+                raise ValueError(f"Point {index + 1} has a missing or duplicate id.")
+            seen_ids.add(item_id)
+            try:
+                coordinates[index] = [float(point["x"]), float(point["y"])]
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"Point {index + 1} must have numeric x and y coordinates.") from exc
+            metadata = point.get("metadata", {})
+            if not isinstance(metadata, dict):
+                raise ValueError(f"Point {index + 1} metadata must be an object.")
+            graph = point.get("graph")
+            if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
+                raise ValueError(f"Point {index + 1} must include a graph with nodes and edges arrays.")
+            text = point.get("text", "")
+            if not isinstance(text, str):
+                raise ValueError(f"Point {index + 1} text must be a string.")
+            graph_items.append({
+                "id": item_id, "nodes": graph["nodes"], "edges": graph["edges"],
+                "metadata": metadata, "directed": bool(graph.get("directed", False)),
+                "dot": point.get("dot"),
+            })
+            point_texts.append(text)
+        if not np.isfinite(coordinates).all():
+            raise ValueError("Layout coordinates must all be finite.")
+        name = str(root.get("name") or Path(file.filename or "imported-layout").stem)
+        items = parse_upload("graph", "layout.json", json.dumps({"graphs": graph_items}).encode("utf-8"))
+        for item, text in zip(items, point_texts):
+            item["text"] = text
+        dataset = store.create_dataset(name, "graph", items)
+        run = store.create_run(dataset["id"], {
+            "imported_layout": True,
+            "source": root.get("source"),
+            "coordinate_system": root.get("coordinate_system", "2D"),
+        }, name)
+        coordinate_path = store.run_dir(run["id"]) / "coordinates.npy"
+        np.save(coordinate_path, coordinates)
+        store.update_run(
+            run["id"], status="succeeded", progress=1.0, stage="imported",
+            coordinate_path=str(coordinate_path),
+        )
+        return {"dataset": store.dataset(dataset["id"]), "run": store.run(run["id"])}
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(400, f"Could not import layout: {exc}") from exc
+
+
 @app.get("/api/datasets/{dataset_id}")
 def get_dataset(dataset_id: str) -> dict[str, Any]:
     dataset = store.dataset(dataset_id)

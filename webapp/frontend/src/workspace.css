@@ -308,3 +308,113 @@ main.explorer-shell {
 .graphviz-detail a { align-self: flex-end; color: var(--blue); font-size: 11px; text-decoration: none; }
 .graphviz-detail a:hover { text-decoration: underline; }
 .graphviz-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+
+/* Keep setup choices in workflow order and the status beneath the wordmark. */
+main.explorer-shell { --header-offset: var(--header-height); }
+.explorer-shell .topbar.with-progress {
+  height: auto;
+  flex-direction: column;
+  gap: 2px;
+  padding: .65rem 0 0;
+}
+.parameters-sidebar {
+  top: calc(var(--header-offset) + var(--gutter));
+  max-height: calc(100dvh - var(--header-offset) - 2 * var(--gutter));
+}
+.explorer-views > .panel {
+  height: clamp(440px, calc(100dvh - var(--header-offset) - 2 * var(--gutter)), 1100px);
+}
+.parameters-sidebar .start-existing-controls { gap: 10px; }
+.parameters-sidebar .start-choice-buttons { justify-content: flex-start; }
+.parameters-sidebar .start-choice-buttons button { flex: 0 1 auto; white-space: nowrap; }
+.parameters-sidebar .dataset-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 10px;
+}
+.parameters-sidebar .dataset-upload {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.parameters-sidebar .dataset-upload h3 { margin: 0 0 3px; font-size: 12px; }
+.parameters-sidebar .intake-hint,
+.parameters-sidebar .card-intro { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.parameters-sidebar .settings-disclosure {
+  min-width: 0;
+  margin: 3px 0 0;
+  border-top: 1px solid var(--line);
+}
+.parameters-sidebar .settings-disclosure > summary {
+  padding: 8px 0 5px;
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 650;
+}
+.parameters-sidebar .settings-disclosure > summary .studio-icon {
+  width: 13px;
+  height: 13px;
+  margin-inline: 3px 5px;
+  vertical-align: -.16em;
+}
+.parameters-sidebar .saved-layout-intake > p { margin-bottom: 7px; }
+.parameters-sidebar .text-upload-fields,
+.parameters-sidebar .advanced-fit .parameter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 5px 0;
+}
+.parameters-sidebar :is(.file-intake-actions, .manage-actions, .preprocess-next) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.parameters-sidebar .file-intake { margin-top: 6px; }
+.parameters-sidebar .file-intake-actions .file-button {
+  flex: 0 1 auto;
+  padding-block: 7px;
+  color: var(--ink);
+}
+.parameters-sidebar .file-intake-actions .secondary-button {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.parameters-sidebar .file-intake-actions .secondary-button:not(:disabled) {
+  background: var(--active);
+  color: var(--ink);
+  border-color: #a2b8cd;
+}
+.parameters-sidebar .file-intake-actions .file-button:has(input:disabled) { opacity: .5; }
+.parameters-sidebar .selected-file {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-bottom: 6px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bar);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.parameters-sidebar .selected-file .studio-icon { align-self: center; width: 13px; height: 13px; }
+.parameters-sidebar .workflow-preprocess > .intake-hint { margin-top: 9px; }
+.parameters-sidebar .workflow-preprocess .primary-preprocess { grid-template-columns: minmax(0, 1fr); margin: 9px 0; }
+.parameters-sidebar .preprocess-next { margin-top: 7px; }
+.parameters-sidebar .preprocess-next > span { flex: 1 1 120px; }
+.parameters-sidebar .advanced-fit .field { min-width: 0; }
+.parameters-sidebar .advanced-fit .parameter-grid > .field > span { overflow-wrap: anywhere; }
+.parameters-sidebar .advanced-fit .json-field { grid-column: 1 / -1; }
+@media (max-width: 1000px) {
+  .explorer-views > .panel { height: clamp(400px, 72dvh, 680px); }
+}
+@media (max-width: 720px) {
+  .parameters-sidebar { position: static; max-height: none; }
+  .explorer-views > .panel { height: clamp(340px, 68dvh, 520px); }
+}

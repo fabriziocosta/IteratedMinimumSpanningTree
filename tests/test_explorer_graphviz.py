@@ -1,5 +1,7 @@
 """Regression tests for inexpensive previews and on-demand full graph SVGs."""
 
+import asyncio
+from io import BytesIO
 import json
 import os
 import shutil
@@ -52,6 +54,18 @@ class ExplorerGraphvizTests(unittest.TestCase):
             self.assertNotIn("graph_svg_url", neighbors[0])
             render.assert_not_called()
             layout.assert_not_called()
+
+    def test_import_saved_layout_does_not_recalculate_coordinates(self):
+        import numpy as np
+        from fastapi import UploadFile
+
+        points = [{"id": "point-1", "x": -2.1, "y": 3.7,
+                   "graph": {"nodes": [{"id": "n1"}], "edges": []}}]
+        payload = json.dumps({"format": "imste-layout-v1", "points": points}).encode()
+        imported = asyncio.run(self.app.import_layout(UploadFile(BytesIO(payload), filename="layout.json")))
+        self.assertEqual(imported["run"]["status"], "succeeded")
+        self.assertEqual(imported["run"]["stage"], "imported")
+        np.testing.assert_array_equal(np.load(imported["run"]["coordinate_path"]), [[-2.1, 3.7]])
 
     @unittest.skipUnless(shutil.which("dot"), "Graphviz is not installed")
     def test_native_svg_without_saved_dot_is_cached(self):
