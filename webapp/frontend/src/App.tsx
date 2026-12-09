@@ -599,21 +599,20 @@ function App() {
 
   return <main className="app-shell explorer-shell">
     <header className="topbar">
-      <div className="brand-lockup"><h1 className="brand-title">IMSTE <span>Explorer</span></h1><span className="brand-version" title={imsteVersion ? `IMSTE package v${imsteVersion}` : 'Explorer version'}>v{explorerVersion}</span></div>
+      <h1 className="brand-title">IMSTE <span>Explorer</span><small className="brand-version" title={imsteVersion ? `IMSTE package v${imsteVersion}` : 'Explorer version'}>v{explorerVersion}</small></h1>
     </header>
 
     <div className="explorer-workspace">
-      <aside className="parameters-sidebar" aria-labelledby="parameters-heading">
-        <h2 id="parameters-heading">Parameters</h2>
+      <aside className="parameters-sidebar" aria-label="Parameters">
     <section className="start-choice pipeline-step">
-      <div className="start-choice-top"><div><h2>Embedding</h2><p>Load a saved embedding or build a new one.</p></div>
-      <div className="start-choice-buttons" role="group" aria-label="Embedding mode"><button className={startMode === 'pipeline' ? 'active' : ''} aria-pressed={startMode === 'pipeline'} onClick={() => { setStartMode('pipeline') }}>New</button><button className={startMode === 'existing' ? 'active' : ''} aria-pressed={startMode === 'existing'} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}>Load</button></div>
-      </div>
+      <StudioHeading icon="layers">Embedding</StudioHeading>
+      <p className="card-intro">Load a saved embedding or build a new one.</p>
+      <div className="start-choice-buttons" role="group" aria-label="Embedding mode"><button className={startMode === 'pipeline' ? 'active' : ''} aria-pressed={startMode === 'pipeline'} onClick={() => { setStartMode('pipeline') }}><StudioIcon name="plus" />New</button><button className={startMode === 'existing' ? 'active' : ''} aria-pressed={startMode === 'existing'} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}><StudioIcon name="folder" />Load</button></div>
       {startMode === 'existing' && <div className="start-existing-controls">
         <label className="field"><span>Dataset</span><select value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); setDatasetId(e.target.value); if (selectedDataset) { setModality(selectedDataset.modality); const label = conventionalLabelColumn(selectedDataset.metadata_columns); setColorColumn(label); setTargetColumn(label) } setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
         {dataset && <label className="field"><span>Completed embedding</span><select value={run?.status === 'succeeded' ? runId : ''} onChange={(e) => { setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null) }}><option value="">Choose an embedding</option>{runs.filter((entry) => entry.status === 'succeeded').map((entry) => <option key={entry.id} value={entry.id}>{runName(entry)}</option>)}</select></label>}
-        {dataset && <button className="delete-button" onClick={() => void deleteDataset()}>Delete dataset</button>}
-        {run?.status === 'succeeded' && <button className="delete-button" onClick={() => void deleteEmbedding()}>Delete embedding</button>}
+        {dataset && <button className="delete-button" onClick={() => void deleteDataset()}><StudioIcon name="trash" />Delete dataset</button>}
+        {run?.status === 'succeeded' && <button className="delete-button" onClick={() => void deleteEmbedding()}><StudioIcon name="trash" />Delete embedding</button>}
         {dataset && datasetSummary && <div className="existing-dataset-breakdown">
           <button className="dataset-stats-toggle" type="button" aria-expanded={showDatasetStats} onClick={() => setShowDatasetStats((open) => !open)}><span>Data and label statistics</span><span className="dataset-stats-chevron" aria-hidden="true">{showDatasetStats ? '−' : '+'}</span></button>
           {showDatasetStats && <div className="dataset-stats-content">
@@ -630,14 +629,16 @@ function App() {
       </div>}
     </section>
 
-    {startMode === 'pipeline' && <div className="pipeline-setup-row">
+    {startMode === 'pipeline' && <section className="configuration-card">
+      <StudioHeading icon="settings">Settings</StudioHeading>
+      <div className="pipeline-setup-row">
     <section className="pipeline-step setup-step">
-      <div className="pipeline-step-title"><span>1</span><div><h2>Select data type</h2><p>Choose the kind of source items to explore.</p></div></div>
+      <div className="pipeline-step-title"><StudioIcon name="grid" /><div><h2>Select data type</h2><p>Choose the kind of source items to explore.</p></div></div>
       <div className="pipeline-data-type-control"><label className="field"><span>Data type</span><select value={modality} onChange={(e) => { setModality(e.target.value as typeof modality); setDatasetId(''); setVectorizer({}); setPreprocess(null); setRunId(''); setRuns([]); setSelectedId(''); setSelectedPoint(null) }} aria-label="Data type"><option value="image">Images</option><option value="text">Text</option><option value="graph">Graphs</option></select></label></div>
     </section>
 
     <section className="pipeline-step setup-step">
-      <div className="pipeline-step-title"><span>2</span><div><h2>Choose preprocessing</h2><p>{modality === 'image' ? 'Use raw pixel values or EmbeddingGemma 2 image vectors.' : modality === 'text' ? 'Create text vectors with EmbeddingGemma 2.' : 'Create graph feature vectors from graph structure.'}</p></div></div>
+      <div className="pipeline-step-title"><StudioIcon name="layers" /><div><h2>Choose preprocessing</h2><p>{modality === 'image' ? 'Use raw pixel values or EmbeddingGemma 2 image vectors.' : modality === 'text' ? 'Create text vectors with EmbeddingGemma 2.' : 'Create graph feature vectors from graph structure.'}</p></div></div>
       <div className="pipeline-preprocess-fields">
         {modality === 'image' ? <>
           <Field label="Image representation" value={vectorizer.method ?? 'none'} onChange={(value) => { setVectorizer((v) => ({ ...v, method: value })) }} kind="choice" choices={['none', 'embeddinggemma']} />
@@ -648,17 +649,18 @@ function App() {
     </section>
 
     <section className={`workspace-bar pipeline-step setup-step ${dataset ? 'has-dataset' : ''}`}>
-      <div className="pipeline-step-title pipeline-inline-title"><span>3</span><div><h2>Choose or import a dataset</h2><p>{dataset ? `${dataset.name} · ${dataset.item_count.toLocaleString()} items` : 'Load records from the local file system.'}</p></div></div>
+      <div className="pipeline-step-title pipeline-inline-title"><StudioIcon name="database" /><div><h2>Choose or import a dataset</h2><p>{dataset ? `${dataset.name} · ${dataset.item_count.toLocaleString()} items` : 'Load records from the local file system.'}</p></div></div>
       <div className="dataset-select"><label htmlFor="dataset-select">DATASET</label><select id="dataset-select" value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); const labelColumn = conventionalLabelColumn(selectedDataset?.metadata_columns || []); setDatasetId(e.target.value); if (selectedDataset) setModality(selectedDataset.modality); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setTargetColumn(labelColumn); setColorColumn(labelColumn); setVectorizer(selectedDataset?.modality === 'image' ? { method: 'none' } : {}); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()} {item.modality}</option>)}</select></div>
       {dataset && <div className="dataset-summary"><span className={`modality-tag ${dataset.modality}`}>{dataset.modality}</span><span>{dataset.item_count.toLocaleString()} items</span><span>{dataset.metadata_columns.length} metadata fields</span></div>}
       {dataset && <div className="run-select"><label htmlFor="run-select">SAVED EMBEDDINGS</label><select id="run-select" value={runId} onChange={(e) => { const selectedRun = runs.find((item) => item.id === e.target.value); setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); void restoreRunConfiguration(selectedRun) }}><option value="">Choose embedding</option>{runs.map((item) => <option key={item.id} value={item.id}>{runName(item)} · {item.status}</option>)}</select></div>}
       <form className="upload-inline" onSubmit={uploadDataset}>
         {modality === 'text' && <><input className="column-input" value={textColumn} onChange={(e) => setTextColumn(e.target.value)} aria-label="Text column" title="Text column name" placeholder="text column"/><input className="column-input id-column" value={idColumn} onChange={(e) => setIdColumn(e.target.value)} aria-label="ID column" title="ID column name (optional)" placeholder="ID column"/></>}
-        <label className="file-button">{upload?.name || 'Choose file'}<input type="file" accept={fileKind(modality)} onChange={(e) => setUpload(e.target.files?.[0] || null)} /></label>
-        <button className="secondary-button" type="submit" disabled={!upload || uploading}>{uploading ? 'Importing…' : 'Import'}</button>
+        <label className="file-button"><StudioIcon name="folder" />{upload?.name || 'Choose file'}<input type="file" accept={fileKind(modality)} onChange={(e) => setUpload(e.target.files?.[0] || null)} /></label>
+        <button className="secondary-button" type="submit" disabled={!upload || uploading}><StudioIcon name="upload" />{uploading ? 'Importing…' : 'Import'}</button>
       </form>
     </section>
-    </div>}
+    </div>
+    </section>}
 
     {startMode === 'pipeline' && !dataset && <details className={`import-guide import-guide-${modality}`}>
       <summary className="import-guide-kicker">Import guide · {modality}</summary>
@@ -669,12 +671,12 @@ function App() {
 
     {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
     {startMode === 'pipeline' && dataset && <section className={`pipeline-step preprocess-step ${preprocess?.status === 'succeeded' ? 'step-done' : ''}`}>
-      <div className="pipeline-step-title"><span>4</span><div><h2>Preprocess and cache data</h2><p>{preprocessMatches ? 'Features cached and ready for IMSTE.' : preprocess?.status === 'succeeded' ? 'Settings changed. Reprocess to refresh the cached features.' : 'Vectorize the selected data and save reusable features.'}</p></div><b>{restoringPipelineConfiguration ? 'Restoring cache' : preprocessMatches ? 'Cached' : preprocess?.status === 'succeeded' ? 'Out of date' : preprocess?.status || 'Waiting'}</b>{dataset && <button className="primary-button" onClick={startPreprocess} disabled={restoringPipelineConfiguration || preprocessing || !!(preprocess && ['queued', 'running', 'stopping'].includes(preprocess.status))}>{restoringPipelineConfiguration ? 'Restoring cache…' : preprocessing || preprocess?.status === 'running' ? 'Processing…' : preprocessMatches ? 'Reuse cached features' : 'Process data'} <span>↗</span></button>}</div>
+      <div className="pipeline-step-title"><StudioIcon name="play" /><div><h2>Preprocess and cache data</h2><p>{preprocessMatches ? 'Features cached and ready for IMSTE.' : preprocess?.status === 'succeeded' ? 'Settings changed. Reprocess to refresh the cached features.' : 'Vectorize the selected data and save reusable features.'}</p></div><b>{restoringPipelineConfiguration ? 'Restoring cache' : preprocessMatches ? 'Cached' : preprocess?.status === 'succeeded' ? 'Out of date' : preprocess?.status || 'Waiting'}</b>{dataset && <button className="primary-button" onClick={startPreprocess} disabled={restoringPipelineConfiguration || preprocessing || !!(preprocess && ['queued', 'running', 'stopping'].includes(preprocess.status))}><StudioIcon name="play" />{restoringPipelineConfiguration ? 'Restoring cache…' : preprocessing || preprocess?.status === 'running' ? 'Processing…' : preprocessMatches ? 'Reuse cached features' : 'Process data'}</button>}</div>
       {preprocess && ['queued', 'running', 'paused', 'stopping'].includes(preprocess.status) && <div className={`progress-card ${preprocess.status === 'paused' ? 'is-paused' : ''}`}><div className="progress-copy"><span>{preprocess.status === 'paused' ? 'Paused · ' : ''}{preprocess.stage}</span><b>{Math.round(preprocess.progress * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, preprocess.progress * 100)}%` }} /></div><div className="progress-times"><span>{formatDuration((clockNow - Date.parse(preprocess.created_at)) / 1000)} elapsed</span><span>{preprocess.status === 'paused' ? 'Paused' : preprocess.progress > .05 ? `${formatDuration((clockNow - Date.parse(preprocess.created_at)) / 1000 * (1 / preprocess.progress - 1))} ETA` : 'ETA estimating…'}</span></div><div className="progress-actions">{preprocess.status === 'paused' ? <button onClick={() => void controlPreprocess('resume')}>Resume</button> : preprocess.status !== 'stopping' && <button onClick={() => void controlPreprocess('pause')}>Pause</button>}{preprocess.status !== 'stopping' && <button onClick={() => void controlPreprocess('stop')}>Stop</button>}</div></div>}
       {preprocess?.status === 'failed' && <div className="error-banner">Preprocessing failed: {preprocess.error || preprocess.stage}</div>}
     </section>}
     {startMode === 'pipeline' && dataset && preprocessMatches && <section className="settings-panel pipeline-step">
-      <div className="pipeline-step-title"><span>5</span><div><h2>IMSTE parameters</h2><p>Choose metadata supervision and parameters for the two-dimensional embedding.</p></div><button className="reset-button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button></div>
+      <div className="pipeline-step-title"><StudioIcon name="settings" /><div><h2>IMSTE parameters</h2><p>Choose metadata supervision and parameters for the two-dimensional embedding.</p></div><button className="reset-button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button></div>
       <div className="settings-content">
         <div className="settings-group"><h3>Vectorizer</h3>{dataset.modality === 'graph' ? <>
           <Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => setVectorizer((v) => ({ ...v, radius: value }))} kind="number" />
@@ -712,16 +714,16 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button className="primary-button" onClick={startFit} disabled={!preprocessMatches || fitting || !!busy || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}>{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Run IMSTE'} <span>↗</span></button>{!preprocessMatches && <small>Complete preprocessing with the current dataset and settings first.</small>}{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button className="primary-button" onClick={startFit} disabled={!preprocessMatches || fitting || !!busy || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Run IMSTE'}</button>{!preprocessMatches && <small>Complete preprocessing with the current dataset and settings first.</small>}{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
     </section>}
 
-    {busy && <div className={`progress-card ${run?.status === 'paused' ? 'is-paused' : ''}`}><div className="pipeline-step-title"><span>6</span><div><h2>{run?.settings.tuning ? 'Tune and build the 2D embedding' : 'Build the 2D embedding'}</h2><p>{run?.settings.tuning ? `${run.settings.tuning.task} · ${run.settings.tuning_progress?.completed ?? 0}/${run.settings.tuning.n_samples} trials` : 'IMSTE optimization progress'}</p></div></div><div className="progress-copy"><span>{run?.status === 'paused' ? 'Paused · ' : run?.status === 'stopping' ? 'Stopping · ' : ''}{run?.stage || 'Preparing'}</span><b>{Math.round((run?.progress || 0) * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, (run?.progress || 0) * 100)}%` }} /></div>{run?.settings.tuning_progress && <small>Best score {run.settings.tuning_progress.best_score.toFixed(3)} · objective {run.settings.tuning_progress.best_objective.toFixed(3)}</small>}<div className="progress-times"><span>{formatDuration(elapsedSeconds)} elapsed</span><span>{run?.status === 'paused' ? 'Paused' : etaSeconds === null ? 'ETA estimating…' : `${formatDuration(etaSeconds)} ETA`}</span></div><div className="progress-actions">{run?.status === 'paused' ? <button onClick={() => void controlRun('resume')}>Resume</button> : run?.status !== 'stopping' && <button onClick={() => void controlRun('pause')}>Pause</button>}{run?.status !== 'stopping' && <button onClick={() => void controlRun('stop')}>Stop</button>}</div><small>Vectorization and fitting run on this server. Pausing keeps the current operation available to resume.</small></div>}
+    {busy && <div className={`progress-card ${run?.status === 'paused' ? 'is-paused' : ''}`}><div className="pipeline-step-title"><StudioIcon name="play" /><div><h2>{run?.settings.tuning ? 'Tune and build the 2D embedding' : 'Build the 2D embedding'}</h2><p>{run?.settings.tuning ? `${run.settings.tuning.task} · ${run.settings.tuning_progress?.completed ?? 0}/${run.settings.tuning.n_samples} trials` : 'IMSTE optimization progress'}</p></div></div><div className="progress-copy"><span>{run?.status === 'paused' ? 'Paused · ' : run?.status === 'stopping' ? 'Stopping · ' : ''}{run?.stage || 'Preparing'}</span><b>{Math.round((run?.progress || 0) * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, (run?.progress || 0) * 100)}%` }} /></div>{run?.settings.tuning_progress && <small>Best score {run.settings.tuning_progress.best_score.toFixed(3)} · objective {run.settings.tuning_progress.best_objective.toFixed(3)}</small>}<div className="progress-times"><span>{formatDuration(elapsedSeconds)} elapsed</span><span>{run?.status === 'paused' ? 'Paused' : etaSeconds === null ? 'ETA estimating…' : `${formatDuration(etaSeconds)} ETA`}</span></div><div className="progress-actions">{run?.status === 'paused' ? <button onClick={() => void controlRun('resume')}>Resume</button> : run?.status !== 'stopping' && <button onClick={() => void controlRun('pause')}>Pause</button>}{run?.status !== 'stopping' && <button onClick={() => void controlRun('stop')}>Stop</button>}</div><small>Vectorization and fitting run on this server. Pausing keeps the current operation available to resume.</small></div>}
     {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results"><strong>Best tuning result</strong><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
     {run?.status === 'failed' && <div className="error-banner"><span>Run failed: {run.error || run.stage}</span></div>}
 
         {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading">
-          <h2 id="display-heading">Display</h2>
+          <StudioHeading icon="display" id="display-heading">Display</StudioHeading>
           <h3>Global view</h3>
           <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button></div></div>
           <h3>Neighborhood</h3>
@@ -787,6 +789,27 @@ function App() {
     </section>
     </div>
   </main>
+}
+
+const STUDIO_ICONS = {
+  layers: 'm2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5',
+  settings: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h12m4 0h2 M17 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM11 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  database: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0Zm0 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
+  display: 'M3 4h18v13H3zM8 21h8m-4-4v4',
+  folder: 'M3 8V5h7l2 2h8v2M3 8h16a2 2 0 0 1 2 2l-2 8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
+  plus: 'M12 5v14M5 12h14',
+  upload: 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
+  play: 'm8 4 12 8-12 8V4Z',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+}
+
+function StudioIcon({ name }: { name: keyof typeof STUDIO_ICONS }) {
+  return <svg className="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={STUDIO_ICONS[name]} /></svg>
+}
+
+function StudioHeading({ icon, children, id }: { icon: keyof typeof STUDIO_ICONS; children: React.ReactNode; id?: string }) {
+  return <h2 className="studio-section-heading" id={id}><StudioIcon name={icon} />{children}</h2>
 }
 
 function Field({ label, value, onChange, kind, choices }: { label: string; value: unknown; onChange: (value: unknown) => void; kind: string; choices?: string[] }) {

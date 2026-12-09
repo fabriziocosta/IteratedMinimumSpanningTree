@@ -1,50 +1,60 @@
-/* Explorer workspace: narrow setup rail, two equal analysis panes. */
+/* Transposon Studio visual tokens, adapted to the Explorer’s three-column workspace. */
 :root {
-  --ink: #23364a;
-  --muted: #51677d;
-  --line: #cbd7e3;
-  --blue: #3f6386;
-  --navy: #23364a;
+  --ink: #23354a;
+  --muted: #526479;
+  --line: #d3dce6;
+  --blue: #3a5b7d;
+  --navy: #23354a;
   --surface: #fff;
-  --shadow: 0 2px 6px #23364a0a;
-  --workspace: #e7eef5;
-  --rail: #dfe9f2;
+  --shadow: 0 3px 13px #22374a10;
+  --workspace: #f3f6fa;
+  --card-heading: #d9e3ef;
   --bar: #f1f5f9;
-  --active: #e3edf6;
+  --active: #dce8f6;
   color: var(--ink);
   background: var(--workspace);
 }
 
 body { min-width: 0; background: var(--workspace); }
 main.explorer-shell {
-  --gutter: clamp(12px, 1.35vw, 24px);
-  --header-height: 60px;
+  --gutter: clamp(9px, 1.1vw, 17px);
+  --header-height: 78px;
+  font-family: system-ui, sans-serif;
   padding: 0 var(--gutter) var(--gutter);
 }
+/* Center the wordmark and attach a small, unboxed version to its baseline. */
 .explorer-shell .topbar {
   position: sticky;
   z-index: 10;
   top: 0;
+  justify-content: center;
   min-height: var(--header-height);
   height: var(--header-height);
   padding-block: 0;
   background: var(--workspace);
-  border-bottom: 1px solid var(--line);
+  border: 0;
 }
-.explorer-shell .topbar .brand-lockup { width: auto; margin: 0; gap: 9px; }
-.explorer-shell .brand-title { margin: 0; font-size: clamp(21px, 2vw, 28px); letter-spacing: -.03em; }
-.explorer-shell .brand-title span, .explorer-shell .brand-version { color: var(--blue); }
+.explorer-shell .brand-title {
+  margin: 0;
+  text-align: center;
+  font: 790 clamp(1.75rem, 3.7vw, 3rem)/1.08 system-ui, sans-serif;
+  letter-spacing: -.045em;
+}
+.explorer-shell .brand-title span { color: var(--blue); font-weight: inherit; }
 .explorer-shell .brand-version {
-  padding: 2px 5px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--bar);
-  font: 500 11px ui-monospace, monospace;
+  display: inline-block;
+  margin-inline-start: .35em;
+  color: var(--muted);
+  font-size: .42em;
+  font-weight: 620;
+  letter-spacing: 0;
+  vertical-align: .18em;
+  font-variant-numeric: tabular-nums;
 }
 
 .explorer-workspace {
   display: grid;
-  grid-template-columns: clamp(256px, 22vw, 320px) minmax(0, 1fr);
+  grid-template-columns: clamp(282px, 24vw, 375px) minmax(0, 1fr);
   align-items: start;
   gap: var(--gutter);
   padding-top: var(--gutter);
@@ -56,31 +66,21 @@ main.explorer-shell {
   max-height: calc(100dvh - var(--header-height) - 2 * var(--gutter));
   overflow: auto;
   scrollbar-width: thin;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--rail);
-}
-.parameters-sidebar > h2 {
-  margin: 0 0 10px 2px;
-  font-size: 12px;
-  letter-spacing: .06em;
-  text-transform: uppercase;
 }
 .parameters-sidebar :is(.pipeline-step, .progress-card, .import-guide, .tuning-results, .error-banner) {
   width: 100%;
   min-width: 0;
   max-width: none;
   height: auto;
-  margin: 0 0 8px;
-  padding: 10px;
-  border-radius: 7px;
+  margin: 0 0 9px;
+  padding: 12px;
+  border-radius: 4px;
   overflow-wrap: anywhere;
 }
 .parameters-sidebar > :last-child { margin-bottom: 0; }
 .parameters-sidebar :is(.pipeline-step, .progress-card, .import-guide, .tuning-results) {
   border-color: var(--line);
-  background: var(--bar);
+  background: var(--surface);
 }
 .parameters-sidebar :is(.start-choice h2, .pipeline-step-title h2, .view-settings h2) {
   font-size: 13px;
@@ -93,13 +93,6 @@ main.explorer-shell {
   align-items: start;
   min-height: 0;
   gap: 5px 8px;
-}
-.parameters-sidebar .pipeline-step-title > span {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--active);
-  color: var(--blue);
 }
 .parameters-sidebar .pipeline-step-title > :nth-child(n+3) {
   grid-column: 2;
@@ -116,7 +109,7 @@ main.explorer-shell {
   gap: 5px;
   width: 100%;
 }
-.parameters-sidebar .pipeline-setup-row { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+.parameters-sidebar .pipeline-setup-row { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0 14px; }
 .parameters-sidebar .workspace-bar.setup-step { display: flex; flex-direction: column; gap: 7px; align-items: stretch; }
 .parameters-sidebar .workspace-bar.setup-step :is(.dataset-select, .run-select, .dataset-summary) { min-width: 0; max-width: none; }
 .parameters-sidebar .workspace-bar.setup-step .dataset-summary { order: 0; flex-wrap: wrap; gap: 4px 8px; }
@@ -215,7 +208,7 @@ main.explorer-shell {
   min-height: 0;
   aspect-ratio: auto;
   border-color: var(--line);
-  border-radius: 8px;
+  border-radius: 4px;
   overflow: hidden;
 }
 .explorer-views .panel-heading {
@@ -224,7 +217,7 @@ main.explorer-shell {
   flex: 0 0 auto;
   gap: 8px;
   border-bottom: 1px solid var(--line);
-  background: var(--bar);
+  background: var(--card-heading);
 }
 .explorer-views .panel-heading h2 { color: var(--ink); font-size: 14px; }
 .explorer-views .panel-footer { padding-inline: 10px; background: var(--bar); }
@@ -237,8 +230,71 @@ main.explorer-shell {
   .explorer-views > .panel { height: clamp(400px, 72dvh, 680px); }
 }
 @media (max-width: 720px) {
-  main.explorer-shell { --header-height: 52px; }
+  main.explorer-shell { --header-height: 60px; }
   .explorer-workspace { grid-template-columns: minmax(0, 1fr); }
   .parameters-sidebar { position: static; max-height: none; overflow: visible; }
   .explorer-views > .panel { height: clamp(340px, 68dvh, 520px); }
 }
+
+/* White cards with full-width blue-gray title strips, as in Studio. */
+.studio-icon { flex: 0 0 auto; width: 16px; height: 16px; color: var(--blue); }
+.parameters-sidebar .configuration-card {
+  margin: 0 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.parameters-sidebar .studio-section-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 39px;
+  margin: -12px -12px 1px;
+  padding: 8px 12px;
+  border-radius: 3px 3px 0 0;
+  background: var(--card-heading);
+  color: var(--ink);
+  font: 760 14px/1.35 system-ui, sans-serif;
+}
+.parameters-sidebar .configuration-card > .studio-section-heading { margin: 0; }
+.parameters-sidebar .card-intro { margin: 0; color: var(--muted); }
+.parameters-sidebar .view-settings .studio-section-heading { margin-bottom: 8px; }
+.parameters-sidebar .configuration-card .setup-step {
+  padding: 12px 2px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.parameters-sidebar .configuration-card .setup-step:last-child { border-bottom: 0; }
+.parameters-sidebar .pipeline-step-title > .studio-icon { align-self: start; justify-self: center; margin-top: 1px; }
+.parameters-sidebar .configuration-card .pipeline-step-title h2 { font: 730 13px/1.3 system-ui, sans-serif; }
+.parameters-sidebar .start-choice.pipeline-step { align-items: start; }
+.parameters-sidebar .start-existing-controls { border-color: var(--line); }
+.parameters-sidebar :is(.start-choice-buttons button, .delete-button, .primary-button, .secondary-button, .file-button) {
+  position: relative;
+  padding-inline: 30px 9px;
+  min-height: 31px;
+  border-radius: 3px;
+}
+.parameters-sidebar :is(.start-choice-buttons button, .delete-button, .primary-button, .secondary-button, .file-button) > .studio-icon {
+  position: absolute;
+  inset-inline-start: 9px;
+  inset-block-start: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%);
+  color: currentColor;
+  pointer-events: none;
+}
+.parameters-sidebar .workspace-bar.setup-step .file-button { padding-inline-start: 30px; }
+.parameters-sidebar .primary-button { border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
+.parameters-sidebar .primary-button:hover:not(:disabled) { border-color: #a8b9ca; background: var(--active); }
+.parameters-sidebar :is(.start-existing-controls .field select, .field input:not([type=checkbox]), .field textarea, .field select, .dataset-select select, .run-select select, .boolean-control) {
+  border-radius: 3px;
+}
+.explorer-views .panel-heading h2 { font: 760 14px/1.35 system-ui, sans-serif; }
