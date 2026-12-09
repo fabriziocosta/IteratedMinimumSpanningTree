@@ -625,7 +625,12 @@ function App() {
       hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
-    if (neighborCenter) traces.push({ type: 'scattergl', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], marker: { size: Math.max(13, size + 5), color: '#e87967', line: { color: '#fff', width: 2 } }, hoverinfo: 'skip', name: 'Selected item' })
+    // Draw only the selection ring on top; the original marker or raster stays intact.
+    if (neighborCenter) traces.push({
+      type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
+      marker: { size: size + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
+      hoverinfo: 'skip', name: 'Selected item', showlegend: false,
+    })
     return traces
   }, [plotGroups, rasterUrl, neighborCenter, colorColumn, hiddenCategories, rendererMode, plotAppearance, mapPalette])
 
