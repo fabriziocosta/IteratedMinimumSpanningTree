@@ -34,6 +34,13 @@ as an image, text excerpt, or mini graph. Preview data and graph layouts are
 cached for the browser session/server process so revisiting nearby items avoids
 reloading source records and recalculating graph layouts.
 
+For graph datasets, **Display → Graph layout** controls the selected-item pane.
+Single clicks keep the neighborhood on cached, circular previews. Double-click
+a graph tile to open the full view. When Graphviz dot is selected, the server
+renders and caches a native SVG on demand from the saved nodes, edges, and
+labels. Older exports work without saved DOT source or reimporting. Graphviz
+(`dot`) must be installed on the host; Kamada–Kawai is available without it.
+
 ## Supported uploads
 
 - **Text:** CSV or JSON array / `items` array of records. Choose the text and

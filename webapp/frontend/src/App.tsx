@@ -11,7 +11,7 @@ type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
-type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_view?: { nodes: { id: string; x: number; y: number; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string }[] } }
+type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
 type NeighborResponse = { center: { id: string; x: number; y: number }; neighbors: Point[] }
 
@@ -117,6 +117,7 @@ function App() {
   const [detail, setDetail] = useState<Item | null>(null)
   const [imageNaturalSize, setImageNaturalSize] = useState(false)
   const [graphLayout, setGraphLayout] = useState('kamada_kawai')
+  const [fullGraph, setFullGraph] = useState<{ key: string; view?: Item['graph_view']; error?: string } | null>(null)
   const [availableGraphLayouts, setAvailableGraphLayouts] = useState<string[]>(['kamada_kawai'])
   const [imsteVersion, setImsteVersion] = useState('')
   const [tuningAvailable, setTuningAvailable] = useState(false)
@@ -168,7 +169,10 @@ function App() {
   }, [loadDatasets])
 
   useEffect(() => {
-    api<{ available: string[] }>('/api/graph-layouts').then((result) => setAvailableGraphLayouts(result.available)).catch(() => {})
+    api<{ available: string[] }>('/api/graph-layouts').then(({ available }) => {
+      setAvailableGraphLayouts(available)
+      if (available.includes('dot')) setGraphLayout('dot')
+    }).catch(() => {})
   }, [])
 
   const loadRuns = useCallback(async (id: string) => {
@@ -430,11 +434,11 @@ function App() {
     if (!run || !dataset || !selectedId || run.status !== 'succeeded') { setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({}); return }
     let live = true
     setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({})
-    const layoutParam = dataset.modality === 'graph' ? `?graph_layout=${graphLayout}` : ''
-    const detailKey = `${dataset.id}|${selectedId}|${dataset.modality === 'graph' ? graphLayout : 'raw'}`
+    const layoutParam = dataset.modality === 'graph' ? '&graph_layout=preview' : ''
+    const detailKey = `${dataset.id}|${selectedId}|preview`
     const itemPromise = detailCache.current.get(detailKey)
       ? Promise.resolve(detailCache.current.get(detailKey)!)
-      : api<Item>(`/api/datasets/${dataset.id}/item?item_id=${encodeURIComponent(selectedId)}${layoutParam.replace('?', '&')}`).then((item) => {
+      : api<Item>(`/api/datasets/${dataset.id}/item?item_id=${encodeURIComponent(selectedId)}${layoutParam}`).then((item) => {
         remember(detailCache.current, detailKey, item, 120)
         return item
       })
@@ -468,7 +472,22 @@ function App() {
       })
     }).catch((e) => setError((e as Error).message))
     return () => { live = false }
-  }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape, graphLayout])
+  }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape])
+
+  const fullGraphKey = `${dataset?.id}|${selectedId}|kamada_kawai`
+  useEffect(() => {
+    if (!detailOpen || run?.status !== 'succeeded' || dataset?.modality !== 'graph' || !selectedId || graphLayout !== 'kamada_kawai') return
+    const cached = detailCache.current.get(fullGraphKey)
+    if (cached) { setFullGraph({ key: fullGraphKey, view: cached.graph_view }); return }
+    let live = true
+    api<Item>(`/api/datasets/${dataset.id}/item?item_id=${encodeURIComponent(selectedId)}&graph_layout=kamada_kawai`)
+      .then((item) => {
+        remember(detailCache.current, fullGraphKey, item, 120)
+        if (live) setFullGraph({ key: fullGraphKey, view: item.graph_view })
+      })
+      .catch((e: Error) => { if (live) setFullGraph({ key: fullGraphKey, error: e.message }) })
+    return () => { live = false }
+  }, [detailOpen, run?.status, dataset?.id, dataset?.modality, selectedId, graphLayout, fullGraphKey])
 
   const plotData = useMemo<Data[]>(() => {
     const points = view?.points || []
@@ -578,8 +597,13 @@ function App() {
   }, [gridSize, gridShape, selectedId, neighbors, view, neighborCenter])
 
   const renderGraph = () => {
-    const graph = detail?.graph_view
-    if (!graph) return <div className="empty-detail">Select a graph to inspect its layout.</div>
+    if (graphLayout === 'dot' && detail?.graph_svg_url) {
+      return <GraphvizDetail key={detail.graph_svg_url} url={detail.graph_svg_url} id={detail.id} />
+    }
+    const result = fullGraph?.key === fullGraphKey ? fullGraph : null
+    if (result?.error) return <div className="empty-detail">{result.error}</div>
+    const graph = result?.view
+    if (!graph) return <div className="empty-detail">Loading graph layout…</div>
     if (!graph.nodes.length) return <div className="empty-detail">This graph has no nodes.</div>
     const pad = 24; const size = 300
     const nodes = graph.nodes.map((node) => ({ ...node, px: pad + node.x * (size - pad * 2), py: pad + (1 - node.y) * (size - pad * 2) }))
@@ -724,6 +748,10 @@ function App() {
 
         {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading">
           <StudioHeading icon="display" id="display-heading">Display</StudioHeading>
+          {dataset?.modality === 'graph' && <div className="display-setting-group">
+            <label className="field"><span>Graph layout</span><select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value)}>{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'Kamada–Kawai'}</option>)}</select></label>
+            <small className="vectorizer-note">Double-click an item to see its full graph.</small>
+          </div>}
           <h3>Global view</h3>
           <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button></div></div>
           <h3>Neighborhood</h3>
@@ -775,7 +803,7 @@ function App() {
       </article> :
 
       <article className="panel detail-panel">
-        <PanelHeading title="Selected item" trailing={<div className="detail-heading-actions">{detail?.modality === 'graph' && <select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value)} aria-label="Graph layout">{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'Kamada–Kawai'}</option>)}</select>}<button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
+        <PanelHeading title="Selected item" trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
           {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>Choose an item from the map or neighborhood.</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
         </div>
@@ -810,6 +838,16 @@ function StudioIcon({ name }: { name: keyof typeof STUDIO_ICONS }) {
 
 function StudioHeading({ icon, children, id }: { icon: keyof typeof STUDIO_ICONS; children: React.ReactNode; id?: string }) {
   return <h2 className="studio-section-heading" id={id}><StudioIcon name={icon} />{children}</h2>
+}
+
+function GraphvizDetail({ url, id }: { url: string; id: string }) {
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading')
+  if (status === 'failed') return <div className="empty-detail">Graphviz couldn’t render this item. Try Kamada–Kawai in Display settings.</div>
+  return <div className="graphviz-detail">
+    {status === 'loading' && <span className="graphviz-loading" role="status">Rendering graph…</span>}
+    <img src={url} alt={`Graphviz rendering for ${id}`} onLoad={() => setStatus('loaded')} onError={() => setStatus('failed')} />
+    {status === 'loaded' && <a href={url} target="_blank" rel="noreferrer">Open full-size Graphviz view ↗</a>}
+  </div>
 }
 
 function Field({ label, value, onChange, kind, choices }: { label: string; value: unknown; onChange: (value: unknown) => void; kind: string; choices?: string[] }) {

@@ -1,0 +1,78 @@
+"""Regression tests for inexpensive previews and on-demand full graph SVGs."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree
+
+
+class ExplorerGraphvizTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from webapp.backend.app.store import Store
+
+        cls.workspace = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.workspace.cleanup)
+        with patch.dict(os.environ, {"IMSTE_WEBAPP_WORKSPACE": cls.workspace.name}):
+            from webapp.backend.app import main
+        cls.app = main
+        cls.store = Store(cls.workspace.name)
+        patcher = patch.object(main, "store", cls.store)
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
+
+    def setUp(self):
+        self.app._cached_graph_preview.cache_clear()
+        self.app._cached_graph_detail.cache_clear()
+        self.app._cached_graphviz_svg.cache_clear()
+        items = self.app.parse_upload("graph", "sample.json", json.dumps({"graphs": [
+            {"id": "example", "directed": True, "nodes": [
+                {"id": "a", "label": 'Café "one"'},
+                {"id": "b", "label": "Second node"},
+            ], "edges": [{"source": "a", "target": "b", "label": "link"}]},
+            {"id": "has-dot", "nodes": [{"id": "plain", "label": "Structured graph"}],
+             "edges": [], "dot": "Not executable DOT"},
+        ]}).encode())
+        self.dataset_id = self.store.create_dataset("Fixture", "graph", items)["id"]
+
+    def test_selection_and_neighbor_preview_do_not_render(self):
+        with patch.object(self.app.subprocess, "run") as render, patch.object(
+                self.app.nx, "kamada_kawai_layout") as layout:
+            selected = self.app.get_item(self.dataset_id, "example", "preview")
+            self.assertEqual(len(selected["graph_view"]["nodes"]), 2)
+            self.assertIn("graphviz.svg", selected["graph_svg_url"])
+            self.assertEqual(selected["metadata"]["edge_count"], 1)
+            self.assertEqual(len(self.app.get_item(self.dataset_id, "has-dot", "preview")["graph_view"]["nodes"]), 1)
+            neighbors = self.app.source_previews(self.dataset_id, {"item_ids": ["has-dot"]})
+            self.assertEqual(len(neighbors[0]["graph_view"]["nodes"]), 1)
+            self.assertNotIn("graph_svg_url", neighbors[0])
+            render.assert_not_called()
+            layout.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("dot"), "Graphviz is not installed")
+    def test_native_svg_without_saved_dot_is_cached(self):
+        with patch.object(self.app.subprocess, "run", wraps=subprocess.run) as render:
+            first = self.app.graphviz_svg(self.dataset_id, "example")
+            second = self.app.graphviz_svg(self.dataset_id, "example")
+            self.assertEqual(first.body, second.body)
+            self.assertIn("private", first.headers["cache-control"])
+            self.assertIn("sandbox", first.headers["content-security-policy"])
+            self.assertEqual(render.call_count, 1)
+        root = ElementTree.fromstring(first.body)
+        captions = [node.text for node in root.iter("{http://www.w3.org/2000/svg}text")]
+        self.assertIn('Café "one"', captions)
+        self.assertIn("link", captions)
+        self.assertIn(b"<polygon", first.body)  # Graphviz arrowhead.
+
+    @unittest.skipUnless(shutil.which("dot"), "Graphviz is not installed")
+    def test_saved_graph_is_rendered_without_executing_uploaded_dot(self):
+        result = self.app.graphviz_svg(self.dataset_id, "has-dot")
+        self.assertIn(b"Structured graph", result.body)
+
+
+if __name__ == "__main__":
+    unittest.main()

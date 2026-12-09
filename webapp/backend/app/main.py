@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -122,7 +123,7 @@ def _graph_objects(items: list[dict[str, Any]]) -> list[nx.Graph]:
     result = []
     for item in items:
         payload = item["graph"]
-        graph = nx.Graph()
+        graph = nx.DiGraph() if payload.get("directed") else nx.Graph()
         for node in payload["nodes"]:
             if isinstance(node, dict):
                 node_id = str(node["id"])
@@ -154,27 +155,61 @@ def _cached_graph_detail(dataset_id: str, item_id: str, graph_layout: str) -> tu
     graph = _graph_objects([item])[0]
     if graph.number_of_nodes() == 0:
         return {"nodes": [], "edges": []}, 0, 0
-    if graph_layout == "dot":
-        if shutil.which("dot") is None:
-            raise HTTPException(503, "Graphviz dot is not available on this server.")
-        try:
-            positions = nx.nx_pydot.graphviz_layout(graph, prog="dot")
-        except Exception as exc:
-            raise HTTPException(503, f"Graphviz layout failed: {exc}") from exc
-    elif graph_layout == "kamada_kawai":
-        positions = nx.kamada_kawai_layout(graph)
-    else:
-        raise HTTPException(400, "Graph layout must be kamada_kawai or dot.")
+    if graph_layout != "kamada_kawai":
+        raise HTTPException(400, "Graph layout must be preview, kamada_kawai or dot.")
+    positions = nx.kamada_kawai_layout(graph)
     nodes = list(graph.nodes(data=True))
     coords = np.array([positions[node] for node, _ in nodes], dtype=float)
     span = np.maximum(coords.max(axis=0) - coords.min(axis=0), 1e-9)
     coords = (coords - coords.min(axis=0)) / span
     graph_view = {
+        "directed": graph.is_directed(),
         "nodes": [{"id": str(node), "x": float(coords[i, 0]), "y": float(coords[i, 1]), "metadata": attrs}
                   for i, (node, attrs) in enumerate(nodes)],
-        "edges": [{"source": str(source), "target": str(target)} for source, target in graph.edges()],
+        "edges": [
+            {"source": str(source), "target": str(target), "label": str(attrs.get("label", ""))}
+            for source, target, attrs in graph.edges(data=True)
+        ],
     }
     return graph_view, graph.number_of_nodes(), graph.number_of_edges()
+
+
+def _graphviz_source(graph: nx.Graph) -> str:
+    """Build DOT from graph data. Do not pass uploaded DOT directives to Graphviz."""
+    def label(value: object) -> str:
+        plain = "".join(c if c == "\n" or c.isprintable() else " " for c in str(value))
+        return '"' + plain.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+    directed = graph.is_directed()
+    lines = ["digraph {" if directed else "graph {",
+             'node [shape=box, style="rounded", color="#3a5b7d", fontname="Arial"];',
+             'edge [color="#526479", fontname="Arial"];']
+    ids = {node: f"n{i}" for i, node in enumerate(graph)}
+    for node, attrs in graph.nodes(data=True):
+        lines.append(f'{ids[node]} [label={label(attrs.get("label") or node)}];')
+    for source, target, attrs in graph.edges(data=True):
+        caption = f' [label={label(attrs["label"])}]' if attrs.get("label") else ""
+        lines.append(f'{ids[source]} {"->" if directed else "--"} {ids[target]}{caption};')
+    return "\n".join([*lines, "}"])
+
+
+@lru_cache(maxsize=256)
+def _cached_graphviz_svg(dataset_id: str, item_id: str) -> str:
+    item = store.item(dataset_id, item_id)
+    if not item or not item.get("graph"):
+        raise HTTPException(404, "Graph not found.")
+    dot = shutil.which("dot")
+    if dot is None:
+        raise HTTPException(503, "Graphviz dot is not available on this server.")
+    try:
+        return subprocess.run(
+            [dot, "-Tsvg"], input=_graphviz_source(_graph_objects([item])[0]),
+            encoding="utf-8", capture_output=True, check=True, timeout=30,
+        ).stdout
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(503, "Graphviz rendering exceeded the 30 second limit.") from exc
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HTTPException(503, "Graphviz could not render this graph.") from exc
 
 
 def _raw_inputs(dataset: dict[str, Any], items: list[dict[str, Any]]) -> list[Any]:
@@ -512,12 +547,8 @@ def health() -> dict[str, str]:
 
 @app.get("/api/graph-layouts")
 def graph_layouts() -> dict[str, Any]:
-    try:
-        import pydot  # noqa: F401
-        dot_available = shutil.which("dot") is not None
-    except ImportError:
-        dot_available = False
-    return {"available": ["kamada_kawai", *( ["dot"] if dot_available else [] )]}
+    dot_available = shutil.which("dot") is not None
+    return {"available": ["kamada_kawai", *(["dot"] if dot_available else [])]}
 
 
 @app.get("/api/estimator-parameters")
@@ -891,6 +922,7 @@ def delete_dataset(dataset_id: str) -> dict[str, bool]:
     shutil.rmtree(store.datasets_dir / dataset_id, ignore_errors=True)
     _cached_graph_preview.cache_clear()
     _cached_graph_detail.cache_clear()
+    _cached_graphviz_svg.cache_clear()
     return {"deleted": True}
 
 
@@ -1146,10 +1178,31 @@ def get_item(dataset_id: str, item_id: str, graph_layout: str = "kamada_kawai") 
     if item.get("asset_path"):
         result["asset_url"] = f"/api/datasets/{quote(dataset_id)}/asset?item_id={quote(item_id, safe='')}"
     if dataset["modality"] == "graph":
-        graph_view, node_count, edge_count = _cached_graph_detail(dataset_id, item_id, graph_layout)
+        if graph_layout in {"preview", "dot"}:
+            graph_view, node_count, edge_count = _cached_graph_preview(dataset_id, item_id)
+            result["graph_svg_url"] = f"/api/datasets/{quote(dataset_id, safe='')}/graphviz.svg?item_id={quote(item_id, safe='')}"
+        else:
+            graph_view, node_count, edge_count = _cached_graph_detail(dataset_id, item_id, graph_layout)
         result["graph_view"] = graph_view
         result["metadata"] = {**item.get("metadata", {}), "node_count": node_count, "edge_count": edge_count}
     return {"id": item["id"], "modality": dataset["modality"], **result}
+
+
+@app.get("/api/datasets/{dataset_id}/graphviz.svg")
+def graphviz_svg(dataset_id: str, item_id: str) -> Response:
+    dataset = store.dataset(dataset_id)
+    if not dataset:
+        raise HTTPException(404, "Dataset not found.")
+    if dataset["modality"] != "graph":
+        raise HTTPException(400, "Dataset does not contain graph items.")
+    return Response(
+        _cached_graphviz_svg(dataset_id, item_id), media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.get("/api/datasets/{dataset_id}/asset")
