@@ -7,6 +7,7 @@ import { ForceGraphDetail } from './ForceGraphDetail'
 import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSettings'
 import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor } from './plotlyAppearance'
 import type { Outline, PaletteId } from './plotlyAppearance'
+import { graphLabelColor } from './graphLabelColor'
 import { loadExplorerSession, saveExplorerSession } from './explorerSession'
 import { version as explorerVersion } from '../package.json'
 
@@ -18,7 +19,7 @@ type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
-type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
+type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
 type NeighborResponse = { center: { id: string; x: number; y: number }; neighbors: Point[] }
 
@@ -1097,7 +1098,10 @@ const MiniGraph = memo(function MiniGraph({ graph, label }: { graph?: Item['grap
       const a = positions.get(edge.source)!; const b = positions.get(edge.target)!
       return <line key={index} x1={a.px} y1={a.py} x2={b.px} y2={b.py} />
     })}
-    {nodes.map((node) => <circle key={node.id} cx={node.px} cy={node.py} r="2.8" />)}
+    {nodes.map((node) => <circle key={node.id} cx={node.px} cy={node.py} r="2.8"
+      style={{ fill: graphLabelColor(node.label) }}>
+      {node.label && <title>{node.label}</title>}
+    </circle>)}
   </svg>
 })
 

@@ -36,7 +36,7 @@ class ExplorerGraphvizTests(unittest.TestCase):
                 {"id": "a", "label": 'Café "one"'},
                 {"id": "b", "label": "Second node"},
             ], "edges": [{"source": "a", "target": "b", "label": "link"}]},
-            {"id": "has-dot", "nodes": [{"id": "plain", "label": "Structured graph"}],
+            {"id": "has-dot", "nodes": [{"id": "plain", "label": "Structured graph"}, {"id": "unlabeled"}],
              "edges": [], "dot": "Not executable DOT"},
         ]}).encode())
         self.dataset_id = self.store.create_dataset("Fixture", "graph", items)["id"]
@@ -45,12 +45,15 @@ class ExplorerGraphvizTests(unittest.TestCase):
         with patch.object(self.app.subprocess, "run") as render, patch.object(
                 self.app.nx, "kamada_kawai_layout") as layout:
             selected = self.app.get_item(self.dataset_id, "example", "preview")
-            self.assertEqual(len(selected["graph_view"]["nodes"]), 2)
+            self.assertEqual([n["label"] for n in selected["graph_view"]["nodes"]],
+                             ['Café "one"', "Second node"])
             self.assertIn("graphviz.svg", selected["graph_svg_url"])
             self.assertEqual(selected["metadata"]["edge_count"], 1)
-            self.assertEqual(len(self.app.get_item(self.dataset_id, "has-dot", "preview")["graph_view"]["nodes"]), 1)
+            self.assertEqual(len(self.app.get_item(self.dataset_id, "has-dot", "preview")["graph_view"]["nodes"]), 2)
             neighbors = self.app.source_previews(self.dataset_id, {"item_ids": ["has-dot"]})
-            self.assertEqual(len(neighbors[0]["graph_view"]["nodes"]), 1)
+            self.assertEqual(len(neighbors[0]["graph_view"]["nodes"]), 2)
+            self.assertEqual(neighbors[0]["graph_view"]["nodes"][0]["label"], "Structured graph")
+            self.assertNotIn("label", neighbors[0]["graph_view"]["nodes"][1])
             self.assertNotIn("graph_svg_url", neighbors[0])
             render.assert_not_called()
             layout.assert_not_called()

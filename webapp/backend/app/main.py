@@ -1207,8 +1207,10 @@ def _circular_graph_view(graph: nx.Graph) -> dict[str, Any]:
     positions = nx.circular_layout(graph)
     return {
         "nodes": [
-            {"id": str(node), "x": float((positions[node][0] + 1) / 2), "y": float((positions[node][1] + 1) / 2)}
-            for node, _ in nodes
+            {"id": str(node), "x": float((positions[node][0] + 1) / 2),
+             "y": float((positions[node][1] + 1) / 2),
+             **({"label": str(attrs["label"])} if attrs.get("label") is not None else {})}
+            for node, attrs in nodes
         ],
         "edges": [{"source": str(source), "target": str(target)} for source, target in graph.edges()],
     }
