@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
+import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
@@ -593,14 +594,20 @@ function App() {
   const elapsedSeconds = run ? (clockNow - Date.parse(run.created_at)) / 1000 : 0
   const etaSeconds = run && run.progress > 0.05 ? elapsedSeconds * (1 / run.progress - 1) : null
   const imageUsesPixels = dataset?.modality === 'image' && (vectorizer.method === 'none' || vectorizer.method === 'pixels' || (!vectorizer.method && dataset.name.toLowerCase().includes('mnist')))
-  return <main className="app-shell">
+  const ready = run?.status === 'succeeded'
+  const mapStatus = ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.' : 'Load a completed embedding or build one in the sidebar.'
+
+  return <main className="app-shell explorer-shell">
     <header className="topbar">
-      <div className="brand-lockup"><div className="brand-title">IMSTE <span>Explorer</span></div>{imsteVersion && <span className="brand-version">v{imsteVersion}</span>}</div>
+      <div className="brand-lockup"><h1 className="brand-title">IMSTE <span>Explorer</span></h1><span className="brand-version" title={imsteVersion ? `IMSTE package v${imsteVersion}` : 'Explorer version'}>v{explorerVersion}</span></div>
     </header>
 
+    <div className="explorer-workspace">
+      <aside className="parameters-sidebar" aria-labelledby="parameters-heading">
+        <h2 id="parameters-heading">Parameters</h2>
     <section className="start-choice pipeline-step">
-      <div className="start-choice-top"><div><h2>Start with an existing embedding or build a new one</h2><p>Completed embeddings remain available while you create new versions.</p></div>
-      <div className="start-choice-buttons"><button className={startMode === 'pipeline' ? 'active' : ''} onClick={() => { setStartMode('pipeline') }}>New</button><button className={startMode === 'existing' ? 'active' : ''} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}>Load</button></div>
+      <div className="start-choice-top"><div><h2>Embedding</h2><p>Load a saved embedding or build a new one.</p></div>
+      <div className="start-choice-buttons" role="group" aria-label="Embedding mode"><button className={startMode === 'pipeline' ? 'active' : ''} aria-pressed={startMode === 'pipeline'} onClick={() => { setStartMode('pipeline') }}>New</button><button className={startMode === 'existing' ? 'active' : ''} aria-pressed={startMode === 'existing'} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}>Load</button></div>
       </div>
       {startMode === 'existing' && <div className="start-existing-controls">
         <label className="field"><span>Dataset</span><select value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); setDatasetId(e.target.value); if (selectedDataset) { setModality(selectedDataset.modality); const label = conventionalLabelColumn(selectedDataset.metadata_columns); setColorColumn(label); setTargetColumn(label) } setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
@@ -653,12 +660,12 @@ function App() {
     </section>
     </div>}
 
-    {startMode === 'pipeline' && !dataset && <aside className={`import-guide import-guide-${modality}`}>
-      <span className="import-guide-kicker">IMPORT GUIDE · {modality.toUpperCase()}</span>
+    {startMode === 'pipeline' && !dataset && <details className={`import-guide import-guide-${modality}`}>
+      <summary className="import-guide-kicker">Import guide · {modality}</summary>
       {modality === 'text' ? <p>Upload CSV or JSON with one document per record. Use <code>text</code> for the document and optionally <code>id</code> for its identifier; other columns become metadata. A <code>label</code> or <code>category</code> column is picked up for coloring.</p>
         : modality === 'image' ? <p>Upload a ZIP of images. Add an optional <code>manifest.csv</code> with <code>path</code>, <code>id</code>, and metadata columns such as <code>label</code>.</p>
           : <p>Upload JSON containing a <code>graphs</code> array. Each graph needs an <code>id</code>, <code>nodes</code>, and <code>edges</code>; metadata can include a <code>label</code> or <code>category</code>.</p>}
-    </aside>}
+    </details>}
 
     {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
     {startMode === 'pipeline' && dataset && <section className={`pipeline-step preprocess-step ${preprocess?.status === 'succeeded' ? 'step-done' : ''}`}>
@@ -713,25 +720,34 @@ function App() {
     {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results"><strong>Best tuning result</strong><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
     {run?.status === 'failed' && <div className="error-banner"><span>Run failed: {run.error || run.stage}</span></div>}
 
-    {run?.status === 'succeeded' && <section className="panels">
+        {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading">
+          <h2 id="display-heading">Display</h2>
+          <h3>Global view</h3>
+          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button></div></div>
+          <h3>Neighborhood</h3>
+          <div className="grid-controls"><label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>{dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}<button type="button" className={`label-toggle ${showTargetLabels ? 'active' : ''}`} title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'} aria-label="Show target-label colors" aria-pressed={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onClick={() => setShowTargetLabels((visible) => !visible)}>Labels</button></div>
+        </section>}
+      </aside>
+
+    <section className="panels explorer-views" aria-label="Embedding views">
       <article className="panel global-panel">
-        <PanelHeading title="Global view" trailing={<div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button></div></div>} />
+        <PanelHeading title="Global view" />
         <div className="global-plot">
-          {run?.status === 'succeeded' && view ? <Plot
+          {ready && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
             data={plotData} layout={plotLayout} config={{ responsive: true, displaylogo: false, modeBarButtonsToRemove: ['lasso2d', 'select2d'] }}
             onRelayout={refreshViewport as any}
             style={{ width: '100%', height: '100%' }} useResizeHandler
-          /> : <div className="empty-map"><div className="map-orbit orbit-one"/><div className="map-orbit orbit-two"/><div className="map-center">{loading ? 'Loading map…' : dataset ? 'Run IMSTE to create a map' : 'Your map will appear here'}</div></div>}
+          /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label="Class color legend">
           {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length && <div className="class-legend">{categoryValues.map((category, index) => <button type="button" className={`class-legend-item ${isCategoryVisible(category) ? '' : 'is-hidden'}`} key={category || '(empty)'} title={`Click to show or hide ${category || '(empty)'}. Double-click to isolate it.`} aria-pressed={isCategoryVisible(category)} onClick={() => toggleCategory(category)} onDoubleClick={() => isolateCategory(category)}><i style={{ backgroundColor: CLASS_PALETTE[index] }} />{category || '(empty)'}</button>)}</div>}
         </div>
       </article>
 
-      {!detailOpen ? <article className="panel neighborhood-panel">
-        <PanelHeading title="Neighborhood" trailing={<div className="grid-controls"><label className="grid-size-control"><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>{dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}<button type="button" className={`label-toggle ${showTargetLabels ? 'active' : ''}`} title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'} aria-label="Show target-label colors" aria-pressed={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onClick={() => setShowTargetLabels((visible) => !visible)}>Labels</button></div>} />
-        {!selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon">⌖</span><strong>Select a point on the map</strong><span>Its closest items will appear in a {gridShape === 'hex' ? 'hexagonal' : 'square'} neighborhood.</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
+      {!ready || !detailOpen ? <article className="panel neighborhood-panel">
+        <PanelHeading title="Neighborhood" />
+        {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? `Its closest items will appear in a ${gridShape === 'hex' ? 'hexagonal' : 'square'} neighborhood.` : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
             const previewItem = cell.center ? (selectedId ? sourcePreviews[selectedId] || detail : undefined) : (point ? sourcePreviews[point.id] : undefined)
@@ -768,7 +784,8 @@ function App() {
         </div>}
       </article>
       }
-    </section>}
+    </section>
+    </div>
   </main>
 }
 
