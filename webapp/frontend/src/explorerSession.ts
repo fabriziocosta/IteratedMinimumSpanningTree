@@ -1,0 +1,96 @@
+/** Persist UI selections per browser tab, without storing datasets or pending uploads. */
+type Coordinates = { x: number; y: number }
+type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
+
+export type ExplorerSession = {
+  datasetId: string
+  runId: string
+  startMode: 'pipeline' | 'existing'
+  modality: 'text' | 'image' | 'graph'
+  preprocessId: string
+  estimator: Record<string, unknown>
+  vectorizer: Record<string, unknown>
+  targetColumn: string
+  colorColumn: string
+  hiddenCategories: string[]
+  isolatedCategory: string | null
+  rendererMode: 'datashader' | 'plotly'
+  showTargetLabels: boolean
+  showDatasetStats: boolean
+  textColumn: string
+  idColumn: string
+  fitMode: 'fit' | 'tune'
+  tuningTask: 'classification' | 'regression'
+  tuningScoring: string
+  tuningSamples: number
+  tuningInitialPoints: number
+  tuningCoverageWeight: number
+  selectedId: string
+  selectedPoint: Coordinates | null
+  imageNaturalSize: boolean
+  graphLayout: 'dot' | 'force' | null
+  gridSize: number
+  neighborTextFontSize: number
+  gridShape: 'square' | 'hex'
+  viewBounds: Bounds | null
+  detailOpen: boolean
+}
+
+const KEY = 'imste-explorer-session-v1'
+const string = (value: unknown, fallback = '') => typeof value === 'string' ? value : fallback
+const object = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const number = (value: unknown, fallback: number, minimum: number, maximum: number) =>
+  finite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback
+
+export function loadExplorerSession(): ExplorerSession {
+  let stored: Record<string, unknown> = {}
+  try { stored = object(JSON.parse(sessionStorage.getItem(KEY) || '{}')) } catch { /* Storage is optional. */ }
+  const datasetId = string(stored.datasetId)
+  const runId = datasetId ? string(stored.runId) : ''
+  const selectedId = runId ? string(stored.selectedId) : ''
+  const point = object(stored.selectedPoint)
+  const bounds = object(stored.viewBounds)
+  const tuningSamples = Math.round(number(stored.tuningSamples, 10, 1, 100))
+  const gridRadius = Math.round((number(stored.gridSize, 7, 3, 19) - 1) / 2)
+  return {
+    datasetId,
+    runId,
+    startMode: stored.startMode === 'existing' ? 'existing' : 'pipeline',
+    modality: stored.modality === 'image' || stored.modality === 'graph' ? stored.modality : 'text',
+    preprocessId: datasetId ? string(stored.preprocessId) : '',
+    estimator: object(stored.estimator),
+    vectorizer: object(stored.vectorizer),
+    targetColumn: datasetId ? string(stored.targetColumn) : '',
+    colorColumn: datasetId ? string(stored.colorColumn) : '',
+    hiddenCategories: datasetId && Array.isArray(stored.hiddenCategories) ? stored.hiddenCategories.filter((value): value is string => typeof value === 'string') : [],
+    isolatedCategory: datasetId && typeof stored.isolatedCategory === 'string' ? stored.isolatedCategory : null,
+    rendererMode: stored.rendererMode === 'datashader' ? 'datashader' : 'plotly',
+    showTargetLabels: stored.showTargetLabels === true,
+    showDatasetStats: stored.showDatasetStats === true,
+    textColumn: string(stored.textColumn, 'text'),
+    idColumn: string(stored.idColumn, 'id'),
+    fitMode: stored.fitMode === 'tune' ? 'tune' : 'fit',
+    tuningTask: stored.tuningTask === 'regression' ? 'regression' : 'classification',
+    tuningScoring: string(stored.tuningScoring, 'accuracy'),
+    tuningSamples,
+    tuningInitialPoints: Math.round(number(stored.tuningInitialPoints, 5, 1, tuningSamples)),
+    tuningCoverageWeight: number(stored.tuningCoverageWeight, .4, 0, 1),
+    selectedId,
+    selectedPoint: selectedId && finite(point.x) && finite(point.y) ? { x: point.x, y: point.y } : null,
+    imageNaturalSize: !!selectedId && stored.imageNaturalSize === true,
+    graphLayout: stored.graphLayout === 'dot' || stored.graphLayout === 'force' ? stored.graphLayout : null,
+    gridSize: 1 + 2 * gridRadius,
+    neighborTextFontSize: Math.round(number(stored.neighborTextFontSize, 12, 6, 12)),
+    gridShape: stored.gridShape === 'hex' ? 'hex' : 'square',
+    viewBounds: runId && finite(bounds.xmin) && finite(bounds.xmax) && finite(bounds.ymin) && finite(bounds.ymax)
+      && bounds.xmin < bounds.xmax && bounds.ymin < bounds.ymax
+      ? { xmin: bounds.xmin, xmax: bounds.xmax, ymin: bounds.ymin, ymax: bounds.ymax } : null,
+    detailOpen: !!selectedId && stored.detailOpen === true,
+  }
+}
+
+export function saveExplorerSession(session: ExplorerSession) {
+  try { sessionStorage.setItem(KEY, JSON.stringify(session)) } catch { /* Storage is optional. */ }
+}

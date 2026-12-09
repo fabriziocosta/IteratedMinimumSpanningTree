@@ -3,6 +3,10 @@ import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
 import { StudioProgress } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
+import { ForceGraphDetail } from './ForceGraphDetail'
+import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor } from './plotlyAppearance'
+import type { Outline, PaletteId } from './plotlyAppearance'
+import { loadExplorerSession, saveExplorerSession } from './explorerSession'
 import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
@@ -13,7 +17,7 @@ type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
-type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
+type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
 type NeighborResponse = { center: { id: string; x: number; y: number }; neighbors: Point[] }
 
@@ -27,7 +31,6 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   return response.json() as Promise<T>
 }
 
-const CLASS_PALETTE = ['#526fdd', '#e87967', '#47a88e', '#e9aa48', '#8f72c8', '#4c9ab8', '#c26496', '#8b9d49', '#d78043', '#6873aa', '#63a67a', '#ba6d64', '#a68a48', '#6277a2', '#9a6d9f', '#477d72', '#cb9569', '#737f87', '#af5869', '#64845b']
 const PARAMETER_LABELS: Record<string, string> = {
   label_strength: 'classification_target_strength',
   target_strength: 'regression_target_strength',
@@ -78,65 +81,71 @@ function hexCellStyle(row: number, col: number, diameter: number): React.CSSProp
 }
 
 function App() {
+  const [initialSession] = useState(loadExplorerSession)
+  const [datasetsLoaded, setDatasetsLoaded] = useState(false)
   const [datasets, setDatasets] = useState<Dataset[]>([])
-  const [datasetId, setDatasetId] = useState('')
+  const [datasetId, setDatasetId] = useState(initialSession.datasetId)
   const dataset = datasets.find((entry) => entry.id === datasetId)
   const [runs, setRuns] = useState<Run[]>([])
-  const [runId, setRunId] = useState('')
-  const [startMode, setStartMode] = useState<'pipeline' | 'existing'>('pipeline')
+  const [runId, setRunId] = useState(initialSession.runId)
+  const [startMode, setStartMode] = useState<'pipeline' | 'existing'>(initialSession.startMode)
   const [preprocess, setPreprocess] = useState<Preprocess | null>(null)
+  const [pendingPreprocessId, setPendingPreprocessId] = useState(initialSession.preprocessId)
   const [preprocessing, setPreprocessing] = useState(false)
   const [restoringPipelineConfiguration, setRestoringPipelineConfiguration] = useState(false)
   const run = runs.find((entry) => entry.id === runId)
   const [parameters, setParameters] = useState<Parameter[]>([])
-  const [estimator, setEstimator] = useState<Record<string, unknown>>({})
-  const [vectorizer, setVectorizer] = useState<Record<string, unknown>>({})
-  const [targetColumn, setTargetColumn] = useState('')
+  const [estimator, setEstimator] = useState<Record<string, unknown>>(initialSession.estimator)
+  const [vectorizer, setVectorizer] = useState<Record<string, unknown>>(initialSession.vectorizer)
+  const [targetColumn, setTargetColumn] = useState(initialSession.targetColumn)
   const [targetCategories, setTargetCategories] = useState<string[]>([])
-  const [showTargetLabels, setShowTargetLabels] = useState(false)
-  const [colorColumn, setColorColumn] = useState('')
+  const [showTargetLabels, setShowTargetLabels] = useState(initialSession.showTargetLabels)
+  const [colorColumn, setColorColumn] = useState(initialSession.colorColumn)
   const [categoryValues, setCategoryValues] = useState<string[]>([])
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null)
-  const [showDatasetStats, setShowDatasetStats] = useState(false)
-  const [hiddenCategories, setHiddenCategories] = useState<string[]>([])
-  const [isolatedCategory, setIsolatedCategory] = useState<string | null>(null)
-  const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>('plotly')
-  const [modality, setModality] = useState<'text' | 'image' | 'graph'>('text')
-  const [textColumn, setTextColumn] = useState('text')
-  const [idColumn, setIdColumn] = useState('id')
+  const [showDatasetStats, setShowDatasetStats] = useState(initialSession.showDatasetStats)
+  const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
+  const [isolatedCategory, setIsolatedCategory] = useState<string | null>(initialSession.isolatedCategory)
+  const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>(initialSession.rendererMode)
+  const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
+  const mapPalette = rendererMode === 'plotly' ? PALETTES[plotAppearance.palette].colors : CLASS_PALETTE
+  useEffect(() => { saveAppearance(plotAppearance) }, [plotAppearance])
+  const [modality, setModality] = useState<'text' | 'image' | 'graph'>(initialSession.modality)
+  const [textColumn, setTextColumn] = useState(initialSession.textColumn)
+  const [idColumn, setIdColumn] = useState(initialSession.idColumn)
   const [upload, setUpload] = useState<File | null>(null)
   const [layoutUpload, setLayoutUpload] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [fitting, setFitting] = useState(false)
-  const [fitMode, setFitMode] = useState<'fit' | 'tune'>('fit')
-  const [tuningTask, setTuningTask] = useState<'classification' | 'regression'>('classification')
-  const [tuningScoring, setTuningScoring] = useState('accuracy')
-  const [tuningSamples, setTuningSamples] = useState(10)
-  const [tuningInitialPoints, setTuningInitialPoints] = useState(5)
-  const [tuningCoverageWeight, setTuningCoverageWeight] = useState(0.4)
+  const [fitMode, setFitMode] = useState<'fit' | 'tune'>(initialSession.fitMode)
+  const [tuningTask, setTuningTask] = useState<'classification' | 'regression'>(initialSession.tuningTask)
+  const [tuningScoring, setTuningScoring] = useState(initialSession.tuningScoring)
+  const [tuningSamples, setTuningSamples] = useState(initialSession.tuningSamples)
+  const [tuningInitialPoints, setTuningInitialPoints] = useState(initialSession.tuningInitialPoints)
+  const [tuningCoverageWeight, setTuningCoverageWeight] = useState(initialSession.tuningCoverageWeight)
   const [error, setError] = useState('')
-  const [selectedId, setSelectedId] = useState('')
-  const [selectedPoint, setSelectedPoint] = useState<{ x: number; y: number } | null>(null)
+  const [selectedId, setSelectedId] = useState(initialSession.selectedId)
+  const [selectedPoint, setSelectedPoint] = useState<{ x: number; y: number } | null>(initialSession.selectedPoint)
   const [detail, setDetail] = useState<Item | null>(null)
-  const [imageNaturalSize, setImageNaturalSize] = useState(false)
-  const [graphLayout, setGraphLayout] = useState('kamada_kawai')
-  const [fullGraph, setFullGraph] = useState<{ key: string; view?: Item['graph_view']; error?: string } | null>(null)
-  const [availableGraphLayouts, setAvailableGraphLayouts] = useState<string[]>(['kamada_kawai'])
+  const [imageNaturalSize, setImageNaturalSize] = useState(initialSession.imageNaturalSize)
+  const [graphLayout, setGraphLayout] = useState<'dot' | 'force'>(initialSession.graphLayout ?? 'force')
+  const [fullGraph, setFullGraph] = useState<{ key: string; view?: Item['force_graph']; error?: string } | null>(null)
+  const [availableGraphLayouts, setAvailableGraphLayouts] = useState<('dot' | 'force')[]>(['force'])
   const [imsteVersion, setImsteVersion] = useState('')
   const [tuningAvailable, setTuningAvailable] = useState(false)
-  const [gridSize, setGridSize] = useState(7)
-  const [neighborTextFontSize, setNeighborTextFontSize] = useState(12)
-  const [gridShape, setGridShape] = useState<'square' | 'hex'>('square')
+  const [gridSize, setGridSize] = useState(initialSession.gridSize)
+  const [neighborTextFontSize, setNeighborTextFontSize] = useState(initialSession.neighborTextFontSize)
+  const [gridShape, setGridShape] = useState<'square' | 'hex'>(initialSession.gridShape)
   const [neighbors, setNeighbors] = useState<Point[]>([])
   const [sourcePreviews, setSourcePreviews] = useState<Record<string, Item>>({})
   const [neighborCenter, setNeighborCenter] = useState<{ x: number; y: number } | null>(null)
   const [view, setView] = useState<View | null>(null)
-  const [viewBounds, setViewBounds] = useState<Bounds | null>(null)
+  const [viewBounds, setViewBounds] = useState<Bounds | null>(initialSession.viewBounds)
   const [rasterUrl, setRasterUrl] = useState('')
   const [pickedCount, setPickedCount] = useState(0)
   const [loading, setLoading] = useState(false)
   const [clockNow, setClockNow] = useState(Date.now())
-  const [detailOpen, setDetailOpen] = useState(false)
+  const [detailOpen, setDetailOpen] = useState(initialSession.detailOpen)
   const [headerHeight, setHeaderHeight] = useState(0)
   const headerRef = useRef<HTMLElement | null>(null)
   const plotRef = useRef<HTMLDivElement | null>(null)
@@ -152,42 +161,100 @@ function App() {
   const refreshTimer = useRef<number | undefined>(undefined)
   const runLoadSequence = useRef(0)
   const configurationRestoreSequence = useRef(0)
-  const restoredPipelineDataset = useRef('')
+  const restoredPipelineDataset = useRef(initialSession.datasetId)
+  const reopenedDetailKey = useRef(JSON.stringify([datasetId, runId, startMode]))
+  const previousStatsDataset = useRef(datasetId)
+  const previousImageId = useRef(selectedId)
+  const previousCategoryKey = useRef(JSON.stringify([datasetId, colorColumn]))
   const previewCache = useRef(new Map<string, Item>())
   const detailCache = useRef(new Map<string, Item>())
   const neighborsCache = useRef(new Map<string, NeighborResponse>())
 
   useEffect(() => {
-    setDetailOpen(false)
+    const key = JSON.stringify([datasetId, runId, startMode])
+    if (reopenedDetailKey.current !== key) setDetailOpen(false)
+    reopenedDetailKey.current = key
   }, [datasetId, runId, startMode])
 
   useEffect(() => {
-    setShowDatasetStats(false)
+    if (previousStatsDataset.current !== datasetId) setShowDatasetStats(false)
+    previousStatsDataset.current = datasetId
   }, [datasetId])
 
   useEffect(() => {
-    setImageNaturalSize(false)
-  }, [detail?.id])
+    if (previousImageId.current !== selectedId) setImageNaturalSize(false)
+    previousImageId.current = selectedId
+  }, [selectedId])
 
   const loadDatasets = useCallback(async () => {
-    try { setDatasets(await api<Dataset[]>('/api/datasets')) } catch (e) { setError((e as Error).message) }
+    try {
+      setDatasets(await api<Dataset[]>('/api/datasets'))
+      setDatasetsLoaded(true)
+    } catch (e) { setError((e as Error).message) }
   }, [])
+
+  useEffect(() => {
+    if (!datasetsLoaded || !datasetId) return
+    if (!dataset) {
+      setDatasetId(''); setRuns([]); setRunId(''); setPreprocess(null); setSelectedId(''); setSelectedPoint(null)
+      setViewBounds(null); setColorColumn(''); setTargetColumn(''); setDetailOpen(false)
+      return
+    }
+    setModality(dataset.modality)
+    if (colorColumn && !dataset.metadata_columns.includes(colorColumn)) setColorColumn('')
+    if (targetColumn && !dataset.metadata_columns.includes(targetColumn)) setTargetColumn('')
+  }, [datasetsLoaded, dataset, datasetId, colorColumn, targetColumn])
+
+  useEffect(() => {
+    // Wait for the database to validate a reopened dataset before replacing storage.
+    if (!datasetsLoaded || (datasetId && !dataset)) return
+    saveExplorerSession({
+      datasetId, runId, startMode, modality,
+      preprocessId: preprocess?.dataset_id === datasetId ? preprocess?.id || '' : datasetId === initialSession.datasetId ? pendingPreprocessId : '',
+      estimator, vectorizer, targetColumn, colorColumn, hiddenCategories, isolatedCategory, rendererMode, showTargetLabels, showDatasetStats,
+      textColumn, idColumn, fitMode, tuningTask, tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight,
+      selectedId, selectedPoint, imageNaturalSize, graphLayout, gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen,
+    })
+  }, [datasetsLoaded, dataset, datasetId, runId, startMode, modality, preprocess, estimator, vectorizer, targetColumn, colorColumn,
+    hiddenCategories, isolatedCategory, rendererMode, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
+    tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight, selectedId, selectedPoint, imageNaturalSize, graphLayout,
+    gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen, initialSession.datasetId, pendingPreprocessId])
+
+  useEffect(() => {
+    if (!pendingPreprocessId || !dataset || dataset.id !== initialSession.datasetId) return
+    let live = true
+    const sequence = configurationRestoreSequence.current
+    setRestoringPipelineConfiguration(true)
+    api<Preprocess>(`/api/preprocesses/${encodeURIComponent(pendingPreprocessId)}`).then((record) => {
+      if (live && sequence === configurationRestoreSequence.current) {
+        setPreprocess((current) => current || (record.dataset_id === dataset.id ? record : null))
+      }
+    }).catch(() => { /* The saved cache may have been deleted. */ }).finally(() => {
+      if (!live) return
+      setPendingPreprocessId('')
+      if (sequence === configurationRestoreSequence.current) setRestoringPipelineConfiguration(false)
+    })
+    return () => {
+      live = false
+      if (sequence === configurationRestoreSequence.current) setRestoringPipelineConfiguration(false)
+    }
+  }, [dataset, initialSession.datasetId, pendingPreprocessId])
 
   useEffect(() => {
     void loadDatasets()
     api<{ imste_version: string; tuning_available?: string }>('/api/health').then((result) => { setImsteVersion(result.imste_version); setTuningAvailable(result.tuning_available === 'true') }).catch(() => {})
     api<Parameter[]>('/api/estimator-parameters').then((items) => {
       setParameters(items)
-      setEstimator(Object.fromEntries(items.map((item) => [item.name, item.default])))
+      setEstimator((current) => ({ ...Object.fromEntries(items.map((item) => [item.name, item.default])), ...current }))
     }).catch((e) => setError(e.message))
   }, [loadDatasets])
 
   useEffect(() => {
     api<{ available: string[] }>('/api/graph-layouts').then(({ available }) => {
-      setAvailableGraphLayouts(available)
-      if (available.includes('dot')) setGraphLayout('dot')
+      setAvailableGraphLayouts(available.includes('dot') ? ['dot', 'force'] : ['force'])
+      setGraphLayout(available.includes('dot') ? initialSession.graphLayout || 'dot' : 'force')
     }).catch(() => {})
-  }, [])
+  }, [initialSession.graphLayout])
 
   const loadRuns = useCallback(async (id: string) => {
     const requestSequence = ++runLoadSequence.current
@@ -196,7 +263,10 @@ function App() {
       const items = await api<Run[]>(`/api/datasets/${id}/runs`)
       if (requestSequence !== runLoadSequence.current) return
       setRuns(items)
-      if (!items.some((item) => item.id === runId)) setRunId(items.find((item) => item.status === 'succeeded')?.id || items[0]?.id || '')
+      if (!items.some((item) => item.id === runId)) {
+        setRunId(items.find((item) => item.status === 'succeeded')?.id || items[0]?.id || '')
+        if (runId) { setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setDetailOpen(false) }
+      }
     } catch (e) { setError((e as Error).message) }
   }, [runId])
 
@@ -244,7 +314,9 @@ function App() {
     } catch (e) { setError((e as Error).message) }
   }
 
-  useEffect(() => { void loadRuns(datasetId) }, [datasetId, loadRuns])
+  useEffect(() => {
+    if (datasetsLoaded && (!datasetId || dataset)) void loadRuns(datasetId)
+  }, [datasetsLoaded, dataset, datasetId, loadRuns])
 
   useEffect(() => {
     if (startMode !== 'pipeline' || !dataset || restoredPipelineDataset.current === dataset.id) return
@@ -297,9 +369,10 @@ function App() {
   }, [dataset?.id, colorColumn])
 
   useEffect(() => {
-    setHiddenCategories([])
-    setIsolatedCategory(null)
-  }, [dataset?.id, colorColumn])
+    const key = JSON.stringify([datasetId, colorColumn])
+    if (previousCategoryKey.current !== key) { setHiddenCategories([]); setIsolatedCategory(null) }
+    previousCategoryKey.current = key
+  }, [datasetId, colorColumn])
 
   const isCategoryVisible = (category: string) => !hiddenCategories.includes(category)
     && (isolatedCategory === null || isolatedCategory === category)
@@ -504,43 +577,51 @@ function App() {
     return () => { live = false }
   }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape])
 
-  const fullGraphKey = `${dataset?.id}|${selectedId}|kamada_kawai`
+  const fullGraphKey = `${dataset?.id}|${selectedId}|force`
   useEffect(() => {
-    if (!detailOpen || run?.status !== 'succeeded' || dataset?.modality !== 'graph' || !selectedId || graphLayout !== 'kamada_kawai') return
+    if (!detailOpen || run?.status !== 'succeeded' || dataset?.modality !== 'graph' || !selectedId || graphLayout !== 'force') return
     const cached = detailCache.current.get(fullGraphKey)
-    if (cached) { setFullGraph({ key: fullGraphKey, view: cached.graph_view }); return }
+    if (cached) { setFullGraph({ key: fullGraphKey, view: cached.force_graph }); return }
     let live = true
-    api<Item>(`/api/datasets/${dataset.id}/item?item_id=${encodeURIComponent(selectedId)}&graph_layout=kamada_kawai`)
+    api<Item>(`/api/datasets/${dataset.id}/item?item_id=${encodeURIComponent(selectedId)}&graph_layout=force`)
       .then((item) => {
         remember(detailCache.current, fullGraphKey, item, 120)
-        if (live) setFullGraph({ key: fullGraphKey, view: item.graph_view })
+        if (live) setFullGraph({ key: fullGraphKey, view: item.force_graph })
       })
       .catch((e: Error) => { if (live) setFullGraph({ key: fullGraphKey, error: e.message }) })
     return () => { live = false }
   }, [detailOpen, run?.status, dataset?.id, dataset?.modality, selectedId, graphLayout, fullGraphKey])
 
-  const plotData = useMemo<Data[]>(() => {
+  const plotGroups = useMemo(() => {
     const points = view?.points || []
-    const categories = colorColumn ? categoryValues : []
-    const classTraces: Data[] = colorColumn && categories.length > 0 && categories.length <= CLASS_PALETTE.length ? categories.map((category, index) => {
-      const group = rasterUrl ? [] : points.filter((point) => String(point.metadata?.[colorColumn] ?? '') === category)
-      return {
-        type: 'scattergl', mode: 'markers', x: group.map((point) => point.x), y: group.map((point) => point.y),
-        customdata: group.map((point) => point.id), marker: { size: points.length > 3000 ? 5 : 8, color: CLASS_PALETTE[index], opacity: 0.92 },
-        visible: isCategoryVisible(category),
-        hovertemplate: `${colorColumn}: ${category}<br>ID: %{customdata}<extra></extra>`, name: category, showlegend: false,
-      } as Data
-    }) : []
-    const traces: Data[] = rasterUrl ? [...classTraces] : classTraces.length ? classTraces : points.length ? [{
-      type: 'scattergl', mode: 'markers',
-      x: points.map((point) => point.x), y: points.map((point) => point.y),
-      customdata: points.map((point) => point.id),
-      marker: { size: points.length > 3000 ? 5 : 8, color: '#315486', opacity: 0.9 },
-      hovertemplate: 'ID: %{customdata}<extra></extra>', name: 'Items',
-    } as Data] : []
-    if (neighborCenter) traces.push({ type: 'scattergl', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], marker: { size: 13, color: '#e87967', line: { color: '#fff', width: 2 } }, hoverinfo: 'skip', name: 'Selected item' } as Data)
+    const grouped = !!colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length
+    const categories = grouped ? categoryValues : ['']
+    const positions = new Map(categories.map((name, index) => [name, index]))
+    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[] }))
+    if (!rasterUrl) for (const point of points) {
+      const index = grouped ? positions.get(String(point.metadata?.[colorColumn] ?? '')) : 0
+      if (index === undefined) continue
+      const group = groups[index]
+      group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id)
+    }
+    return { groups, grouped, count: points.length }
+  }, [view, colorColumn, categoryValues, rasterUrl])
+
+  const plotData = useMemo<Data[]>(() => {
+    const { groups, grouped, count } = plotGroups
+    const usePlotly = rendererMode === 'plotly'
+    const size = (count > 3000 ? 5 : 8) * (usePlotly ? plotAppearance.dotSize / 100 : 1)
+    const line = markerLine(usePlotly ? plotAppearance.outline : 'none')
+    const traces: Data[] = (grouped || (!rasterUrl && count) ? groups : []).map((group, index) => ({
+      type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
+      marker: { size, line, color: grouped || (usePlotly && plotAppearance.palette !== 'explorer') ? paletteColor(mapPalette, index) : '#315486', opacity: grouped ? 0.92 : 0.9 },
+      visible: !grouped || isCategoryVisible(group.name),
+      hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
+      name: grouped ? group.name : 'Items', showlegend: false,
+    }))
+    if (neighborCenter) traces.push({ type: 'scattergl', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], marker: { size: Math.max(13, size + 5), color: '#e87967', line: { color: '#fff', width: 2 } }, hoverinfo: 'skip', name: 'Selected item' })
     return traces
-  }, [view, rasterUrl, neighborCenter, colorColumn, categoryValues, hiddenCategories, isolatedCategory])
+  }, [plotGroups, rasterUrl, neighborCenter, colorColumn, hiddenCategories, rendererMode, plotAppearance, mapPalette])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}
@@ -632,16 +713,8 @@ function App() {
     }
     const result = fullGraph?.key === fullGraphKey ? fullGraph : null
     if (result?.error) return <div className="empty-detail">{result.error}</div>
-    const graph = result?.view
-    if (!graph) return <div className="empty-detail">Loading graph layout…</div>
-    if (!graph.nodes.length) return <div className="empty-detail">This graph has no nodes.</div>
-    const pad = 24; const size = 300
-    const nodes = graph.nodes.map((node) => ({ ...node, px: pad + node.x * (size - pad * 2), py: pad + (1 - node.y) * (size - pad * 2) }))
-    const positions = new Map(nodes.map((node) => [node.id, node]))
-    return <svg className="graph-svg" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Graph layout">
-      {graph.edges.map((edge, index) => { const a = positions.get(edge.source); const b = positions.get(edge.target); return a && b ? <line key={index} x1={a.px} y1={a.py} x2={b.px} y2={b.py} /> : null })}
-      {nodes.map((node) => <g key={node.id}><circle cx={node.px} cy={node.py} r="7"/><text x={node.px + 9} y={node.py + 4}>{node.id}</text></g>)}
-    </svg>
+    if (!result?.view) return <div className="empty-detail">Loading graph layout…</div>
+    return <ForceGraphDetail key={fullGraphKey} sessionKey={fullGraphKey} graph={result.view} />
   }
 
   const runningStatus = (status?: string): status is 'queued' | 'running' | 'paused' | 'stopping' =>
@@ -732,7 +805,7 @@ function App() {
           {showDatasetStats && <div className="dataset-stats-content">
             <div className="dataset-breakdown-heading"><strong>{datasetSummary.total.toLocaleString()} data points</strong><span><b>{datasetSummary.class_column}</b> → <b>{datasetSummary.name_column || datasetSummary.class_column}</b> · {datasetSummary.classes.length} classes</span></div>
             <div className="dataset-class-list">{datasetSummary.classes.map((item, index) => <div className="dataset-class-row" key={item.value} title={`${item.value} → ${item.name}: ${item.count.toLocaleString()} items`}>
-              <i style={{ backgroundColor: CLASS_PALETTE[index % CLASS_PALETTE.length] }} />
+              <i style={{ backgroundColor: paletteColor(mapPalette, categoryValues.includes(item.value) ? categoryValues.indexOf(item.value) : index) }} />
               <code>{item.value}</code><span className="dataset-class-arrow" aria-hidden="true">→</span><span className="dataset-class-name">{item.name}</span>
               <b>{item.count.toLocaleString()}</b>
             </div>)}</div>
@@ -815,11 +888,25 @@ function App() {
         {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading">
           <StudioHeading icon="display" id="display-heading">Display</StudioHeading>
           {dataset?.modality === 'graph' && <div className="display-setting-group">
-            <label className="field"><span>Graph layout</span><select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value)}>{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'Kamada–Kawai'}</option>)}</select></label>
+            <label className="field"><span>Graph layout</span><select value={graphLayout} onChange={(e) => setGraphLayout(e.target.value as 'dot' | 'force')}>{availableGraphLayouts.map((layout) => <option key={layout} value={layout}>{layout === 'dot' ? 'Graphviz dot' : 'D3 force layout'}</option>)}</select></label>
             <small className="vectorizer-note">Double-click an item to see its full graph.</small>
           </div>}
           <h3>Global view</h3>
           <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button></div></div>
+          {rendererMode === 'plotly' && <details className="settings-disclosure plot-appearance">
+            <summary><StudioIcon name="settings" />Map appearance</summary>
+            <label className="field plot-dot-size"><span>Dot size <output aria-hidden="true">{plotAppearance.dotSize}%</output></span>
+              <input type="range" min={50} max={300} step={5} value={plotAppearance.dotSize} aria-label="Dot size" aria-valuetext={`${plotAppearance.dotSize}%`} onChange={(e) => setPlotAppearance((current) => ({ ...current, dotSize: Number(e.target.value) }))} />
+            </label>
+            <div className="plot-appearance-fields">
+              <label className="field"><span>Marker outline</span><select value={plotAppearance.outline} onChange={(e) => setPlotAppearance((current) => ({ ...current, outline: e.target.value as Outline }))}>
+                <option value="none">None</option><option value="white">White</option><option value="black">Black</option>
+              </select></label>
+              <label className="field"><span>Color palette</span><select value={plotAppearance.palette} onChange={(e) => setPlotAppearance((current) => ({ ...current, palette: e.target.value as PaletteId }))}>
+                {Object.entries(PALETTES).map(([key, palette]) => <option key={key} value={key}>{palette.label}</option>)}
+              </select></label>
+            </div>
+          </details>}
           <h3>Neighborhood</h3>
           <div className="grid-controls"><label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>{dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}<button type="button" className={`label-toggle ${showTargetLabels ? 'active' : ''}`} title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'} aria-label="Show target-label colors" aria-pressed={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onClick={() => setShowTargetLabels((visible) => !visible)}>Labels</button></div>
         </section>}
@@ -827,7 +914,7 @@ function App() {
 
     <section className="panels explorer-views" aria-label="Embedding views">
       <article className="panel global-panel">
-        <PanelHeading title="Global view" />
+        <PanelHeading icon="scatter" title="Global view" />
         <div className="global-plot">
           {ready && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
@@ -837,20 +924,21 @@ function App() {
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label="Class color legend">
-          {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length && <div className="class-legend">{categoryValues.map((category, index) => <button type="button" className={`class-legend-item ${isCategoryVisible(category) ? '' : 'is-hidden'}`} key={category || '(empty)'} title={`Click to show or hide ${category || '(empty)'}. Double-click to isolate it.`} aria-pressed={isCategoryVisible(category)} onClick={() => toggleCategory(category)} onDoubleClick={() => isolateCategory(category)}><i style={{ backgroundColor: CLASS_PALETTE[index] }} />{category || '(empty)'}</button>)}</div>}
+          {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length && <div className="class-legend">{categoryValues.map((category, index) => <button type="button" className={`class-legend-item ${isCategoryVisible(category) ? '' : 'is-hidden'}`} key={category || '(empty)'} title={`Click to show or hide ${category || '(empty)'}. Double-click to isolate it.`} aria-pressed={isCategoryVisible(category)} onClick={() => toggleCategory(category)} onDoubleClick={() => isolateCategory(category)}><i style={{ backgroundColor: paletteColor(mapPalette, index) }} />{category || '(empty)'}</button>)}</div>}
         </div>
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel">
-        <PanelHeading title="Neighborhood" />
+        <PanelHeading icon="grid" title="Neighborhood" />
         {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? `Its closest items will appear in a ${gridShape === 'hex' ? 'hexagonal' : 'square'} neighborhood.` : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
             const previewItem = cell.center ? (selectedId ? sourcePreviews[selectedId] || detail : undefined) : (point ? sourcePreviews[point.id] : undefined)
             const textPreview = previewItem?.modality === 'text'
             const labelValue = targetColumn ? previewItem?.metadata?.[targetColumn] : undefined
+            const labelPalette = targetColumn === colorColumn ? mapPalette : CLASS_PALETTE
             const labelIndex = showTargetLabels && labelValue !== undefined ? targetCategories.indexOf(String(labelValue)) : -1
-            const labelStyle = labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? { '--target-label-color': CLASS_PALETTE[labelIndex] } as React.CSSProperties : undefined
+            const labelStyle = labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? { '--target-label-color': paletteColor(labelPalette, labelIndex) } as React.CSSProperties : undefined
             const cellStyle = gridShape === 'hex' ? hexCellStyle(cell.row, cell.col, gridSize) : { gridRow: cell.row + 1, gridColumn: cell.col + 1 }
             return <button
               key={`${cell.row}-${cell.col}`}
@@ -869,7 +957,7 @@ function App() {
       </article> :
 
       <article className="panel detail-panel">
-        <PanelHeading title="Selected item" trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
+        <PanelHeading icon="file" title="Selected item" trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
           {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>Choose an item from the map or neighborhood.</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
         </div>
@@ -891,6 +979,7 @@ const STUDIO_ICONS = {
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   database: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0Zm0 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
   display: 'M3 4h18v13H3zM8 21h8m-4-4v4',
+  scatter: 'M4 4v16h16 M9 14h.1m4-4h.1m4 3h.1m2-7h.1',
   file: 'M5 2h10l4 4v16H5zM14 2v5h5M8 12h8m-8 4h8',
   folder: 'M3 8V5h7l2 2h8v2M3 8h16a2 2 0 0 1 2 2l-2 8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
   plus: 'M12 5v14M5 12h14',
@@ -945,8 +1034,8 @@ function JsonField({ label, value, onChange }: { label: string; value: unknown; 
   }} />{invalid && <small>Enter valid JSON.</small>}</label>
 }
 
-function PanelHeading({ title, trailing }: { title: string; trailing?: React.ReactNode }) {
-  return <div className="panel-heading"><h2>{title}</h2>{trailing}</div>
+function PanelHeading({ icon, title, trailing }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode }) {
+  return <div className="panel-heading"><h2><StudioIcon name={icon} />{title}</h2>{trailing}</div>
 }
 
 const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item?: Item; fontSize?: number }) {

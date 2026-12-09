@@ -157,7 +157,7 @@ def _cached_graph_detail(dataset_id: str, item_id: str, graph_layout: str) -> tu
     if graph.number_of_nodes() == 0:
         return {"nodes": [], "edges": []}, 0, 0
     if graph_layout != "kamada_kawai":
-        raise HTTPException(400, "Graph layout must be preview, kamada_kawai or dot.")
+        raise HTTPException(400, "Graph layout must be preview, force, kamada_kawai or dot.")
     positions = nx.kamada_kawai_layout(graph)
     nodes = list(graph.nodes(data=True))
     coords = np.array([positions[node] for node, _ in nodes], dtype=float)
@@ -532,7 +532,7 @@ def health() -> dict[str, str]:
 @app.get("/api/graph-layouts")
 def graph_layouts() -> dict[str, Any]:
     dot_available = shutil.which("dot") is not None
-    return {"available": ["kamada_kawai", *(["dot"] if dot_available else [])]}
+    return {"available": ["force", *(["dot"] if dot_available else [])]}
 
 
 @app.get("/api/estimator-parameters")
@@ -1226,6 +1226,24 @@ def get_item(dataset_id: str, item_id: str, graph_layout: str = "kamada_kawai") 
     if item.get("asset_path"):
         result["asset_url"] = f"/api/datasets/{quote(dataset_id)}/asset?item_id={quote(item_id, safe='')}"
     if dataset["modality"] == "graph":
+        if graph_layout == "force":
+            graph = item["graph"]
+            nodes = [node if isinstance(node, dict) else {"id": node} for node in graph["nodes"]]
+            result["force_graph"] = {
+                "directed": bool(graph.get("directed")),
+                "nodes": [
+                    {"id": str(node["id"]), "label": str(node.get("label") or node["id"]),
+                     "node_type": str(node.get("node_type") or ""), "focal": node.get("focal") is True}
+                    for node in nodes
+                ],
+                "edges": [
+                    {"source": str(edge["source"]), "target": str(edge["target"]),
+                     "label": str(edge.get("label") or edge.get("relation") or "")}
+                    for edge in graph["edges"]
+                ],
+            }
+            result["metadata"] = {**item.get("metadata", {}), "node_count": len(nodes), "edge_count": len(graph["edges"])}
+            return {"id": item["id"], "modality": dataset["modality"], **result}
         if graph_layout in {"preview", "dot"}:
             graph_view, node_count, edge_count = _cached_graph_preview(dataset_id, item_id)
             result["graph_svg_url"] = f"/api/datasets/{quote(dataset_id, safe='')}/graphviz.svg?item_id={quote(item_id, safe='')}&style=studio-v1"

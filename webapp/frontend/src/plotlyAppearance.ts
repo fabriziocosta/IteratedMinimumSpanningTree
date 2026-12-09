@@ -1,0 +1,42 @@
+/* Semantic Studio's categorical palettes, alongside Explorer's original colors. */
+export const EXPLORER_PALETTE = ['#526fdd', '#e87967', '#47a88e', '#e9aa48', '#8f72c8', '#4c9ab8', '#c26496', '#8b9d49', '#d78043', '#6873aa', '#63a67a', '#ba6d64', '#a68a48', '#6277a2', '#9a6d9f', '#477d72', '#cb9569', '#737f87', '#af5869', '#64845b']
+export const PALETTES = {
+  explorer: { label: 'Explorer', colors: EXPLORER_PALETTE },
+  studio: { label: 'Studio', colors: ['#008270','#bf5d42','#505999','#ad8700','#406d94','#743e7d','#496131','#9b4c63','#3f817d','#6d6859','#946e22','#875153'] },
+  contrast: { label: 'High contrast', colors: ['#1f77b4','#e6550d','#2ca02c','#d62728','#9467bd','#8c564b','#d65a9b','#5f6368','#a4a518','#17a3b8','#514db1','#b35900','#6b912c','#bd3f74','#307974','#8a7e28','#604a92','#547bad','#933a12','#496225'] },
+  okabe: { label: 'Okabe–Ito', colors: ['#0072b2','#e69f00','#009e73','#cc79a7','#d55e00','#56b4e9','#f0e442','#222222'] },
+  viridis: { label: 'Viridis', colors: ['#440154','#31688e','#35b779','#b8de29','#482878','#21918c','#6ece58','#3e4989','#26828e','#1f9e89','#fde725','#355f8d'] },
+  plasma: { label: 'Plasma', colors: ['#0d0887','#9c179e','#ed7953','#fbd524','#5302a3','#cc4778','#fdb32f','#7e03a8','#db5c68','#f89540','#f0f921','#b12a90'] },
+  turbo: { label: 'Turbo', colors: ['#30123b','#3f9bfd','#77fe69','#fac626','#c92903','#4962dc','#18d5cc','#b6f536','#f36b19','#7a0403','#4657c9','#c8ef34'] },
+} as const
+
+export type PaletteId = keyof typeof PALETTES
+export type Outline = 'none' | 'white' | 'black'
+export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number }
+
+const KEY = 'imste-explorer-plotly-appearance'
+const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100 }
+
+export function loadAppearance(): PlotlyAppearance {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}')
+    const size = saved?.dotSize
+    return {
+      palette: Object.hasOwn(PALETTES, saved?.palette) ? saved.palette : DEFAULT.palette,
+      outline: saved?.outline === 'white' || saved?.outline === 'black' ? saved.outline : DEFAULT.outline,
+      dotSize: Number.isFinite(size) ? Math.max(50, Math.min(300, Math.round(size / 5) * 5)) : DEFAULT.dotSize,
+    }
+  } catch { return DEFAULT }
+}
+
+export function saveAppearance(appearance: PlotlyAppearance) {
+  try { localStorage.setItem(KEY, JSON.stringify(appearance)) } catch { /* Optional browser storage. */ }
+}
+
+export function markerLine(outline: Outline) {
+  return { color: outline === 'white' ? '#ffffff' : '#000000', width: outline === 'none' ? 0 : 1 }
+}
+
+export function paletteColor(palette: readonly string[], index: number) {
+  return palette[index % palette.length]
+}

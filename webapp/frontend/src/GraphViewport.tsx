@@ -8,17 +8,40 @@ const FIT: View = { x: 0, y: 0, scale: 1 }
 const MIN = .5
 const MAX = 12
 const STEP = 1.25
+const savedView = (key: string, url: string): View => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null')
+    const view = saved?.view
+    if (saved?.url === url && [view?.x, view?.y, view?.scale].every(Number.isFinite) &&
+        view.scale >= MIN && view.scale <= MAX) return view
+  } catch { /* Storage is optional. */ }
+  return FIT
+}
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
 function GraphViewport({ url, id, fullSize = false }: { url: string; id: string; fullSize?: boolean }) {
-  const [view, setView] = useState<View>(FIT)
+  const viewStorageKey = fullSize ? 'imste-full-graph-camera' : 'imste-detail-graph-camera'
+  const [view, setView] = useState<View>(() => savedView(viewStorageKey, url))
   const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading')
   const [dragging, setDragging] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const pointers = useRef(new Map<number, Point>())
   const instructionsId = useId()
+
+  useEffect(() => {
+    const save = () => {
+      try { sessionStorage.setItem(viewStorageKey, JSON.stringify({ url, view })) }
+      catch { /* Storage is optional. */ }
+    }
+    const timer = window.setTimeout(save, 120)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [url, viewStorageKey, view])
 
   const constrain = (next: View) => {
     const width = stage.current?.clientWidth || 1
@@ -112,7 +135,7 @@ function GraphViewport({ url, id, fullSize = false }: { url: string; id: string;
     <div className={`graph-viewport${dragging ? ' is-dragging' : ''}`} ref={stage} role="region" aria-label="Graph canvas" aria-describedby={instructionsId} tabIndex={0}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd} onPointerCancel={onEnd} onLostPointerCapture={onEnd} onKeyDown={onKey}>
       {status === 'loading' && <span className="graphviz-loading" role="status">Rendering graph…</span>}
-      {status === 'failed' ? <div className="empty-detail">Graphviz couldn’t render this item.{!fullSize && ' Try Kamada–Kawai in Display settings.'}</div>
+      {status === 'failed' ? <div className="empty-detail">Graphviz couldn’t render this item.{!fullSize && ' Try the D3 force layout in Display settings.'}</div>
         : <img ref={image} src={url} alt={`Graphviz rendering for ${id}`} draggable={false}
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
           onLoad={() => setStatus('loaded')} onError={() => setStatus('failed')} />}

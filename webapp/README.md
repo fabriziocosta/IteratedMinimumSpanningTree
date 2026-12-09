@@ -41,7 +41,8 @@ renders and caches a native SVG on demand from the saved nodes, edges, and
 labels. Typed graphs use a left-to-right diagram, with distinct colors for
 node types and dashed context edges. Provenance and numeric details appear
 when saved with the item. Older exports work without DOT source or reimporting. Graphviz
-(`dot`) must be installed on the host; Kamada–Kawai is available without it.
+(`dot`) must be installed on the host; the D3 force layout is available without it. The D3 layout runs in your browser.
+Drag a node to pin it and click the pinned node to release it.
 In the Graphviz view, scroll or pinch to zoom and drag to pan, or use the
 **−**, **+**, and **Fit** buttons. With the canvas focused, use the arrow keys
 to pan, **+**/**−** to zoom, and **0** to fit. The full-size view uses the same
@@ -69,6 +70,15 @@ vectorize or refit them. Each point needs a unique `id`, finite numeric `x` and
   ]
 }
 ```
+
+In **Display → Global view → Map appearance**, Plotly supports a 50–300% dot
+size, none/white/black marker outlines, and the Semantic Studio palettes.
+Plotly appearance preferences are saved in the browser.
+
+Refreshing the same tab reopens the current dataset and embedding, including
+the selected item, map position, display and fit settings, and pinned D3
+nodes. Explorer reconnects to work already running rather than submitting it
+again. Files selected but not yet imported need to be chosen again.
 
 ## Build a new embedding
 

@@ -437,3 +437,17 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .item-report::-webkit-scrollbar { display: block; width: 6px; }
 .explorer-views .item-report > span { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .explorer-views .item-report :is(b, strong) { min-width: 0; overflow-wrap: anywhere; }
+
+.parameters-sidebar .plot-appearance {
+  margin-top: 8px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+}
+.parameters-sidebar .plot-dot-size { margin: 3px 0 8px; }
+.parameters-sidebar .plot-dot-size > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.parameters-sidebar .plot-dot-size output { font-variant-numeric: tabular-nums; }
+.parameters-sidebar .plot-dot-size input[type=range] { height: auto; min-height: 20px; margin: 0; accent-color: var(--blue); }
+.parameters-sidebar .plot-appearance-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+
+.explorer-views .panel-heading { padding-inline: 12px; }
+.explorer-views .panel-heading > h2 { display: inline-flex; align-items: center; gap: 11px; }

@@ -55,6 +55,21 @@ class ExplorerGraphvizTests(unittest.TestCase):
             render.assert_not_called()
             layout.assert_not_called()
 
+    def test_force_layout_returns_topology_without_server_layout(self):
+        with patch.object(self.app, "_cached_graph_detail") as layout, patch.object(
+                self.app.subprocess, "run") as render:
+            item = self.app.get_item(self.dataset_id, "example", "force")
+        graph = item["force_graph"]
+        self.assertTrue(graph["directed"])
+        self.assertEqual(graph["nodes"][0]["label"], 'Café "one"')
+        self.assertEqual(graph["edges"], [{"source": "a", "target": "b", "label": "link"}])
+        self.assertNotIn("x", graph["nodes"][0])
+        self.assertNotIn("graph_svg_url", item)
+        self.assertIn("force", self.app.graph_layouts()["available"])
+        self.assertNotIn("kamada_kawai", self.app.graph_layouts()["available"])
+        layout.assert_not_called()
+        render.assert_not_called()
+
     def test_import_saved_layout_does_not_recalculate_coordinates(self):
         import numpy as np
         from fastapi import UploadFile
