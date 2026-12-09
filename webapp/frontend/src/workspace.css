@@ -418,3 +418,22 @@ main.explorer-shell { --header-offset: var(--header-height); }
   .parameters-sidebar { position: static; max-height: none; }
   .explorer-views > .panel { height: clamp(340px, 68dvh, 520px); }
 }
+
+/* Keep metadata visible under the selected item instead of hiding columns offscreen. */
+.explorer-views .item-report {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 36px;
+  max-height: min(28%, 150px);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px 14px;
+  padding: 9px 12px;
+  white-space: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.explorer-views .item-report::-webkit-scrollbar { display: block; width: 6px; }
+.explorer-views .item-report > span { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.explorer-views .item-report :is(b, strong) { min-width: 0; overflow-wrap: anywhere; }

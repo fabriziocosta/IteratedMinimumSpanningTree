@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
 import { StudioProgress } from './StudioProgress'
+import { GraphvizDetail } from './GraphViewport'
 import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
@@ -904,16 +905,6 @@ function StudioIcon({ name }: { name: keyof typeof STUDIO_ICONS }) {
 
 function StudioHeading({ icon, children, id }: { icon: keyof typeof STUDIO_ICONS; children: React.ReactNode; id?: string }) {
   return <h2 className="studio-section-heading" id={id}><StudioIcon name={icon} />{children}</h2>
-}
-
-function GraphvizDetail({ url, id }: { url: string; id: string }) {
-  const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading')
-  if (status === 'failed') return <div className="empty-detail">Graphviz couldn’t render this item. Try Kamada–Kawai in Display settings.</div>
-  return <div className="graphviz-detail">
-    {status === 'loading' && <span className="graphviz-loading" role="status">Rendering graph…</span>}
-    <img src={url} alt={`Graphviz rendering for ${id}`} onLoad={() => setStatus('loaded')} onError={() => setStatus('failed')} />
-    {status === 'loaded' && <a href={url} target="_blank" rel="noreferrer">Open full-size Graphviz view ↗</a>}
-  </div>
 }
 
 function FileIntake({ file, accept, fileLabel, onChange, pending, action, onImport }: { file: File | null; accept: string; fileLabel: string; onChange: (file: File) => void; pending: boolean; action: string; onImport?: () => void }) {

@@ -42,6 +42,10 @@ labels. Typed graphs use a left-to-right diagram, with distinct colors for
 node types and dashed context edges. Provenance and numeric details appear
 when saved with the item. Older exports work without DOT source or reimporting. Graphviz
 (`dot`) must be installed on the host; Kamada–Kawai is available without it.
+In the Graphviz view, scroll or pinch to zoom and drag to pan, or use the
+**−**, **+**, and **Fit** buttons. With the canvas focused, use the arrow keys
+to pan, **+**/**−** to zoom, and **0** to fit. The full-size view uses the same
+controls.
 
 ### Import a precomputed 2D layout
 
