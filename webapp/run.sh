@@ -57,7 +57,7 @@ npm run build
 cd "$REPO_DIR"
 APP_URL="http://${IMSTE_WEBAPP_HOST:-127.0.0.1}:${IMSTE_WEBAPP_PORT:-8000}"
 printf '%s\n' "Starting IMSTE Explorer locally at $APP_URL. Press Ctrl+C to stop."
-"$PYTHON_BIN" -m uvicorn webapp.backend.app.main:app \
+"$PYTHON_BIN" -m webapp.backend.launch \
   --host "${IMSTE_WEBAPP_HOST:-127.0.0.1}" --port "${IMSTE_WEBAPP_PORT:-8000}" &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT INT TERM

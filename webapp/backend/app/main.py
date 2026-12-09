@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import networkx as nx
 import numpy as np
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +32,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
+from .server_control import RestartGuard, ServerControl
 
 
 app = FastAPI(title="IMSTE Explorer", version="0.1.0")
@@ -42,6 +43,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+server_control = ServerControl()
+app.add_middleware(RestartGuard, control=server_control)
 store = Store()
 _frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if (_frontend_dist / "assets").is_dir():
@@ -517,6 +520,29 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         if store.run(run_id)["status"] != "paused":
             with _run_controls_lock:
                 _run_controls.pop(run_id, None)
+
+
+def _server_summary():
+    with _run_controls_lock:
+        live = set(_run_controls)
+    active = saved = 0
+    with store.connect() as db:
+        datasets = db.execute("SELECT COUNT(*) FROM datasets").fetchone()[0]
+        for table, prefix in (("runs", ""), ("preprocesses", "preprocess:")):
+            jobs = db.execute(f"SELECT id, status FROM {table} WHERE status IN ('queued', 'running', 'paused', 'stopping')")
+            active += sum(status != "paused" or f"{prefix}{job_id}" in live for job_id, status in jobs)
+        saved = db.execute("SELECT COUNT(*) FROM runs WHERE status = 'succeeded'").fetchone()[0]
+    return {"active_jobs": active, "saved_runs": saved, "datasets": datasets, "imste_version": imste_version}
+
+
+@app.get("/api/server/status")
+def server_status(request: Request):
+    return server_control.status(request, _server_summary)
+
+
+@app.post("/api/server/restart")
+def restart_server(request: Request, body: dict[str, Any]):
+    return server_control.restart(request, body, _server_summary)
 
 
 @app.get("/api/health")

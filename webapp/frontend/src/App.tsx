@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
+import { ServerCard } from './ServerCard'
 import { ClassLegend } from './ClassLegend'
 import { StudioProgress } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
@@ -999,6 +1000,7 @@ function App() {
             {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
           </div>
         </section>}
+        <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} />
       </aside>
 
     <section className="panels explorer-views" aria-label="Embedding views">
@@ -1072,6 +1074,8 @@ function App() {
 }
 
 const STUDIO_ICONS = {
+  server: 'M4 3h16v7H4zm0 11h16v7H4zm3-7h.1M7 18h.1',
+  restart: 'M3 11a9 9 0 1 1 1.9 6M3 4v7h7',
   layers: 'm2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5',
   settings: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h12m4 0h2 M17 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM11 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',

@@ -186,3 +186,12 @@ uvicorn webapp.backend.app.main:app --reload --port 8000
 
 Start the frontend separately from `webapp/frontend/` with `npm install` and
 `npm run dev`. The Vite server proxies `/api` requests to port 8000.
+
+### Local server controls
+
+The **Server** card in the sidebar shows uptime, the IMSTE package version,
+and workspace counts. **Restart server** is available when using the normal
+local launcher on a fixed loopback port. Active jobs, including paused jobs
+still held in memory, block restart. Let them finish or choose **Stop** in the
+progress controls. A reload-mode or externally hosted server must be restarted
+through its launcher.

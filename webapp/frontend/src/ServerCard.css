@@ -1,0 +1,25 @@
+.parameters-sidebar .server-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 760;
+}
+.server-card > summary::-webkit-details-marker { display: none; }
+.server-card > summary::after {
+  content: '';
+  margin-inline-start: auto;
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.server-card[open] > summary::after { transform: rotate(225deg); }
+.server-card > summary svg, .server-card button svg { width: 15px; height: 15px; color: var(--blue); }
+.server-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.server-stats dt, .server-card > p { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.server-stats dd { margin: 2px 0 0; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.server-card > p { margin: 8px 0; }
+.parameters-sidebar .server-card .secondary-button { display: flex; gap: 7px; width: max-content; max-width: 100%; margin-inline-start: auto; align-items: center; }
