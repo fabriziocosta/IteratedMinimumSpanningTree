@@ -4,7 +4,7 @@ import type { Data, Layout } from 'plotly.js'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; created_at: string; settings: { vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; created_at: string; settings: { vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number }
@@ -97,13 +97,19 @@ function App() {
   const [showDatasetStats, setShowDatasetStats] = useState(false)
   const [hiddenCategories, setHiddenCategories] = useState<string[]>([])
   const [isolatedCategory, setIsolatedCategory] = useState<string | null>(null)
-  const [rendererMode, setRendererMode] = useState<'auto' | 'datashader' | 'plotly'>('auto')
+  const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>('datashader')
   const [modality, setModality] = useState<'text' | 'image' | 'graph'>('text')
   const [textColumn, setTextColumn] = useState('text')
   const [idColumn, setIdColumn] = useState('id')
   const [upload, setUpload] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [fitting, setFitting] = useState(false)
+  const [fitMode, setFitMode] = useState<'fit' | 'tune'>('fit')
+  const [tuningTask, setTuningTask] = useState<'classification' | 'regression'>('classification')
+  const [tuningScoring, setTuningScoring] = useState('accuracy')
+  const [tuningSamples, setTuningSamples] = useState(10)
+  const [tuningInitialPoints, setTuningInitialPoints] = useState(5)
+  const [tuningCoverageWeight, setTuningCoverageWeight] = useState(0.4)
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [selectedPoint, setSelectedPoint] = useState<{ x: number; y: number } | null>(null)
@@ -112,7 +118,9 @@ function App() {
   const [graphLayout, setGraphLayout] = useState('kamada_kawai')
   const [availableGraphLayouts, setAvailableGraphLayouts] = useState<string[]>(['kamada_kawai'])
   const [imsteVersion, setImsteVersion] = useState('')
+  const [tuningAvailable, setTuningAvailable] = useState(false)
   const [gridSize, setGridSize] = useState(7)
+  const [neighborTextFontSize, setNeighborTextFontSize] = useState(12)
   const [gridShape, setGridShape] = useState<'square' | 'hex'>('square')
   const [neighbors, setNeighbors] = useState<Point[]>([])
   const [sourcePreviews, setSourcePreviews] = useState<Record<string, Item>>({})
@@ -151,7 +159,7 @@ function App() {
 
   useEffect(() => {
     void loadDatasets()
-    api<{ imste_version: string }>('/api/health').then((result) => setImsteVersion(result.imste_version)).catch(() => {})
+    api<{ imste_version: string; tuning_available?: string }>('/api/health').then((result) => { setImsteVersion(result.imste_version); setTuningAvailable(result.tuning_available === 'true') }).catch(() => {})
     api<Parameter[]>('/api/estimator-parameters').then((items) => {
       setParameters(items)
       setEstimator(Object.fromEntries(items.map((item) => [item.name, item.default])))
@@ -347,7 +355,7 @@ function App() {
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator, target_column: targetColumn || null, preprocess_id: preprocess.id }),
+        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator, target_column: targetColumn || null, preprocess_id: preprocess.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
       })
       setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
       setTimeout(() => { void loadRuns(dataset.id) }, 400)
@@ -401,7 +409,7 @@ function App() {
       .then(async (result) => {
         if (!live) return
         setView(result); setPickedCount(result.visible_count)
-        const useDatashader = rendererMode === 'datashader' || (rendererMode === 'auto' && result.visible_count > 10_000)
+        const useDatashader = rendererMode === 'datashader'
         if (useDatashader && viewBounds) {
           const rasterOptions: Record<string, string | number> = { ...viewBounds, width: 1100, height: 760 }
           if (colorColumn) rasterOptions.color_column = colorColumn
@@ -686,15 +694,28 @@ function App() {
         </>}</div>
         <div className="settings-group estimator-group"><div className="parameter-grid"><label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>{parameters.map((parameter) => <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name} value={estimator[parameter.name] ?? parameter.default} kind={parameter.kind} onChange={(value) => setEstimator((current) => ({ ...current, [parameter.name]: value }))} />)}</div><small className="vectorizer-note supervision-note">Use the classification target strength for class labels or regression target strength for numeric values. Only one can be positive.</small></div>
       </div>
-      <div className="pipeline-fit"><button className="primary-button" onClick={startFit} disabled={!preprocessMatches || fitting || !!busy}>{fitting || busy ? 'Embedding…' : 'Run IMSTE'} <span>↗</span></button>{!preprocessMatches && <small>Complete preprocessing with the current dataset and settings first.</small>}</div>
+      <div className="pipeline-fit">
+        <div className="fit-mode-toggle" role="group" aria-label="IMSTE operation"><button type="button" className={fitMode === 'fit' ? 'active' : ''} aria-pressed={fitMode === 'fit'} onClick={() => setFitMode('fit')}>Fit</button><button type="button" className={fitMode === 'tune' ? 'active' : ''} aria-pressed={fitMode === 'tune'} onClick={() => setFitMode('tune')}>Tune</button></div>
+        {fitMode === 'tune' && <div className="tuning-controls">
+          <label className="field"><span>Tuning task</span><select value={tuningTask} onChange={(event) => { const task = event.target.value as typeof tuningTask; setTuningTask(task); setTuningScoring(task === 'regression' ? 'r2' : 'accuracy') }}><option value="classification">Classification</option><option value="regression">Regression</option></select></label>
+          {tuningTask === 'classification' && <label className="field"><span>Score</span><select value={tuningScoring} onChange={(event) => setTuningScoring(event.target.value)}><option value="accuracy">Accuracy</option><option value="balanced_accuracy">Balanced accuracy</option><option value="f1_weighted">Weighted F1</option><option value="roc">ROC AUC</option><option value="apr">Average precision</option><option value="f-score">Macro F1</option></select></label>}
+          <label className="field"><span>Trials</span><input type="number" min={1} max={100} step={1} value={tuningSamples} onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); setTuningSamples(value); setTuningInitialPoints((current) => Math.min(current, value)) }} /></label>
+          <label className="field"><span>Initial samples</span><input type="number" min={1} max={tuningSamples} step={1} value={tuningInitialPoints} onChange={(event) => setTuningInitialPoints(Math.min(tuningSamples, Math.max(1, Number(event.target.value) || 1)))} /></label>
+          <label className="field"><span>Coverage weight</span><input type="number" min={0} max={1} step={0.1} value={tuningCoverageWeight} onChange={(event) => setTuningCoverageWeight(Math.min(1, Math.max(0, Number(event.target.value) || 0)))} /></label>
+          <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
+          {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
+        </div>}
+        <button className="primary-button" onClick={startFit} disabled={!preprocessMatches || fitting || !!busy || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}>{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Run IMSTE'} <span>↗</span></button>{!preprocessMatches && <small>Complete preprocessing with the current dataset and settings first.</small>}{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+      </div>
     </section>}
 
-    {busy && <div className={`progress-card ${run?.status === 'paused' ? 'is-paused' : ''}`}><div className="pipeline-step-title"><span>6</span><div><h2>Build the 2D embedding</h2><p>IMSTE optimization progress</p></div></div><div className="progress-copy"><span>{run?.status === 'paused' ? 'Paused · ' : run?.status === 'stopping' ? 'Stopping · ' : ''}{run?.stage || 'Preparing'}</span><b>{Math.round((run?.progress || 0) * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, (run?.progress || 0) * 100)}%` }} /></div><div className="progress-times"><span>{formatDuration(elapsedSeconds)} elapsed</span><span>{run?.status === 'paused' ? 'Paused' : etaSeconds === null ? 'ETA estimating…' : `${formatDuration(etaSeconds)} ETA`}</span></div><div className="progress-actions">{run?.status === 'paused' ? <button onClick={() => void controlRun('resume')}>Resume</button> : run?.status !== 'stopping' && <button onClick={() => void controlRun('pause')}>Pause</button>}{run?.status !== 'stopping' && <button onClick={() => void controlRun('stop')}>Stop</button>}</div><small>Vectorization and fitting run on this server. Pausing keeps the current operation available to resume.</small></div>}
+    {busy && <div className={`progress-card ${run?.status === 'paused' ? 'is-paused' : ''}`}><div className="pipeline-step-title"><span>6</span><div><h2>{run?.settings.tuning ? 'Tune and build the 2D embedding' : 'Build the 2D embedding'}</h2><p>{run?.settings.tuning ? `${run.settings.tuning.task} · ${run.settings.tuning_progress?.completed ?? 0}/${run.settings.tuning.n_samples} trials` : 'IMSTE optimization progress'}</p></div></div><div className="progress-copy"><span>{run?.status === 'paused' ? 'Paused · ' : run?.status === 'stopping' ? 'Stopping · ' : ''}{run?.stage || 'Preparing'}</span><b>{Math.round((run?.progress || 0) * 100)}%</b></div><div className="progress-track"><i style={{ width: `${Math.max(4, (run?.progress || 0) * 100)}%` }} /></div>{run?.settings.tuning_progress && <small>Best score {run.settings.tuning_progress.best_score.toFixed(3)} · objective {run.settings.tuning_progress.best_objective.toFixed(3)}</small>}<div className="progress-times"><span>{formatDuration(elapsedSeconds)} elapsed</span><span>{run?.status === 'paused' ? 'Paused' : etaSeconds === null ? 'ETA estimating…' : `${formatDuration(etaSeconds)} ETA`}</span></div><div className="progress-actions">{run?.status === 'paused' ? <button onClick={() => void controlRun('resume')}>Resume</button> : run?.status !== 'stopping' && <button onClick={() => void controlRun('pause')}>Pause</button>}{run?.status !== 'stopping' && <button onClick={() => void controlRun('stop')}>Stop</button>}</div><small>Vectorization and fitting run on this server. Pausing keeps the current operation available to resume.</small></div>}
+    {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results"><strong>Best tuning result</strong><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
     {run?.status === 'failed' && <div className="error-banner"><span>Run failed: {run.error || run.stage}</span></div>}
 
     {run?.status === 'succeeded' && <section className="panels">
       <article className="panel global-panel">
-        <PanelHeading title="Global view" trailing={<div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<select value={rendererMode} onChange={(e) => setRendererMode(e.target.value as typeof rendererMode)} aria-label="Map renderer"><option value="auto">Renderer: Auto</option><option value="datashader">Renderer: Datashader</option><option value="plotly">Renderer: Plotly</option></select></div>} />
+        <PanelHeading title="Global view" trailing={<div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<div className="shape-toggle renderer-toggle" role="group" aria-label="Map renderer"><button type="button" className={rendererMode === 'datashader' ? 'active' : ''} aria-pressed={rendererMode === 'datashader'} onClick={() => setRendererMode('datashader')}>Datashader</button><button type="button" className={rendererMode === 'plotly' ? 'active' : ''} aria-pressed={rendererMode === 'plotly'} onClick={() => setRendererMode('plotly')}>Plotly</button></div></div>} />
         <div className="global-plot">
           {run?.status === 'succeeded' && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
@@ -709,7 +730,7 @@ function App() {
       </article>
 
       {!detailOpen ? <article className="panel neighborhood-panel">
-        <PanelHeading title="Neighborhood" trailing={<div className="grid-controls"><label className="grid-size-control"><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div><label className="show-label-control" title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'}><input type="checkbox" checked={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onChange={(e) => setShowTargetLabels(e.target.checked)} /><span>Labels</span></label></div>} />
+        <PanelHeading title="Neighborhood" trailing={<div className="grid-controls"><label className="grid-size-control"><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>{dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}<button type="button" className={`label-toggle ${showTargetLabels ? 'active' : ''}`} title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'} aria-label="Show target-label colors" aria-pressed={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onClick={() => setShowTargetLabels((visible) => !visible)}>Labels</button></div>} />
         {!selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon">⌖</span><strong>Select a point on the map</strong><span>Its closest items will appear in a {gridShape === 'hex' ? 'hexagonal' : 'square'} neighborhood.</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
@@ -719,8 +740,16 @@ function App() {
             const labelIndex = showTargetLabels && labelValue !== undefined ? targetCategories.indexOf(String(labelValue)) : -1
             const labelStyle = labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? { '--target-label-color': CLASS_PALETTE[labelIndex] } as React.CSSProperties : undefined
             const cellStyle = gridShape === 'hex' ? hexCellStyle(cell.row, cell.col, gridSize) : { gridRow: cell.row + 1, gridColumn: cell.col + 1 }
-            return <button key={`${cell.row}-${cell.col}`} className={`neighbor-cell ${cell.center ? 'center-cell' : ''} ${point ? 'has-point' : ''} ${selectedId === point?.id ? 'is-selected' : ''} ${textPreview ? 'text-cell' : ''} ${labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? 'target-label-edge' : ''} ${gridShape === 'hex' ? 'hex-cell' : ''}`} style={{ ...cellStyle, ...labelStyle }} onClick={() => { if (cell.center) { if (selectedPoint) setDetailOpen(true) } else if (point) { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) } }} title={point ? `${point.id} · ${point.distance?.toPrecision(3) || ''}` : cell.center ? selectedId || 'Select an item' : 'No item in this direction'} disabled={!cell.center && !point}>
-          {cell.center ? selectedId ? <NeighborPreview item={previewItem} /> : <span className="center-cross">✦</span> : point ? <NeighborPreview item={previewItem} /> : <span className="empty-cell-dot"/>}
+            return <button
+              key={`${cell.row}-${cell.col}`}
+              className={`neighbor-cell ${cell.center ? 'center-cell center-item-cell' : ''} ${point ? 'has-point' : ''} ${selectedId === point?.id ? 'is-selected' : ''} ${textPreview ? 'text-cell' : ''} ${labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? 'target-label-edge' : ''} ${gridShape === 'hex' ? 'hex-cell' : ''}`}
+              style={{ ...cellStyle, ...labelStyle }}
+              onClick={() => { if (!cell.center && point) { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(false) } }}
+              onDoubleClick={() => { if (cell.center) { if (selectedPoint) setDetailOpen(true) } else if (point) { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) } }}
+              title={point ? `Click to center · double-click to inspect ${point.id}` : cell.center ? `Double-click to inspect ${selectedId || 'selected item'}` : 'No item in this direction'}
+              disabled={!cell.center && !point}
+            >
+          {cell.center ? selectedId ? <NeighborPreview item={previewItem} fontSize={neighborTextFontSize} /> : <span className="center-cross">✦</span> : point ? <NeighborPreview item={previewItem} fontSize={neighborTextFontSize} /> : <span className="empty-cell-dot"/>}
             </button>
           })}
         </div>}
@@ -771,11 +800,11 @@ function PanelHeading({ title, trailing }: { title: string; trailing?: React.Rea
   return <div className="panel-heading"><h2>{title}</h2>{trailing}</div>
 }
 
-const NeighborPreview = memo(function NeighborPreview({ item }: { item?: Item }) {
+const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item?: Item; fontSize?: number }) {
   if (!item) return <span className="preview-loading">…</span>
   if (item.modality === 'image') return <img className="neighbor-image" src={item.asset_url} alt={`Image ${item.id}`} loading="lazy" />
   if (item.modality === 'graph') return <MiniGraph graph={item.graph_view} label={item.id} />
-  return <span className="neighbor-text" title={item.text}>{item.text || 'Empty text'}</span>
+  return <span className="neighbor-text" style={fontSize ? { fontSize: `${fontSize}px` } : undefined} title={item.text}>{item.text || 'Empty text'}</span>
 })
 
 const MiniGraph = memo(function MiniGraph({ graph, label }: { graph?: Item['graph_view']; label: string }) {

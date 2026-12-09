@@ -42,7 +42,7 @@ fi
 
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 cd "$SCRIPT_DIR"
-if ! "$PYTHON_BIN" -c 'import datashader, fastapi, imste, multipart, networkx, nsppk, numpy, pandas, PIL, pydot, scipy, sentence_transformers, sklearn, uvicorn' >/dev/null 2>&1; then
+if ! "$PYTHON_BIN" -c 'import datashader, fastapi, imste, multipart, networkx, nsppk, numpy, pandas, PIL, pydot, scipy, sentence_transformers, sklearn, skopt, uvicorn' >/dev/null 2>&1; then
   printf '%s\n' 'Installing IMSTE and app dependencies into webapp/.venv (first launch only).'
   "$PYTHON_BIN" -m pip install -r "$SCRIPT_DIR/requirements.txt"
 fi

@@ -240,6 +240,13 @@ class Store:
                 (*fields.values(), run_id),
             )
 
+    def update_run_settings(self, run_id: str, settings: dict[str, Any]) -> None:
+        with self.connect() as db:
+            db.execute(
+                "UPDATE runs SET settings=?, updated_at=? WHERE id=?",
+                (json.dumps(settings, ensure_ascii=False), now(), run_id),
+            )
+
     def run(self, run_id: str) -> dict[str, Any] | None:
         with self.connect() as db:
             row = db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()

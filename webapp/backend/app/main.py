@@ -405,17 +405,79 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             _operation_checkpoint(run_id, control, stage, progress)
             store.update_run(run_id, status="running", stage=stage, progress=progress)
 
-        estimator_options["progress_callback"] = report_optimization
-        estimator_options["mst_progress_callback"] = report_mst
         estimator = IteratedMinimumSpanningTreeEmbedder(**estimator_options)
         target_column = settings.get("target_column")
         y = None
         if target_column:
             y = np.asarray([item.get("metadata", {}).get(target_column) for item in items])
-            if float(estimator_options.get("target_strength") or 0) > 0:
+            if float(estimator_options.get("target_strength") or 0) > 0 or (settings.get("tuning") or {}).get("task") == "regression":
                 y = y.astype(float)
         _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
-        coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
+        tuning = settings.get("tuning")
+        if tuning:
+            settings.pop("tuning_progress", None)
+            store.update_run_settings(run_id, settings)
+            store.update_run(run_id, status="running", stage="tuning", progress=0.1)
+
+            def report_trial(trial: dict[str, Any]) -> None:
+                completed = int(trial["trial"])
+                total = int(tuning["n_samples"])
+                progress = 0.1 + 0.8 * completed / max(total, 1)
+                stage = f"tuning trial {completed}/{total}"
+                _operation_checkpoint(run_id, control, stage, progress)
+                current_settings = dict(settings)
+                current_settings["tuning_progress"] = {
+                    "completed": completed,
+                    "total": total,
+                    "best_score": float(trial["best_score"]),
+                    "best_objective": float(trial["best_objective"]),
+                    "best_params": {key: _json_value(value) for key, value in trial["best_params"].items()},
+                }
+                store.update_run_settings(run_id, current_settings)
+                store.update_run(run_id, status="running", stage=stage, progress=progress)
+
+            search = estimator.tune(
+                features,
+                y,
+                task=tuning["task"],
+                scoring=tuning["scoring"],
+                n_samples=tuning["n_samples"],
+                n_initial_points=tuning["n_initial_points"],
+                coverage_weight=tuning["coverage_weight"],
+                trial_callback=report_trial,
+                verbose=False,
+            )
+            _operation_checkpoint(run_id, control, "finalizing best embedding", 0.95)
+            result_fields = {
+                "task": tuning["task"],
+                "scoring": search.scoring,
+                "best_score": float(search.best_score),
+                "best_coverage": float(search.best_coverage),
+                "best_objective": float(search.best_objective),
+                "best_params": {key: _json_value(value) for key, value in search.best_params.items()},
+            }
+            if tuning["task"] == "regression":
+                result_fields.update({
+                    "best_r2": float(search.best_r2),
+                    "best_mae": float(search.best_mae),
+                    "best_rmse": float(search.best_rmse),
+                    "best_spearman": float(search.best_spearman),
+                })
+            else:
+                result_fields["best_accuracy"] = float(search.best_accuracy)
+            settings["estimator"] = {**estimator_options, **result_fields["best_params"]}
+            settings["tuning_results"] = result_fields
+            settings.pop("tuning_progress", None)
+            store.update_run_settings(run_id, settings)
+            coordinates = estimator.embedding_
+        else:
+            estimator_options["progress_callback"] = report_optimization
+            estimator_options["mst_progress_callback"] = report_mst
+            estimator.set_params(**{
+                "progress_callback": report_optimization,
+                "mst_progress_callback": report_mst,
+            })
+            coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
         _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
@@ -440,7 +502,12 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "imste_version": imste_version}
+    try:
+        import skopt  # noqa: F401
+        tuning_available = "true"
+    except ImportError:
+        tuning_available = "false"
+    return {"status": "ok", "imste_version": imste_version, "tuning_available": tuning_available}
 
 
 @app.get("/api/graph-layouts")
@@ -718,6 +785,54 @@ def create_run(
                 target_values = [float(value) for value in target_values]
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, "target_strength requires a numeric metadata column.") from exc
+    tuning = settings.get("tuning")
+    if tuning:
+        try:
+            import skopt  # noqa: F401
+        except ImportError as exc:
+            raise HTTPException(501, "IMSTE tuning requires scikit-optimize. Install the app dependencies and restart the Explorer.") from exc
+        if not isinstance(tuning, dict):
+            raise HTTPException(400, "Tuning settings must be an object.")
+        if not target_column:
+            raise HTTPException(400, "Choose a metadata target before tuning.")
+        task = tuning.get("task", "classification")
+        if task not in {"classification", "regression"}:
+            raise HTTPException(400, "Tuning task must be classification or regression.")
+        n_samples = tuning.get("n_samples", 10)
+        n_initial_points = tuning.get("n_initial_points", 5)
+        coverage_weight = tuning.get("coverage_weight", 0.4)
+        if isinstance(n_samples, bool) or not isinstance(n_samples, int) or not 1 <= n_samples <= 100:
+            raise HTTPException(400, "Tuning trials must be an integer from 1 to 100.")
+        if isinstance(n_initial_points, bool) or not isinstance(n_initial_points, int) or not 1 <= n_initial_points <= n_samples:
+            raise HTTPException(400, "Initial samples must be between 1 and the number of trials.")
+        if isinstance(coverage_weight, bool) or not isinstance(coverage_weight, (int, float)) or not np.isfinite(coverage_weight) or not 0 <= coverage_weight <= 1:
+            raise HTTPException(400, "Coverage weight must be between 0 and 1.")
+        if task == "regression":
+            try:
+                numeric_targets = np.asarray(target_values, dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(400, "Regression tuning requires a numeric metadata target.") from exc
+            if len(numeric_targets) < 5 or not np.isfinite(numeric_targets).all() or np.ptp(numeric_targets) == 0:
+                raise HTTPException(400, "Regression tuning requires at least five finite, non-constant target values.")
+            if label_strength > 0:
+                raise HTTPException(400, "Regression tuning cannot be combined with classification label_strength.")
+            if tuning.get("scoring") not in {None, "r2", "r2_score"}:
+                raise HTTPException(400, "Regression tuning supports R² scoring only.")
+        else:
+            counts = Counter(str(value) for value in target_values)
+            if len(counts) < 2 or min(counts.values()) < 5:
+                raise HTTPException(400, "Classification tuning requires at least two labels and five items per label.")
+            if target_strength > 0:
+                raise HTTPException(400, "Classification tuning cannot use regression target_strength.")
+        settings["tuning"] = {
+            "task": task,
+            "scoring": tuning.get("scoring") or ("r2" if task == "regression" else "accuracy"),
+            "n_samples": n_samples,
+            "n_initial_points": n_initial_points,
+            "coverage_weight": float(coverage_weight),
+        }
+    else:
+        settings["tuning"] = None
     preprocess_id = settings.get("preprocess_id")
     if not preprocess_id:
         raise HTTPException(400, "Complete preprocessing before starting the IMSTE embedding.")
