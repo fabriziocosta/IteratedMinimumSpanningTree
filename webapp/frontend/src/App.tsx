@@ -102,6 +102,8 @@ function App() {
   const [targetColumn, setTargetColumn] = useState(initialSession.targetColumn)
   const [targetCategories, setTargetCategories] = useState<string[]>([])
   const [showTargetLabels, setShowTargetLabels] = useState(initialSession.showTargetLabels)
+  const labelsAvailable = Boolean(targetColumn && targetCategories.length)
+  const labelsChecked = labelsAvailable && showTargetLabels
   const [colorColumn, setColorColumn] = useState(initialSession.colorColumn)
   const [categoryValues, setCategoryValues] = useState<string[]>([])
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null)
@@ -958,7 +960,18 @@ function App() {
             </div>
           </details>}
           <h3>Neighborhood</h3>
-          <div className="grid-controls"><label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label><div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>{dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}<button type="button" className={`label-toggle ${showTargetLabels ? 'active' : ''}`} title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'} aria-label="Show target-label colors" aria-pressed={showTargetLabels} disabled={!targetColumn || targetCategories.length === 0} onClick={() => setShowTargetLabels((visible) => !visible)}>Labels</button></div>
+          <div className="grid-controls">
+            <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
+            <div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>
+            <button type="button" className="neighborhood-label-switch" role="switch"
+              title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'}
+              aria-label="Show target-label colors" aria-checked={labelsChecked} disabled={!labelsAvailable}
+              onClick={() => setShowTargetLabels((visible) => !visible)}>
+              <span>Labels</span><span className="label-switch-state" aria-hidden="true">{labelsChecked ? 'Yes' : 'No'}</span>
+              <span className="label-switch-track" aria-hidden="true"><span /></span>
+            </button>
+            {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
+          </div>
         </section>}
       </aside>
 
@@ -987,7 +1000,7 @@ function App() {
             const textPreview = previewItem?.modality === 'text'
             const labelValue = targetColumn ? previewItem?.metadata?.[targetColumn] : undefined
             const labelPalette = targetColumn === colorColumn ? mapPalette : CLASS_PALETTE
-            const labelIndex = showTargetLabels && labelValue !== undefined ? targetCategories.indexOf(String(labelValue)) : -1
+            const labelIndex = labelsChecked && labelValue !== undefined ? targetCategories.indexOf(String(labelValue)) : -1
             const labelStyle = labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? { '--target-label-color': paletteColor(labelPalette, labelIndex) } as React.CSSProperties : undefined
             const cellStyle = gridShape === 'hex' ? hexCellStyle(cell.row, cell.col, gridSize) : { gridRow: cell.row + 1, gridColumn: cell.col + 1 }
             return <button

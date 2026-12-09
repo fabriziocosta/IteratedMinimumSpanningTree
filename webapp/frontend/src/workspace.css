@@ -192,6 +192,47 @@ main.explorer-shell {
 .parameters-sidebar .shape-toggle button { min-height: 28px; }
 .parameters-sidebar .renderer-toggle button:disabled { opacity: .5; cursor: default; }
 .parameters-sidebar .graph-layout-controls { display: flex; margin-bottom: 5px; }
+.parameters-sidebar .neighborhood-label-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 34px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.parameters-sidebar .neighborhood-label-switch:disabled { opacity: .5; cursor: not-allowed; }
+.label-switch-state { min-width: 1.35rem; color: var(--muted); text-align: start; font-weight: 650; }
+.label-switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 2rem;
+  height: 1.1rem;
+  padding: 2px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background .15s ease;
+}
+.label-switch-track > span {
+  width: .78rem;
+  height: .78rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px #0003;
+  transition: transform .15s ease;
+}
+.neighborhood-label-switch[aria-checked="true"] .label-switch-state { color: var(--blue); }
+.neighborhood-label-switch[aria-checked="true"] .label-switch-track { background: var(--blue); }
+.neighborhood-label-switch[aria-checked="true"] .label-switch-track > span { transform: translateX(.88rem); }
+@media (prefers-reduced-motion: reduce) {
+  .label-switch-track, .label-switch-track > span { transition: none; }
+}
 .parameters-sidebar :is(.grid-size-control, .text-font-control) { flex: 1 0 100%; margin: 3px 0; color: var(--muted); }
 .parameters-sidebar :is(.grid-size-control, .text-font-control) input { width: auto; min-width: 0; flex: 1; }
 
