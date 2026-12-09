@@ -99,11 +99,14 @@ function GraphViewport({ url, id, fullSize = false }: { url: string; id: string;
   }
 
   return <div className="graphviz-detail interactive-graph">
-    <div className="graph-toolbar" role="group" aria-label="Graph zoom controls">
-      <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={status !== 'loaded' || view.scale <= MIN} onClick={() => changeView(1 / STEP)}>−</button>
-      <output aria-label="Graph zoom">{Math.round(view.scale * 100)}%</output>
-      <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={status !== 'loaded' || view.scale >= MAX} onClick={() => changeView(STEP)}>+</button>
-      <button type="button" className="graph-fit" aria-label="Fit graph" title="Fit graph (0)" disabled={status !== 'loaded'} onClick={() => setView(FIT)}>Fit</button>
+    <div className="graph-toolbar">
+      {status === 'loaded' && !fullSize && <a href={`/?${new URLSearchParams({ graph: url })}`} target="_blank" rel="noreferrer">Open full-size Graphviz view ↗</a>}
+      <div className="graph-zoom-controls" role="group" aria-label="Graph zoom controls">
+        <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={status !== 'loaded' || view.scale <= MIN} onClick={() => changeView(1 / STEP)}>−</button>
+        <output aria-label="Graph zoom">{Math.round(view.scale * 100)}%</output>
+        <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={status !== 'loaded' || view.scale >= MAX} onClick={() => changeView(STEP)}>+</button>
+        <button type="button" className="graph-fit" aria-label="Fit graph" title="Fit graph (0)" disabled={status !== 'loaded'} onClick={() => setView(FIT)}>Fit</button>
+      </div>
       <span className="graph-zoom-tip" id={instructionsId}>Scroll or pinch to zoom. Drag to pan. Keyboard: +, −, arrows, 0.</span>
     </div>
     <div className={`graph-viewport${dragging ? ' is-dragging' : ''}`} ref={stage} role="region" aria-label="Graph canvas" aria-describedby={instructionsId} tabIndex={0}
@@ -114,7 +117,6 @@ function GraphViewport({ url, id, fullSize = false }: { url: string; id: string;
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
           onLoad={() => setStatus('loaded')} onError={() => setStatus('failed')} />}
     </div>
-    {status === 'loaded' && !fullSize && <a href={`/?${new URLSearchParams({ graph: url })}`} target="_blank" rel="noreferrer">Open full-size Graphviz view ↗</a>}
   </div>
 }
 

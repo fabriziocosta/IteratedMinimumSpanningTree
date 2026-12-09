@@ -6,6 +6,13 @@
   flex-wrap: wrap;
   gap: 5px;
 }
+.interactive-graph .graph-toolbar > a {
+  align-self: center;
+  margin-inline-end: 4px;
+  padding-block: 6px;
+  text-align: right;
+}
+.graph-zoom-controls { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; }
 .graph-toolbar button {
   display: inline-grid;
   place-items: center;
