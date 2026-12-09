@@ -550,7 +550,7 @@ main.explorer-shell { --header-offset: var(--header-height); }
 [id^="workflow-"]:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .explorer-views .panel-footer.neighborhood-footer { white-space: normal; height: auto; min-height: 30px; padding-block: 5px; }
 
-/* Wrap every legend label and let the panel grow if the map needs more room. */
+/* Keep the entire legend visible while leaving enough room for the map. */
 .explorer-views > .global-panel:has(.class-legend) {
   height: auto;
   min-height: var(--view-panel-height);
@@ -564,15 +564,39 @@ main.explorer-shell { --header-offset: var(--header-height); }
   overflow: visible;
 }
 .explorer-views .class-legend {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   height: auto;
   max-height: none;
   overflow: visible;
   gap: 2px 10px;
+  align-items: start;
 }
+.explorer-views .class-legend[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.explorer-views .class-legend[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .explorer-views .class-legend-item {
   min-width: 0;
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+  text-align: start;
+}
+.explorer-views .class-legend-item > span { min-width: 0; }
+.class-legend-measure-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.class-legend-measure {
+  display: grid;
+  width: max-content;
+}
+.explorer-views .class-legend-measure .class-legend-item { white-space: nowrap; }
+.explorer-views .neighbor-cell.center-item-cell > :is(.neighbor-image, .neighbor-text, .neighbor-graph) {
+  outline-color: #000;
+  outline-style: dashed;
 }

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
+import { ClassLegend } from './ClassLegend'
 import { StudioProgress } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
 import { ForceGraphDetail } from './ForceGraphDetail'
@@ -987,7 +988,9 @@ function App() {
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label="Class color legend">
-          {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length && <div className="class-legend">{categoryValues.map((category, index) => <button type="button" className={`class-legend-item ${isCategoryVisible(category) ? '' : 'is-hidden'}`} key={category || '(empty)'} title={`Click to show or hide ${category || '(empty)'}. Double-click to isolate it.`} aria-pressed={isCategoryVisible(category)} onClick={() => toggleCategory(category)} onDoubleClick={() => isolateCategory(category)}><i style={{ backgroundColor: paletteColor(mapPalette, index) }} />{category || '(empty)'}</button>)}</div>}
+          {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length &&
+            <ClassLegend categories={categoryValues} palette={mapPalette} isVisible={isCategoryVisible}
+              onToggle={toggleCategory} onIsolate={isolateCategory} />}
         </div>
       </article>
 
