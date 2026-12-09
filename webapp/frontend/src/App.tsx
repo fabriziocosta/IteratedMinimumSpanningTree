@@ -796,9 +796,9 @@ function App() {
   })()
 
   return <main className="app-shell explorer-shell" style={headerHeight ? { '--header-offset': `${headerHeight}px` } as React.CSSProperties : undefined}>
-    <header className={`topbar${progress ? ' with-progress' : ''}`} ref={headerRef}>
+    <header className="topbar" ref={headerRef}>
       <h1 className="brand-title">IMSTE <span>Explorer</span><small className="brand-version" title={imsteVersion ? `IMSTE package v${imsteVersion}` : 'Explorer version'}>v{explorerVersion}</small></h1>
-      {progress && <StudioProgress {...progress} />}
+      <div className="studio-progress-slot">{progress && <StudioProgress {...progress} />}</div>
     </header>
 
     <div className="explorer-workspace">

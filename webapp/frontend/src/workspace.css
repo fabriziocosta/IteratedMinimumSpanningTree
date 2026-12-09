@@ -354,7 +354,7 @@ main.explorer-shell {
 
 /* Keep setup choices in workflow order and the status beneath the wordmark. */
 main.explorer-shell { --header-offset: var(--header-height); }
-.explorer-shell .topbar.with-progress {
+.explorer-shell .topbar {
   height: auto;
   flex-direction: column;
   gap: 2px;
