@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force'
 import type { Simulation, SimulationLinkDatum, SimulationNodeDatum } from 'd3-force'
+import { FullGraphLink } from './FullGraphLink'
 import './ForceGraphDetail.css'
 
 type GraphNode = { id: string; label?: string; node_type?: string; focal?: boolean }
@@ -81,7 +82,7 @@ function edgeGeometry(a: Point, b: Point, offset: number, directed: boolean) {
     x: (start.x + 2 * middle.x + end.x) / 4, y: (start.y + 2 * middle.y + end.y) / 4 - 3 }
 }
 
-export function ForceGraphDetail({ graph, sessionKey }: { graph: ForceGraph; sessionKey?: string }) {
+export function ForceGraphDetail({ graph, sessionKey, fullViewSource }: { graph: ForceGraph; sessionKey?: string; fullViewSource?: string }) {
   const svg = useRef<SVGSVGElement>(null)
   const simulation = useRef<Simulation<Body, Spring> | null>(null)
   const bodies = useRef(new Map<string, Body>())
@@ -278,6 +279,7 @@ export function ForceGraphDetail({ graph, sessionKey }: { graph: ForceGraph; ses
   const pins = Object.values(positions).filter((node) => node.pinned).length
   return <div className="force-graph-detail">
     <div className="force-graph-hint">
+      {fullViewSource && <FullGraphLink source={fullViewSource} layout="force" />}
       <span id={help}>Drag a node to pin it. Click it to release.</span>
       {pins > 0 && <output aria-label="Pinned nodes">{pins} pinned</output>}
     </div>

@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
+import { ForceGraphDetail } from './ForceGraphDetail'
+import type { ForceGraph } from './ForceGraphDetail'
+import { FullGraphLink } from './FullGraphLink'
 import './GraphViewport.css'
 
 type Point = { x: number; y: number }
@@ -123,7 +126,7 @@ function GraphViewport({ url, id, fullSize = false }: { url: string; id: string;
 
   return <div className="graphviz-detail interactive-graph">
     <div className="graph-toolbar">
-      {status === 'loaded' && !fullSize && <a href={`/?${new URLSearchParams({ graph: url })}`} target="_blank" rel="noreferrer">Open full-size Graphviz view ↗</a>}
+      {status === 'loaded' && !fullSize && <FullGraphLink source={url} />}
       <div className="graph-zoom-controls" role="group" aria-label="Graph zoom controls">
         <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={status !== 'loaded' || view.scale <= MIN} onClick={() => changeView(1 / STEP)}>−</button>
         <output aria-label="Graph zoom">{Math.round(view.scale * 100)}%</output>
@@ -147,16 +150,46 @@ export function GraphvizDetail(props: { url: string; id: string }) {
   return <GraphViewport {...props} />
 }
 
-export function FullGraphPage({ source }: { source: string }) {
-  // The standalone viewer can only load the Explorer's own graph endpoint.
-  let graph: URL | undefined
+function FullForceGraph({ source, sessionKey }: { source: string; sessionKey: string }) {
+  const [graph, setGraph] = useState<ForceGraph | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(source, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error('Graph unavailable')
+        return response.json()
+      })
+      .then(({ force_graph }) => {
+        if (!force_graph || !Array.isArray(force_graph.nodes) || !Array.isArray(force_graph.edges)) throw new Error('Invalid graph')
+        if (!controller.signal.aborted) setGraph(force_graph)
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [source])
+  if (failed) return <p role="alert">This graph could not be loaded.</p>
+  return graph ? <ForceGraphDetail graph={graph} sessionKey={sessionKey} /> : <p role="status">Loading graph…</p>
+}
+
+export function FullGraphPage({ source, layout }: { source: string; layout: 'dot' | 'force' }) {
+  // The standalone viewer can only load the Explorer's own graph endpoints.
+  let item: { url: string; id: string; dataset: string } | undefined
   try {
     const candidate = new URL(source, window.location.origin)
-    if (candidate.origin === window.location.origin && /^\/api\/datasets\/[a-zA-Z0-9_-]+\/graphviz\.svg$/.test(candidate.pathname) && candidate.searchParams.has('item_id')) graph = candidate
+    const route = /^\/api\/datasets\/([a-zA-Z0-9_-]+)\/(graphviz\.svg|item)$/.exec(candidate.pathname)
+    const id = candidate.searchParams.get('item_id')
+    const expected = layout === 'force' ? 'item' : 'graphviz.svg'
+    if (candidate.origin === window.location.origin && route?.[2] === expected && id) {
+      const params = new URLSearchParams({ item_id: id })
+      if (layout === 'force') params.set('graph_layout', 'force')
+      else params.set('style', 'studio-v1')
+      item = { url: `${candidate.pathname}?${params}`, id, dataset: route[1] }
+    }
   } catch { /* Invalid source. */ }
   return <main className="full-graph-page">
     <header><h1>Graph details</h1><a href="/">Open IMSTE Explorer</a></header>
-    {graph ? <GraphViewport url={graph.pathname + graph.search} id={graph.searchParams.get('item_id') || 'selected item'} fullSize />
-      : <p>This graph link isn’t valid. Open a graph from IMSTE Explorer.</p>}
+    {!item ? <p>This graph link isn’t valid. Open a graph from IMSTE Explorer.</p>
+      : layout === 'force' ? <FullForceGraph key={item.url} source={item.url} sessionKey={`${item.dataset}|${item.id}|force`} />
+      : <GraphViewport key={item.url} url={item.url} id={item.id} fullSize />}
   </main>
 }

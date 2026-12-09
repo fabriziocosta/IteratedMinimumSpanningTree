@@ -714,7 +714,7 @@ function App() {
     const result = fullGraph?.key === fullGraphKey ? fullGraph : null
     if (result?.error) return <div className="empty-detail">{result.error}</div>
     if (!result?.view) return <div className="empty-detail">Loading graph layout…</div>
-    return <ForceGraphDetail key={fullGraphKey} sessionKey={fullGraphKey} graph={result.view} />
+    return <ForceGraphDetail key={fullGraphKey} sessionKey={fullGraphKey} graph={result.view} fullViewSource={dataset ? `/api/datasets/${encodeURIComponent(dataset.id)}/item?item_id=${encodeURIComponent(selectedId)}&graph_layout=force` : undefined} />
   }
 
   const runningStatus = (status?: string): status is 'queued' | 'running' | 'paused' | 'stopping' =>

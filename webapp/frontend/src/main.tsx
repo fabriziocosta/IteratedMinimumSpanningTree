@@ -5,8 +5,9 @@ import { FullGraphPage } from './GraphViewport'
 import './style.css'
 import './workspace.css'
 
-const graph = new URLSearchParams(window.location.search).get('graph')
+const params = new URLSearchParams(window.location.search)
+const graph = params.get('graph')
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>{graph ? <FullGraphPage source={graph} /> : <App />}</React.StrictMode>,
+  <React.StrictMode>{graph ? <FullGraphPage source={graph} layout={params.get('layout') === 'force' ? 'force' : 'dot'} /> : <App />}</React.StrictMode>,
 )
