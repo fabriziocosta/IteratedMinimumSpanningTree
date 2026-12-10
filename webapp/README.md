@@ -73,9 +73,10 @@ vectorize or refit them. Each point needs a unique `id`, finite numeric `x` and
 
 In **Display → Global view → Map appearance**, Plotly supports a 50–300% dot
 size, none/white/black marker outlines, and the Semantic Studio palettes.
-For text maps, **Size contrast** controls how much document length affects dot
-size, as in Semantic Studio. Zero gives equal dots; higher values make long
-documents stand out. Plotly appearance preferences are saved in the browser.
+**Size contrast** uses the Semantic Studio curve: zero gives equal dots
+and higher values make larger items stand out. Size is word count for text,
+original width × height in pixels for images, and nodes plus edges for
+graphs. Plotly appearance preferences are saved in the browser.
 
 Refreshing the same tab reopens the current dataset and embedding, including
 the selected item, map position, display and fit settings, and pinned D3

@@ -44,9 +44,10 @@ export function paletteColor(palette: readonly string[], index: number) {
 }
 
 
-// Match Semantic Studio: 200 words stays at 8px before the overall size multiplier.
-export function textMarkerDiameter(words: number | undefined, contrast: number, scale: number) {
-  const normalized = typeof words === 'number' && Number.isFinite(words) && words >= 0
-    ? Math.log1p(words) / Math.log1p(200) : 1
+// Same log-power curve as Semantic Studio, using a reference for each data type.
+export const SIZE_REFERENCE = { text: 200, image: 224 * 224, graph: 100 } as const
+export function contrastMarkerDiameter(value: number | undefined, reference: number, contrast: number, scale: number) {
+  const normalized = typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.log1p(value) / Math.log1p(reference) : 1
   return scale * Math.min(28, Math.max(3, 8 * normalized ** contrast))
 }

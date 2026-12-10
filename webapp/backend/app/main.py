@@ -1139,6 +1139,14 @@ def stop_run(run_id: str) -> dict[str, Any]:
     return store.run(run_id)
 
 
+def _map_size_fields(item: dict[str, Any], visual_sizes: list[int | None], index: int) -> dict[str, int]:
+    if "word_count" in item:
+        return {"word_count": item["word_count"]}
+    if index < len(visual_sizes) and (size := visual_sizes[index]) is not None:
+        return {"item_size": size}
+    return {}
+
+
 @app.get("/api/runs/{run_id}/view")
 def view_points(
     run_id: str,
@@ -1168,10 +1176,11 @@ def view_points(
     indexes = np.flatnonzero(mask)
     result: dict[str, Any] = {"visible_count": int(len(indexes)), "bounds": bounds}
     if len(indexes) <= limit:
+        sizes = store.visual_sizes(dataset["id"], dataset["modality"])
         result["points"] = [
             {"id": items[index]["id"], "x": float(xy[index, 0]), "y": float(xy[index, 1]),
              "metadata": items[index].get("metadata", {}),
-             **({"word_count": items[index]["word_count"]} if "word_count" in items[index] else {})}
+             **_map_size_fields(items[index], sizes, index)}
             for index in indexes
         ]
     return result
@@ -1256,6 +1265,7 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
     xy = _xy(coords)
     index = index_by_id[item_id]
     distances, indexes = _tree(run_id, coords).query(xy[index], k=min(count + 1, len(items)))
+    sizes = store.visual_sizes(dataset["id"], dataset["modality"])
     result = []
     for distance, neighbor_index in zip(np.atleast_1d(distances), np.atleast_1d(indexes)):
         if int(neighbor_index) == index:
@@ -1264,11 +1274,10 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
             "id": items[int(neighbor_index)]["id"],
             "x": float(xy[int(neighbor_index), 0]), "y": float(xy[int(neighbor_index), 1]),
             "distance": float(distance), "metadata": items[int(neighbor_index)].get("metadata", {}),
-            **({"word_count": items[int(neighbor_index)]["word_count"]} if "word_count" in items[int(neighbor_index)] else {}),
+            **_map_size_fields(items[int(neighbor_index)], sizes, int(neighbor_index)),
         })
     center = {"id": item_id, "x": float(xy[index, 0]), "y": float(xy[index, 1])}
-    if "word_count" in items[index]:
-        center["word_count"] = items[index]["word_count"]
+    center.update(_map_size_fields(items[index], sizes, index))
     return {"center": center, "neighbors": result}
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from threading import Lock
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,8 @@ class Store:
         self.runs_dir.mkdir(exist_ok=True)
         self.db_path = self.root / "explorer.sqlite3"
         self._summary_cache: dict[str, list[dict[str, Any]]] = {}
+        self._visual_size_cache: dict[str, list[int | None]] = {}
+        self._visual_size_lock = Lock()
         self._initialize()
 
     def connect(self) -> sqlite3.Connection:
@@ -61,6 +64,10 @@ class Store:
                     dataset_id TEXT NOT NULL, ordinal INTEGER NOT NULL, item_id TEXT NOT NULL,
                     payload TEXT NOT NULL, metadata TEXT NOT NULL, preview TEXT NOT NULL,
                     PRIMARY KEY(dataset_id, ordinal), UNIQUE(dataset_id, item_id),
+                    FOREIGN KEY(dataset_id) REFERENCES datasets(id)
+                );
+                CREATE TABLE IF NOT EXISTS visual_sizes (
+                    dataset_id TEXT PRIMARY KEY, sizes TEXT NOT NULL,
                     FOREIGN KEY(dataset_id) REFERENCES datasets(id)
                 );
                 CREATE INDEX IF NOT EXISTS items_by_id ON items(dataset_id, item_id);
@@ -169,6 +176,49 @@ class Store:
                     summaries.append(summary)
             self._summary_cache[dataset_id] = summaries
         return self._summary_cache[dataset_id]
+
+    def visual_sizes(self, dataset_id: str, modality: str) -> list[int | None]:
+        """Measure original image area or graph size once, in dataset row order."""
+        if modality not in {"image", "graph"}:
+            return []
+        with self._visual_size_lock:
+            if dataset_id in self._visual_size_cache:
+                return self._visual_size_cache[dataset_id]
+            with self.connect() as db:
+                cached = db.execute("SELECT sizes FROM visual_sizes WHERE dataset_id=?", (dataset_id,)).fetchone()
+                if cached:
+                    sizes = json.loads(cached["sizes"])
+                else:
+                    sizes = [
+                        self._visual_size(dataset_id, modality, json.loads(row["payload"]))
+                        for row in db.execute(
+                            "SELECT payload FROM items WHERE dataset_id=? ORDER BY ordinal", (dataset_id,),
+                        )
+                    ]
+                    db.execute(
+                        "INSERT OR REPLACE INTO visual_sizes SELECT id, ? FROM datasets WHERE id=?",
+                        (json.dumps(sizes), dataset_id),
+                    )
+            self._visual_size_cache[dataset_id] = sizes
+            return sizes
+
+    def _visual_size(self, dataset_id: str, modality: str, item: dict[str, Any]) -> int | None:
+        if modality == "graph":
+            graph = item.get("graph")
+            if isinstance(graph, dict) and isinstance(graph.get("nodes"), list) and isinstance(graph.get("edges"), list):
+                return len(graph["nodes"]) + len(graph["edges"])
+            return None
+        from PIL import Image
+
+        name = item.get("asset_path")
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            return None
+        try:
+            # Header only: neither decode the image nor use its feature-vector canvas.
+            with Image.open(self.datasets_dir / dataset_id / "assets" / name) as image:
+                return image.width * image.height
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return None
 
     def create_run(self, dataset_id: str, settings: dict[str, Any], name: str) -> dict[str, Any]:
         run_id = self.new_id()
@@ -306,8 +356,11 @@ class Store:
             db.execute("DELETE FROM runs WHERE dataset_id=?", (dataset_id,))
             db.execute("DELETE FROM preprocesses WHERE dataset_id=?", (dataset_id,))
             db.execute("DELETE FROM items WHERE dataset_id=?", (dataset_id,))
+            db.execute("DELETE FROM visual_sizes WHERE dataset_id=?", (dataset_id,))
             db.execute("DELETE FROM datasets WHERE id=?", (dataset_id,))
         self._summary_cache.pop(dataset_id, None)
+        with self._visual_size_lock:
+            self._visual_size_cache.pop(dataset_id, None)
         return {"run_ids": [row["id"] for row in runs], "preprocess_ids": [row["id"] for row in preprocesses]}
 
     def run_dir(self, run_id: str) -> Path:
