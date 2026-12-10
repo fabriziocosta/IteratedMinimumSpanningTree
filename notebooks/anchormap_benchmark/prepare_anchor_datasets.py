@@ -30,7 +30,7 @@ TABLE_SHA = "4bb6b0e5bfbabff7f1ff4ff655e6e13c5c7d8a5faf55b88ca678bfc4881cb706"
 FASHION = "https://raw.githubusercontent.com/zalandoresearch/fashion-mnist/master/data/fashion/"
 MAMMOTH = "https://raw.githubusercontent.com/PAIR-code/understanding-umap/1ff6f3a1aa3c036b7f4153862c5d95186dddb2f4/raw_data/mammoth_3d.json"
 COIL = "https://www.cs.columbia.edu/CAVE/databases/SLAM_coil-20_coil-100/coil-20/coil-20-proc.zip"
-PBMC3 = "https://raw.githubusercontent.com/theislab/scanpy_usage/master/170505_seurat/data/pbmc3k_processed.h5ad"
+PBMC3 = "https://raw.githubusercontent.com/chanzuckerberg/cellxgene/main/example-dataset/pbmc3k.h5ad"
 PRECOMPUTED = dict(
     cifar10="Exact CIFAR10-resnet50.npy matrices not published by AnchorMap; use an authenticated numeric-only NPZ export, not a pickled NPY.",
     llm_news20="Qwen3 Embedding 0.6B / 20 Newsgroups",
@@ -151,7 +151,11 @@ def get_dataset(name, upstream, module, raw, project):
                 target.symlink_to(local)
             else:
                 download(PBMC3, target)
-        return *module.pbmc3k(), PBMC3 if not target.is_symlink() else "existing Scanpy processed PBMC3k archive"
+        with target.open("rb") as f:
+            source_sha = hashlib.file_digest(f, "sha256").hexdigest()
+        if source_sha != "0db367b991dd95809732b218539ede489abe99113807f62ebd7ccc970025fe38":
+            raise ValueError("PBMC3k archive differs from the verified Scanpy 1.11.5 fixture")
+        return *module.pbmc3k(), PBMC3
     if name == "news20":
         local = project / "data/20newsgroups/raw/20news-bydate_py3.pkz"
         target = raw / "sklearn/20news-bydate_py3.pkz"

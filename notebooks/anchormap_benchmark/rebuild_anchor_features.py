@@ -51,6 +51,13 @@ CIFAR_URLS = {
     100: ("https://www.cs.toronto.edu/~kriz/cifar-100-binary.tar.gz",
           "58a81ae192c23a4be8b1804d68e518ed807d710a4eb253b1f2a199162a40d8ec"),
 }
+# The university mirror exposes the same CIFAR image rows as lossless PNG in
+# Parquet, much faster than the archive server on some networks. Use pinned
+# Parquet by default and fall back to checksum-validated binary archives.
+CIFAR_PARQUET = {
+    10: ("uoft-cs/cifar10", "0b2714987fa478483af9968de7c934580d0bb9a2", "plain_text", "label"),
+    100: ("uoft-cs/cifar100", "aadb3af77e9048adbea6b47c21a81e47dd092ae5", "cifar100", "fine_label"),
+}
 TEXT = {
     "llm_news20": (QWEN, "last", 512, None),
     "st_news20": (MINI, "mean", 256, None),
@@ -89,8 +96,8 @@ def cifar_archive(dataset, assets):
         ensure_disk(assets)
         part = archive.with_suffix(".partial")
         subprocess.run(["curl", "--location", "--fail", "--silent", "--show-error",
-                        "--retry", "2", "--connect-timeout", "15", "--max-time", "720",
-                        "--output", str(part), url], check=True)
+                        "--retry", "2", "--connect-timeout", "15", "--max-time", "900",
+                        "--continue-at", "-", "--output", str(part), url], check=True)
         with part.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != expected:
                 raise ValueError(f"CIFAR-{dataset} download checksum mismatch")
@@ -98,7 +105,7 @@ def cifar_archive(dataset, assets):
     return archive
 
 
-def read_cifar(dataset, extra, assets):
+def read_cifar_binary(dataset, extra, assets):
     archive = cifar_archive(dataset, assets)
     with archive.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != CIFAR_URLS[dataset][1]:
@@ -122,6 +129,49 @@ def read_cifar(dataset, extra, assets):
             xs.append(np.ascontiguousarray(A[:, label_bytes:].reshape(-1, 3, 32, 32)))
             ys.append(A[:, target_column].astype("int64"))
     return np.concatenate(xs), np.concatenate(ys)
+
+
+def cifar_inputs(dataset, extra, assets):
+    from huggingface_hub import hf_hub_download
+    repo, rev, config, label = CIFAR_PARQUET[dataset]
+    names = [f"{config}/train-00000-of-00001.parquet"]
+    if extra:
+        names.append(f"{config}/test-00000-of-00001.parquet")
+    try:
+        files = [hf_hub_download(repo, name, repo_type="dataset", revision=rev,
+                                 cache_dir=assets / "images") for name in names]
+        return files, {"dataset": repo, "dataset_revision": rev, "dataset_files": names,
+                       "split": "train+test" if extra else "train"}
+    except Exception as exc:
+        print(f"CIFAR-{dataset} Parquet unavailable ({type(exc).__name__}); trying the official binary archive", flush=True)
+        cifar_archive(dataset, assets)
+        return None, {"dataset": CIFAR_URLS[dataset][0], "archive_sha256": CIFAR_URLS[dataset][1],
+                      "split": "train+test" if extra else "train"}
+
+
+def read_cifar(dataset, extra, assets):
+    from io import BytesIO
+    from PIL import Image
+    from pyarrow.parquet import ParquetFile
+    files, evidence = cifar_inputs(dataset, extra, assets)
+    if files is None:
+        X, y = read_cifar_binary(dataset, extra, assets)
+        return X, y, evidence
+    size = 60_000 if extra else 50_000
+    X = np.empty((size, 3, 32, 32), dtype=np.uint8)
+    y = np.empty(size, dtype=np.int64)
+    label = CIFAR_PARQUET[dataset][-1]
+    i = 0
+    for f in files:
+        for batch in ParquetFile(f).iter_batches(batch_size=2048, columns=["img", label]):
+            for row in batch.to_pylist():
+                with Image.open(BytesIO(row["img"]["bytes"])) as image:
+                    X[i] = np.asarray(image.convert("RGB")).transpose(2, 0, 1)
+                y[i] = row[label]
+                i += 1
+    if i != size or (y < 0).any() or (y >= dataset).any():
+        raise ValueError(f"Invalid CIFAR-{dataset} rows/classes: {i}")
+    return X, y, evidence
 
 
 def model_snapshot(model, assets):
@@ -294,7 +344,7 @@ def main():
                 if name in TEXT:
                     text_assets(TEXT[name][-1], assets)
                 else:
-                    cifar_archive(VISION[name][1], assets)
+                    cifar_inputs(VISION[name][1], VISION[name][2], assets)
                 entries[name] = {"state": "prefetched", "model": md, "model_revision": MODELS[md]}
                 print(f"{name}: prefetched", flush=True)
             except Exception as exc:
@@ -349,9 +399,7 @@ def main():
                     opts = {"pool": pool, "max_tokens": max_len, "batch_size": args.text_batch}
                 else:
                     _, ds, extra, avg, sd = VISION[name]
-                    data, labels = read_cifar(ds, extra, assets)
-                    evidence = {"dataset": CIFAR_URLS[ds][0], "archive_sha256": CIFAR_URLS[ds][1],
-                                "split": "train+test" if extra else "train"}
+                    data, labels, evidence = read_cifar(ds, extra, assets)
                     opts = {"batch_size": args.image_batch, "resize": 224, "pool": "global average" if md == RESNET else "upstream"}
                 labels = labels[:args.max_rows]
                 if name in TEXT:
