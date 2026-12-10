@@ -51,7 +51,7 @@ controls.
 ### Import a precomputed 2D layout
 
 To explore coordinates produced outside the app, import an
-`imste-layout-v1` JSON file from **Open saved → Import a 2D layout**. This
+`imste-layout-v1` JSON file from **Dataset → Data type: Graphs → Import a 2D layout**. This
 creates a saved embedding using the supplied coordinates as-is; it does not
 vectorize or refit them. Each point needs a unique `id`, finite numeric `x` and
 `y`, a saved `graph` with `nodes` and `edges`, and optional `metadata` and
@@ -80,15 +80,19 @@ the selected item, map position, display and fit settings, and pinned D3
 nodes. Explorer reconnects to work already running rather than submitting it
 again. Files selected but not yet imported need to be chosen again.
 
-## Build a new embedding
+## Open or build an embedding
 
-In **Build new**, choose a data type and either select a saved dataset or import
-a new one. Pick the representation, then select **Prepare features**. Once the
-features are ready, fit the embedding. The workflow at the top shows what’s
-ready and what’s still needed. When the map is ready, select a point and
-double-click a neighborhood tile to inspect it. Less frequently changed controls are
-under **Advanced preprocessing** and **Advanced IMSTE parameters**. Use
-**Reuse settings from a previous run** to restore a prior fit configuration.
+1. Under **Dataset**, select **Text**, **Images** or **Graphs**, then select a
+   dataset of that type or import one.
+2. Under **Embedding**, choose an existing input embedding to reuse its features
+   or **Generate new input embedding** to configure the text model, image
+   representation or graph kernel. Choosing a **saved 2D map** instead opens its
+   coordinates directly, without generating features or fitting IMSTE.
+3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
+   When opening an earlier map, **Reuse this map’s fit settings** restores
+   its feature selection and parameters for a new fit.
+
+Select a point and double-click a neighborhood tile to inspect it.
 
 ## Supported uploads
 

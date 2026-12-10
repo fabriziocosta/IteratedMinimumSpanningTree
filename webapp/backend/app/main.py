@@ -818,6 +818,13 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
     return dict(value)
 
 
+@app.get("/api/datasets/{dataset_id}/preprocesses")
+def list_saved_preprocesses(dataset_id: str) -> list[dict[str, Any]]:
+    if not store.dataset(dataset_id):
+        raise HTTPException(404, "Dataset not found.")
+    return store.saved_preprocesses(dataset_id)
+
+
 @app.post("/api/datasets/{dataset_id}/preprocess")
 def start_preprocess(
     dataset_id: str,
@@ -989,7 +996,8 @@ def create_run(
     if not preprocess_id:
         raise HTTPException(400, "Complete preprocessing before starting the IMSTE embedding.")
     preprocess = store.preprocess(str(preprocess_id))
-    if not preprocess or preprocess["dataset_id"] != dataset_id or preprocess["status"] != "succeeded":
+    if (not preprocess or preprocess["dataset_id"] != dataset_id or preprocess["status"] != "succeeded"
+            or not preprocess.get("feature_path") or not Path(preprocess["feature_path"]).is_file()):
         raise HTTPException(400, "The selected preprocessing cache is not ready for this dataset.")
     if preprocess["settings"] != vectorizer_options:
         raise HTTPException(400, "Preprocessing settings changed. Reprocess the dataset before fitting IMSTE.")

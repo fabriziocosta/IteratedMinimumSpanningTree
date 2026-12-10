@@ -600,3 +600,22 @@ main.explorer-shell { --header-offset: var(--header-height); }
   outline-color: #000;
   outline-style: dashed;
 }
+
+
+/* Dataset-first workflow and the modality-specific input generator. */
+.parameters-sidebar .embedding-choice { margin-top: 10px; }
+.parameters-sidebar .embedding-generator {
+  margin: 11px 0 0;
+  padding: 6px 9px 9px;
+  min-inline-size: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+}
+.parameters-sidebar .embedding-generator legend { padding: 0 4px; color: var(--ink); font-size: 12px; font-weight: 700; }
+.parameters-sidebar .embedding-generator .pipeline-preprocess-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.parameters-sidebar .embedding-generator .primary-preprocess,
+.parameters-sidebar .embedding-generator .pipeline-preprocess-fields:has(input[type=text]) > .field:has(input[type=text]) { grid-column: 1 / -1; }
+.parameters-sidebar .embedding-generator .primary-preprocess { grid-template-columns: minmax(0, 1fr); }
+.parameters-sidebar .embedding-generator .field { min-width: 0; }
+.parameters-sidebar .embedding-choice + .intake-hint { margin-top: 8px; }

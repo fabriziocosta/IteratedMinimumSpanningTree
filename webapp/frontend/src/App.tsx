@@ -95,6 +95,7 @@ function App() {
   const [runs, setRuns] = useState<Run[]>([])
   const [runId, setRunId] = useState(initialSession.runId)
   const [startMode, setStartMode] = useState<'pipeline' | 'existing'>(initialSession.startMode)
+  const [savedInputs, setSavedInputs] = useState<{ datasetId: string; entries: Preprocess[] } | null>(null)
   const [preprocess, setPreprocess] = useState<Preprocess | null>(null)
   const [pendingPreprocessId, setPendingPreprocessId] = useState(initialSession.preprocessId)
   const [preprocessing, setPreprocessing] = useState(false)
@@ -174,7 +175,6 @@ function App() {
   const refreshTimer = useRef<number | undefined>(undefined)
   const runLoadSequence = useRef(0)
   const configurationRestoreSequence = useRef(0)
-  const restoredPipelineDataset = useRef(initialSession.datasetId)
   const reopenedDetailKey = useRef(JSON.stringify([datasetId, runId, startMode]))
   const previousStatsDataset = useRef(datasetId)
   const previousImageId = useRef(selectedId)
@@ -277,7 +277,7 @@ function App() {
       if (requestSequence !== runLoadSequence.current) return
       setRuns(items)
       if (!items.some((item) => item.id === runId)) {
-        setRunId(items.find((item) => item.status === 'succeeded')?.id || items[0]?.id || '')
+        setRunId(items.find((item) => ['queued', 'running', 'paused', 'stopping'].includes(item.status))?.id || '')
         if (runId) { setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setDetailOpen(false) }
       }
     } catch (e) { setError((e as Error).message) }
@@ -332,26 +332,13 @@ function App() {
   }, [datasetsLoaded, dataset, datasetId, loadRuns])
 
   useEffect(() => {
-    if (startMode !== 'pipeline' || !dataset || restoredPipelineDataset.current === dataset.id) return
-    let live = true
-    const sequence = ++configurationRestoreSequence.current
-    setRestoringPipelineConfiguration(true)
-    api<Run[]>(`/api/datasets/${dataset.id}/runs`).then(async (history) => {
-      if (!live || sequence !== configurationRestoreSequence.current) return
-      restoredPipelineDataset.current = dataset.id
-      const previous = history.find((entry) => entry.status === 'succeeded' && entry.settings.preprocess_id)
-        || history.find((entry) => entry.status === 'succeeded')
-      if (previous) {
-        setRuns(history)
-        setRunId(previous.id)
-        await restoreRunConfiguration(previous)
-      }
-      if (live) setRestoringPipelineConfiguration(false)
-    }).catch((e) => {
-      if (live && sequence === configurationRestoreSequence.current) { setError((e as Error).message); setRestoringPipelineConfiguration(false) }
-    })
-    return () => { live = false; setRestoringPipelineConfiguration(false) }
-  }, [dataset?.id, startMode, restoreRunConfiguration])
+    if (!dataset) return
+    let current = true
+    api<Preprocess[]>(`/api/datasets/${dataset.id}/preprocesses`)
+      .then((entries) => { if (current) setSavedInputs({ datasetId: dataset.id, entries }) })
+      .catch((e) => { if (current) { setSavedInputs({ datasetId: dataset.id, entries: [] }); setError((e as Error).message) } })
+    return () => { current = false }
+  }, [dataset?.id, preprocess?.id, preprocess?.status])
 
   useEffect(() => {
     if (!dataset || !colorColumn) { setCategoryValues([]); return }
@@ -414,7 +401,10 @@ function App() {
   useEffect(() => {
     if (!preprocess || !['queued', 'running', 'stopping'].includes(preprocess.status)) return
     const timer = window.setInterval(async () => {
-      try { setPreprocess(await api<Preprocess>(`/api/preprocesses/${preprocess.id}`)) }
+      try {
+        const latest = await api<Preprocess>(`/api/preprocesses/${preprocess.id}`)
+        setPreprocess((current) => current?.id === latest.id ? latest : current)
+      }
       catch (e) { setError((e as Error).message) }
     }, 1200)
     return () => window.clearInterval(timer)
@@ -469,8 +459,8 @@ function App() {
         textFolder ? '/api/datasets/text-folder' : '/api/datasets', { method: 'POST', body })
       const next = await api<Dataset[]>('/api/datasets')
       const labelColumn = conventionalLabelColumn(created.metadata_columns)
-      setDatasets(next); setDatasetId(created.id); setRunId(''); setRuns([]); setViewBounds(null); setPreprocess(null); setSelectedId(''); setSelectedPoint(null); setUpload(null); setTextFolder(null); setTextMetadata(null)
-      setColorColumn(labelColumn); setTargetColumn(labelColumn)
+      invalidateWorkflow(); setDatasets(next); setDatasetId(created.id); setRunId(''); setRuns([]); setViewBounds(null); setPreprocess(null); setSelectedId(''); setSelectedPoint(null); setUpload(null); setTextFolder(null); setTextMetadata(null)
+      setColorColumn(labelColumn); setTargetColumn('')
       if (created.warnings?.length) {
         const extra = (created.warning_count ?? 0) - created.warnings.length
         setImportNotice([ ...created.warnings, extra > 0 ? `Plus ${extra} more import warnings.` : '' ].filter(Boolean).join(' · '))
@@ -485,7 +475,7 @@ function App() {
       const body = new FormData(); body.append('file', layoutUpload)
       const imported = await api<{ dataset: Dataset; run: Run }>('/api/layouts/import', { method: 'POST', body })
       const next = await api<Dataset[]>('/api/datasets')
-      setDatasets(next); setDatasetId(imported.dataset.id); setModality('graph')
+      invalidateWorkflow(); setDatasets(next); setDatasetId(imported.dataset.id); setModality('graph')
       setRuns([imported.run]); setRunId(imported.run.id); setSelectedId(''); setSelectedPoint(null)
       setViewBounds(null); setNeighborCenter(null); setPreprocess(null); setLayoutUpload(null)
       const labelColumn = conventionalLabelColumn(imported.dataset.metadata_columns)
@@ -494,22 +484,15 @@ function App() {
   }
 
   const startFit = async () => {
-    if (!dataset || preprocess?.status !== 'succeeded' || !preprocessMatches) return
+    if (!dataset || !featuresReady || !preprocess) return
     setError(''); setFitting(true)
-    const defaultImageMethod = 'none'
-    const imageMethod = String(vectorizer.method || defaultImageMethod)
-    const vectorizerOptions = dataset.modality === 'graph'
-      ? { radius: 2, distance: 3, nbits: 12, parallel: false, ...vectorizer }
-      : dataset.modality === 'image'
-        ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
-        : { model_name: 'google/embeddinggemma-2', batch_size: 32, device: 'auto', ...vectorizer }
+    const vectorizerOptions = preprocess.settings
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vectorizer: vectorizerOptions, estimator, target_column: targetColumn || null, preprocess_id: preprocess.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
       })
       setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
-      setTimeout(() => { void loadRuns(dataset.id) }, 400)
     } catch (e) { setError((e as Error).message) } finally { setFitting(false) }
   }
 
@@ -523,10 +506,7 @@ function App() {
         ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
         : { model_name: 'google/embeddinggemma-2', batch_size: 32, device: 'auto', ...vectorizer }
   }
-  const preprocessMatches = !!dataset && !!preprocess && preprocess.dataset_id === dataset.id
-    && JSON.stringify(Object.fromEntries(Object.entries(preprocess.settings).sort(([a], [b]) => a.localeCompare(b))))
-      === JSON.stringify(Object.fromEntries(Object.entries(vectorizerSettings()).sort(([a], [b]) => a.localeCompare(b))))
-  const featuresReady = preprocessMatches && preprocess?.status === 'succeeded'
+  const featuresReady = !!dataset && preprocess?.dataset_id === dataset.id && preprocess.status === 'succeeded'
   const startPreprocess = async () => {
     if (!dataset) return
     setError(''); setPreprocessing(true)
@@ -789,7 +769,7 @@ function App() {
   const runningStatus = (status?: string): status is 'queued' | 'running' | 'paused' | 'stopping' =>
     status === 'queued' || status === 'running' || status === 'paused' || status === 'stopping'
   const busy = !!run && runningStatus(run.status)
-  const imageUsesPixels = dataset?.modality === 'image' && (vectorizer.method === 'none' || vectorizer.method === 'pixels' || (!vectorizer.method && dataset.name.toLowerCase().includes('mnist')))
+  const imageUsesPixels = dataset?.modality === 'image' && vectorizer.method !== 'embeddinggemma'
   const ready = run?.status === 'succeeded'
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
   const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
@@ -804,17 +784,51 @@ function App() {
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : 'documents'
   const inspectHint = 'Select a point, then double-click a neighborhood tile to inspect it.'
-  const workflowSteps = [
-    { id: 'workflow-dataset', name: 'Dataset', note: dataset ? 'Loaded' : 'Choose or import' },
-    { id: 'workflow-prepare', name: 'Prepare features', note: featuresReady ? 'Ready' : prepActive || preprocessing ? 'In progress' : dataset ? 'Prepare to fit' : 'Needs a dataset' },
-    { id: 'workflow-fit', name: 'Fit embedding', note: fitMatches ? 'Complete' : busy || fitting ? 'In progress' : featuresReady ? 'Ready to fit' : 'Needs features' },
-    { id: 'workflow-explore', name: 'Explore', note: fitMatches ? 'Map ready' : ready ? 'Previous map' : 'Needs a fit' },
-  ]
-  const mapStatus = ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.' : startMode === 'existing'
-      ? 'Choose a saved embedding or import a 2D layout.'
-      : !dataset ? 'Choose or import a dataset to get started.'
-      : !featuresReady ? 'Prepare the dataset to enable fitting.'
-      : 'Fit an embedding to see it here.'
+  const savedFeatures = savedInputs?.datasetId === datasetId ? savedInputs.entries : []
+  const featureOptions = featuresReady && preprocess && !savedFeatures.some((entry) => entry.id === preprocess.id)
+    ? [preprocess, ...savedFeatures] : savedFeatures
+  const showingSavedMap = startMode === 'existing' && ready
+  const embeddingChoice = showingSavedMap ? `map:${runId}` : featuresReady ? `input:${preprocess?.id}` : 'new'
+  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading
+  const inputName = (entry: Preprocess) => {
+    const settings = entry.settings
+    const description = modality === 'graph' ? `Graph kernel · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · ${settings.nbits ?? 12} bits`
+      : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
+        ? `Pixels · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
+        : String(settings.model_name || 'google/embeddinggemma-2')
+    return `${description} · ${new Date(entry.created_at).toLocaleString()}`
+  }
+  const invalidateWorkflow = () => {
+    configurationRestoreSequence.current += 1; runLoadSequence.current += 1
+    setRestoringPipelineConfiguration(false); setPendingPreprocessId('')
+    setStartMode('pipeline'); setSavedInputs(null); setPreprocess(null)
+    setRuns([]); setRunId(''); setSelectedId(''); setSelectedPoint(null)
+    setNeighborCenter(null); setViewBounds(null); setVectorizer({})
+    setEstimator(Object.fromEntries(parameters.map((entry) => [entry.name, entry.default])))
+  }
+  const chooseDataset = (id: string) => {
+    invalidateWorkflow()
+    setDatasetId(id); setError('')
+    const label = conventionalLabelColumn(datasets.find((entry) => entry.id === id)?.metadata_columns || [])
+    setTargetColumn(''); setColorColumn(label)
+  }
+  const chooseEmbedding = (choice: string) => {
+    configurationRestoreSequence.current += 1
+    setRestoringPipelineConfiguration(false); setPendingPreprocessId(''); setError('')
+    if (choice.startsWith('map:')) {
+      setStartMode('existing'); setRunId(choice.slice(4))
+      setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
+      return
+    }
+    setStartMode('pipeline')
+    const saved = featureOptions.find((entry) => `input:${entry.id}` === choice)
+    setPreprocess(saved || null)
+    if (saved) setVectorizer(saved.settings)
+  }
+  const mapStatus = ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.'
+      : !dataset ? 'Choose a data type and a dataset to get started.'
+      : !featuresReady ? 'Choose or generate an input embedding, or open a saved 2D map.'
+      : 'Fit IMSTE to create the 2D map.'
 
   const terminal = ready || run?.status === 'failed' || run?.status === 'cancelled'
   const progress = (() => {
@@ -838,7 +852,7 @@ function App() {
     if (preprocess && runningStatus(preprocess.status)) {
       const elapsed = Math.max(0, (clockNow - Date.parse(preprocess.created_at)) / 1000)
       return {
-        title: 'Preparing features', label: 'Feature preparation', description: preprocess.stage, status: preprocess.status,
+        title: 'Generating input embedding', label: 'Feature preparation', description: preprocess.stage, status: preprocess.status,
         fraction: preprocess.progress, elapsed: formatDuration(elapsed),
         eta: preprocess.progress > .05 ? formatDuration(elapsed * (1 / preprocess.progress - 1)) : undefined,
         onPause: () => void controlPreprocess('pause'),
@@ -867,39 +881,18 @@ function App() {
 
     <div className="explorer-workspace">
       <aside className="parameters-sidebar" aria-label="Parameters">
-    <section className="start-choice pipeline-step">
-      <StudioHeading icon="layers">Embedding</StudioHeading>
-      <p className="card-intro">{startMode === 'pipeline' ? 'Start from a dataset and fit a new embedding.' : 'Explore a completed embedding without fitting again.'}</p>
-      <div className="start-choice-buttons" role="group" aria-label="Embedding mode"><button className={startMode === 'pipeline' ? 'active' : ''} aria-pressed={startMode === 'pipeline'} onClick={() => { setStartMode('pipeline') }}><StudioIcon name="plus" />Build new</button><button className={startMode === 'existing' ? 'active' : ''} aria-pressed={startMode === 'existing'} onClick={() => { setStartMode('existing'); if (!runs.some((entry) => entry.id === runId && entry.status === 'succeeded')) setRunId(runs.find((entry) => entry.status === 'succeeded')?.id || '') }}><StudioIcon name="folder" />Open saved</button></div>
-      {startMode === 'pipeline' && <ol className="workflow-path" aria-label="Build workflow">
-        {workflowSteps.map((step, index) => <li key={step.id} data-state={index === activeStage ? 'current' : index < activeStage ? 'done' : 'upcoming'}>
-          <button type="button" aria-current={index === activeStage ? 'step' : undefined} aria-controls={step.id} onClick={() => {
-            const section = document.getElementById(step.id)
-            section?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-            section?.focus({ preventScroll: true })
-          }}>
-            <span className="workflow-step-number" aria-hidden="true">{index < activeStage ? '✓' : index + 1}</span>
-            <span><strong>{step.name}</strong><small>{step.note}</small></span>
-          </button>
-        </li>)}
-      </ol>}
-      {startMode === 'existing' && <div className="start-existing-controls">
-        <label className="field"><span>Dataset</span><select value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); setDatasetId(e.target.value); if (selectedDataset) { setModality(selectedDataset.modality); const label = conventionalLabelColumn(selectedDataset.metadata_columns); setColorColumn(label); setTargetColumn(label) } setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
-        {dataset && <label className="field"><span>Completed embedding</span><select disabled={!completedRuns.length} value={run?.status === 'succeeded' ? runId : ''} onChange={(e) => { setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null) }}><option value="">{completedRuns.length ? 'Choose an embedding' : 'No completed embeddings'}</option>{completedRuns.map((entry) => <option key={entry.id} value={entry.id}>{runName(entry)}</option>)}</select></label>}
-        {dataset && !completedRuns.length && <p className="start-hint">Use <strong>Build new</strong> to fit this dataset.</p>}
-        <details className="settings-disclosure saved-layout-intake" open={layoutUpload ? true : undefined}>
-          <summary><StudioIcon name="upload" />Import a 2D layout</summary>
-          <p className="intake-hint">Open a saved layout JSON using its existing coordinates.</p>
-          <FileIntake file={layoutUpload} accept=".json,application/json" fileLabel="2D layout JSON" onChange={setLayoutUpload} pending={uploading} onImport={() => void importLayout()} action="Import layout" />
-        </details>
-        {dataset && <details className="settings-disclosure manage-saved">
-          <summary>Manage saved items</summary>
-          <div className="manage-actions">
-        {dataset && <button className="delete-button" onClick={() => void deleteDataset()}><StudioIcon name="trash" />Delete dataset</button>}
-        {run?.status === 'succeeded' && <button className="delete-button" onClick={() => void deleteEmbedding()}><StudioIcon name="trash" />Delete embedding</button>}
-          </div>
-        </details>}
-        {dataset && datasetSummary && <div className="existing-dataset-breakdown">
+    <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake">
+      <StudioHeading icon="database">1. Dataset</StudioHeading>
+      <div className="dataset-fields">
+        <label className="field"><span>Data type</span><select value={modality} disabled={workflowBusy} onChange={(e) => {
+          chooseDataset(''); setModality(e.target.value as typeof modality); setUpload(null); setTextFolder(null); setTextMetadata(null); setImportNotice('')
+        }} aria-label="Data type"><option value="text">Text</option><option value="image">Images</option><option value="graph">Graphs</option></select></label>
+        <label className="field" htmlFor="dataset-select"><span>Dataset</span><select id="dataset-select" value={datasetId} disabled={workflowBusy} onChange={(e) => chooseDataset(e.target.value)}>
+          <option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}
+        </select></label>
+        {dataset && <p className="dataset-loaded intake-hint" role="status"><strong>{dataset.item_count.toLocaleString()} {dataset.item_count === 1 ? dataUnit.slice(0, -1) : dataUnit} loaded</strong></p>}
+      </div>
+      {dataset && datasetSummary && <div className="existing-dataset-breakdown">
           <button className="dataset-stats-toggle" type="button" aria-expanded={showDatasetStats} onClick={() => setShowDatasetStats((open) => !open)}><span>Data and label statistics</span><span className="dataset-stats-chevron" aria-hidden="true">{showDatasetStats ? '−' : '+'}</span></button>
           {showDatasetStats && <div className="dataset-stats-content">
             <div className="dataset-breakdown-heading"><strong>{datasetSummary.total.toLocaleString()} data points</strong><span><b>{datasetSummary.class_column}</b> → <b>{datasetSummary.name_column || datasetSummary.class_column}</b> · {datasetSummary.classes.length} classes</span></div>
@@ -910,19 +903,9 @@ function App() {
             </div>)}</div>
           </div>}
         </div>}
-      </div>}
-    </section>
-
-    {startMode === 'pipeline' && <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake">
-      <StudioHeading icon="database">Dataset</StudioHeading>
-      <div className="dataset-fields">
-        <label className="field"><span>Data type</span><select value={modality} onChange={(e) => { setModality(e.target.value as typeof modality); setDatasetId(''); setUpload(null); setTextFolder(null); setTextMetadata(null); setImportNotice(''); setViewBounds(null); setVectorizer({}); setPreprocess(null); setRunId(''); setRuns([]); setSelectedId(''); setSelectedPoint(null) }} aria-label="Data type"><option value="image">Images</option><option value="text">Text</option><option value="graph">Graphs</option></select></label>
-      <label className="field" htmlFor="dataset-select"><span>Saved dataset</span><select id="dataset-select" value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); const labelColumn = conventionalLabelColumn(selectedDataset?.metadata_columns || []); setDatasetId(e.target.value); if (selectedDataset) setModality(selectedDataset.modality); setRuns([]); setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setTargetColumn(labelColumn); setColorColumn(labelColumn); setVectorizer(selectedDataset?.modality === 'image' ? { method: 'none' } : {}); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
-      {dataset && <p className="dataset-loaded intake-hint" role="status"><strong>{dataset.item_count.toLocaleString()} {dataset.item_count === 1 ? dataUnit.slice(0, -1) : dataUnit} loaded</strong></p>}
-      {dataset && runs.length > 0 && <details className="settings-disclosure previous-settings"><summary>Reuse settings from a previous run</summary><label className="field" htmlFor="run-select"><span>Previous run</span><select id="run-select" value={runId} onChange={(e) => { const selectedRun = runs.find((item) => item.id === e.target.value); setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); void restoreRunConfiguration(selectedRun) }}><option value="">Choose a run</option>{runs.map((item) => <option key={item.id} value={item.id}>{runName(item)} · {item.status}</option>)}</select></label></details>}
-      </div>
+      <details className="settings-disclosure" open={!dataset || !!upload || !!textFolder || undefined}>
+      <summary>Import a dataset</summary>
       <form className="dataset-upload" onSubmit={uploadDataset}>
-        <h3>Import a new dataset</h3>
         <p className="intake-hint">{fileFormat}</p>
         {modality === 'text' && !textCorpus && <details className="settings-disclosure">
           <summary>Text and ID columns</summary>
@@ -940,21 +923,46 @@ function App() {
         </details>}
         <FileIntake file={upload} accept={fileKind(modality)} fileLabel={fileFormat}
           onChange={file => { setUpload(file); setTextFolder(null); setTextMetadata(null); setImportNotice('') }}
-          folderName={textFolder?.name} onFolder={modality === 'text' ? pickTextFolder : undefined} pending={uploading} action="Import dataset" />
-        {importNotice && <p role="status" className="intake-hint">{importNotice}</p>}
+          folderName={textFolder?.name} onFolder={modality === 'text' ? pickTextFolder : undefined} pending={workflowBusy} action="Import dataset" />
       </form>
-    </section>}
+      </details>
+      {importNotice && <p role="status" className="intake-hint">{importNotice}</p>}
+      {modality === 'graph' && <details className="settings-disclosure saved-layout-intake" open={layoutUpload ? true : undefined}>
+          <summary><StudioIcon name="upload" />Import a 2D layout</summary>
+          <p className="intake-hint">Open a saved layout JSON using its existing coordinates.</p>
+          <FileIntake file={layoutUpload} accept=".json,application/json" fileLabel="2D layout JSON" onChange={setLayoutUpload} pending={workflowBusy} onImport={() => void importLayout()} action="Import layout" />
+        </details>}
+      {dataset && <details className="settings-disclosure manage-saved">
+          <summary>Manage saved items</summary>
+          <div className="manage-actions">
+        {dataset && <button className="delete-button" disabled={workflowBusy} onClick={() => void deleteDataset()}><StudioIcon name="trash" />Delete dataset</button>}
+        {run?.status === 'succeeded' && <button className="delete-button" disabled={workflowBusy} onClick={() => void deleteEmbedding()}><StudioIcon name="trash" />Delete embedding</button>}
+          </div>
+        </details>}
+    </section>
 
     {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
-    {startMode === 'pipeline' && <section id="workflow-prepare" tabIndex={-1} className="pipeline-step workflow-preprocess">
-      <StudioHeading icon="layers">Prepare features</StudioHeading>
+    <section id="workflow-prepare" tabIndex={-1} className="pipeline-step workflow-preprocess">
+      <StudioHeading icon="layers">2. Embedding</StudioHeading>
       {dataset ? <>
-      <p className="intake-hint">{modality === 'image' ? 'Choose how to turn images into features.' : modality === 'text' ? 'Text features use EmbeddingGemma 2 by default.' : 'Graph features use the nodes and connections.'}</p>
+        <label className="field embedding-choice"><span>Embedding source</span><select value={embeddingChoice} disabled={workflowBusy || restoringPipelineConfiguration} onChange={(event) => chooseEmbedding(event.target.value)}>
+          <option value="new">Generate new input embedding</option>
+          {featureOptions.length > 0 && <optgroup label="Saved input embeddings">{featureOptions.map((entry) => <option key={entry.id} value={`input:${entry.id}`}>{inputName(entry)}</option>)}</optgroup>}
+          {completedRuns.length > 0 && <optgroup label="Saved 2D maps · open directly">{completedRuns.map((entry) => <option key={entry.id} value={`map:${entry.id}`}>{runName(entry)}</option>)}</optgroup>}
+        </select></label>
+        {showingSavedMap ? <p className="intake-hint">Viewing saved coordinates. No feature generation or IMSTE fit is needed.</p>
+          : featuresReady && preprocess ? <p className="intake-hint">Input embedding ready. IMSTE will use these features without regenerating them.</p>
+          : <fieldset disabled={workflowBusy || restoringPipelineConfiguration} className="embedding-generator">
+      <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : 'Graph representation'}</legend>
+      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? 'Use a text model to turn documents into vectors.' : 'Use a graph kernel to compare nodes and connections.'}</p>
       {modality === 'image' && <div className="pipeline-preprocess-fields primary-preprocess">
-        <Field label="Image representation" value={vectorizer.method ?? 'none'} onChange={(value) => { setVectorizer((v) => ({ ...v, method: value })) }} kind="choice" choices={['none', 'embeddinggemma']} />
+        <label className="field"><span>Image representation</span><select value={imageUsesPixels ? 'none' : 'embeddinggemma'} onChange={(event) => {
+          const method = event.target.value
+          setVectorizer((current) => ({ ...current, method }))
+        }}><option value="none">Pixels</option><option value="embeddinggemma">Embedding model</option></select></label>
       </div>}
-      <details className="settings-disclosure advanced-preprocess">
-        <summary>Advanced preprocessing</summary>
+      <details className="settings-disclosure advanced-preprocess" open={modality !== 'image' || undefined}>
+        <summary>{modality === 'graph' ? 'Graph kernel settings' : imageUsesPixels ? 'Pixel settings' : 'Model and input settings'}</summary>
         <div className="pipeline-preprocess-fields">
         {modality === 'image' ? <>
           {(imageUsesPixels || !vectorizer.method) && <><Field label="Pixel canvas (px)" value={vectorizer.pixel_size ?? 28} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_size: value })) }} kind="choice" choices={['28', '56']} /><Field label="Pixel channels" value={vectorizer.pixel_color ?? 'grayscale'} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_color: value })) }} kind="choice" choices={['grayscale', 'rgb']} /></>}
@@ -963,16 +971,23 @@ function App() {
       </div>
       </details>
       <div className="preprocess-next">
-        <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved features…' : featuresReady ? 'Features ready. You can fit an embedding.' : prepActive ? 'See the progress above.' : preprocess?.status === 'succeeded' ? 'Preprocessing settings changed. The saved features no longer match.' : 'Prepare features to enable fitting.'}</span>
-        {!featuresReady && !prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={restoringPipelineConfiguration || preprocessing || busy || fitting}><StudioIcon name="play" />{preprocessing ? 'Preparing…' : preprocess?.status === 'succeeded' ? 'Prepare again' : 'Prepare features'}</button>}
+        <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved inputs…' : prepActive ? 'See the progress above.' : 'Generate the inputs before fitting IMSTE.'}</span>
+        {!prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={dataset.item_count < 2}><StudioIcon name="play" />{preprocessing ? 'Generating…' : 'Generate embedding'}</button>}
       </div>
-      {preprocess?.status === 'failed' && <div className="error-banner">Preprocessing failed: {preprocess.error || preprocess.stage}</div>}
-      </> : <p className="intake-hint workflow-requirement">Choose a dataset to enable feature preparation.</p>}
-    </section>}
-    {startMode === 'pipeline' && <section id="workflow-fit" tabIndex={-1} className="settings-panel pipeline-step workflow-fit">
-      <StudioHeading icon="settings">Fit embedding</StudioHeading>
-      {dataset && featuresReady ? <>
-      <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : ready ? 'Fit with these settings to update the map.' : 'Use the defaults or adjust the fit below.'}</p>
+      {dataset.item_count < 2 && <p className="intake-hint">At least two items are required.</p>}
+      {preprocess?.status === 'failed' && <div className="error-banner">Generation failed: {preprocess.error || preprocess.stage}</div>}
+      </fieldset>}
+      </> : <p className="intake-hint workflow-requirement">Select a dataset first.</p>}
+    </section>
+    <section id="workflow-fit" tabIndex={-1} className="settings-panel pipeline-step workflow-fit">
+      <StudioHeading icon="settings">3. IMSTE parameters</StudioHeading>
+      {showingSavedMap ? <>
+        <p className="intake-hint">Choose a saved input embedding or generate a new one to fit another map.</p>
+        {run?.settings.preprocess_id && <button type="button" className="secondary-button" disabled={workflowBusy || restoringPipelineConfiguration} onClick={() => {
+          setStartMode('pipeline'); void restoreRunConfiguration(run)
+        }}>Reuse this map’s fit settings</button>}
+      </> : dataset ? <>
+      <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
       <div className="settings-content">
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure advanced-fit">
@@ -993,13 +1008,13 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={fitting || busy || prepActive || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
       </> : <div className="workflow-locked">
-        <p className="intake-hint workflow-requirement">Available after features are ready.</p>
+        <p className="intake-hint workflow-requirement">Select a dataset first.</p>
         <button type="button" className="primary-button" disabled><StudioIcon name="play" />Fit embedding</button>
       </div>}
-    </section>}
+    </section>
 
     {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results"><strong>Best tuning result</strong><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
 

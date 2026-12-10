@@ -188,6 +188,24 @@ class Store:
             )
         return self.preprocess(preprocess_id)
 
+    def saved_preprocesses(self, dataset_id: str) -> list[dict[str, Any]]:
+        """List reusable feature sets, excluding unfinished jobs and missing artifacts."""
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT id,dataset_id,status,progress,stage,settings,created_at,updated_at,feature_path "
+                "FROM preprocesses WHERE dataset_id=? AND status='succeeded' ORDER BY updated_at DESC,id",
+                (dataset_id,),
+            ).fetchall()
+        results = []
+        for row in rows:
+            item = dict(row)
+            path = item.pop("feature_path")
+            if not path or not Path(path).is_file():
+                continue
+            item["settings"] = json.loads(item["settings"])
+            results.append(item)
+        return results
+
     def find_cached_preprocess(self, dataset_id: str, settings: dict[str, Any]) -> dict[str, Any] | None:
         encoded = json.dumps(settings, sort_keys=True)
         with self.connect() as db:
