@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import inspect
 import io
 import json
@@ -9,6 +10,7 @@ import os
 import shutil
 import subprocess
 import threading
+import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -25,6 +27,8 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from scipy.sparse import issparse, load_npz, save_npz
 from scipy.spatial import cKDTree
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile as FormFile
 
 from imste import IteratedMinimumSpanningTreeEmbedder, __version__ as imste_version
 from imste._preprocessing import fit_transform_input, make_preprocessor
@@ -32,6 +36,8 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
+from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
+                          read_files, read_tgz, read_zip, use_folder_labels)
 from .server_control import RestartGuard, ServerControl
 
 
@@ -583,30 +589,71 @@ def list_datasets() -> list[dict[str, Any]]:
     return store.datasets()
 
 
+def _save_text_corpus(name, result, folder_labels):
+    items, warnings = result
+    if folder_labels:
+        use_folder_labels(items)
+    return {**store.create_dataset(name, "text", items),
+            "warnings": warnings[:10], "warning_count": len(warnings)}
+
+
+@app.post("/api/datasets/text-folder")
+async def upload_text_folder(request: Request) -> dict[str, Any]:
+    """Preserve browser-supplied relative paths without using server filesystem paths."""
+    try:
+        length = request.headers.get("content-length")
+        if length and int(length) > MAX_EXPANDED + MAX_MEMBER + MAX_MEMBERS * 1024:
+            raise HTTPException(413, "Folder exceeds the 120 MB dataset size limit.")
+        async with request.form(max_files=MAX_MEMBERS + 1, max_fields=2) as form:
+            files = form.getlist("files")
+            metadata = form.get("metadata")
+            name = form.get("name")
+            if (not isinstance(name, str) or not name.strip() or len(name) > 255
+                    or not files or not all(isinstance(f, FormFile) and f.size is not None for f in files)
+                    or (metadata is not None and not isinstance(metadata, FormFile))):
+                raise ValueError("Choose a folder of text documents.")
+            result = await run_in_threadpool(
+                read_files, [(f.filename, f.size, f.file) for f in files], metadata.file if metadata else None,
+            )
+            return await run_in_threadpool(_save_text_corpus, name.strip(), result, form.get("folder_labels") == "true")
+    except (ValueError, csv.Error, zipfile.BadZipFile) as exc:
+        raise HTTPException(400, f"Could not read text folder: {exc}") from exc
+
+
 @app.post("/api/datasets")
 async def upload_dataset(
     modality: str = Form(...),
     text_column: str = Form("text"),
     id_column: str = Form("id"),
     file: UploadFile = File(...),
+    metadata: UploadFile | None = File(None),
+    folder_labels: bool = Form(False),
 ) -> dict[str, Any]:
     if modality not in {"text", "image", "graph"}:
         raise HTTPException(400, "Modality must be text, image, or graph.")
-    contents = await file.read()
-    if not contents:
-        raise HTTPException(400, "Uploaded file is empty.")
-    items = parse_upload(
-        modality,
-        file.filename or "dataset",
-        contents,
-        text_column=text_column,
-        id_column=id_column,
-    )
-    name = Path(file.filename or f"{modality}-dataset").stem
+    filename = file.filename or "dataset"
+    name = Path(filename).stem
     try:
-        return store.create_dataset(name, modality, items)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        if modality == "text" and corpus_filename(filename):
+            if filename.lower().endswith((".zip", ".tgz", ".tar.gz")):
+                contents = await file.read(MAX_UPLOAD + 1)
+                reader = read_zip if filename.lower().endswith(".zip") else read_tgz
+                result = await run_in_threadpool(reader, contents, metadata.file if metadata else None)
+                if filename.lower().endswith(".tar.gz"):
+                    name = filename[:-7]
+            else:
+                result = await run_in_threadpool(read_files, [(filename, file.size or 0, file.file)],
+                                                 metadata.file if metadata else None)
+            return await run_in_threadpool(_save_text_corpus, name, result, folder_labels)
+        if metadata:
+            raise ValueError("A separate metadata CSV is supported with text documents, folders or archives.")
+        contents = await file.read()
+        if not contents:
+            raise ValueError("Uploaded file is empty.")
+        items = parse_upload(modality, filename, contents, text_column=text_column, id_column=id_column)
+        return await run_in_threadpool(store.create_dataset, name, modality, items)
+    except (ValueError, csv.Error, zipfile.BadZipFile) as exc:
+        raise HTTPException(400, f"Could not read dataset: {exc}") from exc
 
 
 @app.post("/api/layouts/import")

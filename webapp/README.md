@@ -92,9 +92,16 @@ under **Advanced preprocessing** and **Advanced IMSTE parameters**. Use
 
 ## Supported uploads
 
-- **Text:** CSV or JSON array / `items` array of records. Choose the text and
-  ID columns on upload (`text` and `id` by default); remaining fields become
-  metadata.
+- **Text:** Select **Text**, then use **Choose folder** for a folder of UTF-8
+  `.txt`, `.md` or `.tex` documents (including subfolders), or **Choose file** for a
+  text document, ZIP, TGZ or TAR.GZ. A root `metadata.csv` is picked up
+  automatically. It joins on the relative `path` (e.g. `science/paper.md`);
+  `label`, `title`, `split` and other columns become document metadata.
+  Under **Text dataset metadata**, you can select a separate CSV to use
+  instead, or use category folder names for documents without labels.
+  The limits are 25 MB compressed, 120 MB expanded, 25,000 files and 2 MB per file.
+  CSV and JSON record datasets still work: set the text and ID columns
+  (`text` and `id` by default); remaining fields become metadata.
 - **Images:** ZIP of image files. An optional `manifest.csv` inside the ZIP can
   provide `id`, `path`, and metadata columns. Without it, relative filenames
   become IDs.

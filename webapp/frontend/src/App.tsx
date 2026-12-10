@@ -49,8 +49,10 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
 function fileKind(modality: string) {
   if (modality === 'image') return '.zip'
   if (modality === 'graph') return '.json'
-  return '.csv,.json'
+  return '.csv,.json,.txt,.md,.tex,.zip,.tgz,.tar.gz'
 }
+
+type TextFolder = { name: string; documents: { file: File; path: string }[] }
 
 function conventionalLabelColumn(columns: string[]) {
   const normalized = (column: string) => column.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -121,6 +123,10 @@ function App() {
   const [textColumn, setTextColumn] = useState(initialSession.textColumn)
   const [idColumn, setIdColumn] = useState(initialSession.idColumn)
   const [upload, setUpload] = useState<File | null>(null)
+  const [textFolder, setTextFolder] = useState<TextFolder | null>(null)
+  const [textMetadata, setTextMetadata] = useState<File | null>(null)
+  const [folderLabels, setFolderLabels] = useState(false)
+  const [importNotice, setImportNotice] = useState('')
   const [layoutUpload, setLayoutUpload] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [fitting, setFitting] = useState(false)
@@ -426,18 +432,49 @@ function App() {
     return () => window.clearInterval(timer)
   }, [preprocess?.id, preprocess?.status])
 
+  const pickTextFolder = (files: FileList) => {
+    const name = files[0]?.webkitRelativePath.split('/')[0]
+    if (!name) return
+    const documents = Array.from(files).flatMap(file => {
+      const path = file.webkitRelativePath.split('/').slice(1)
+      if (path.some(part => part.startsWith('.') || part === '__MACOSX')) return []
+      const relative = path.join('/')
+      return relative === 'metadata.csv' || /\.(txt|md|tex)$/i.test(relative) ? [{ file, path: relative }] : []
+    })
+    if (!documents.some(({ path }) => path !== 'metadata.csv')) { setError('No .txt, .md or .tex documents were found in that folder.'); return }
+    if (documents.length > 25000 || documents.reduce((sum, { file }) => sum + file.size, 0) > 120 * 1024 ** 2) {
+      setError('Choose a folder with at most 25,000 files and 120 MB of text.'); return
+    }
+    setUpload(null); setTextFolder({ name, documents }); setTextMetadata(null); setError(''); setImportNotice('')
+  }
+
   const uploadDataset = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!upload) return
-    setError(''); setUploading(true)
+    if (!upload && !textFolder) return
+    setError(''); setImportNotice(''); setUploading(true)
     try {
-      const body = new FormData(); body.append('modality', modality); body.append('file', upload)
-      body.append('text_column', textColumn); body.append('id_column', idColumn)
-      const created = await api<Dataset>('/api/datasets', { method: 'POST', body })
+      const body = new FormData()
+      if (textFolder) {
+        body.append('name', textFolder.name)
+        for (const { file, path } of textFolder.documents) body.append('files', file, path)
+      } else if (upload) {
+        body.append('modality', modality); body.append('file', upload)
+        body.append('text_column', textColumn); body.append('id_column', idColumn)
+      }
+      if (modality === 'text') {
+        body.append('folder_labels', String(folderLabels))
+        if (textMetadata) body.append('metadata', textMetadata)
+      }
+      const created = await api<Dataset & { warnings?: string[]; warning_count?: number }>(
+        textFolder ? '/api/datasets/text-folder' : '/api/datasets', { method: 'POST', body })
       const next = await api<Dataset[]>('/api/datasets')
       const labelColumn = conventionalLabelColumn(created.metadata_columns)
-      setDatasets(next); setDatasetId(created.id); setRunId(''); setRuns([]); setViewBounds(null); setPreprocess(null); setSelectedId(''); setSelectedPoint(null); setUpload(null)
+      setDatasets(next); setDatasetId(created.id); setRunId(''); setRuns([]); setViewBounds(null); setPreprocess(null); setSelectedId(''); setSelectedPoint(null); setUpload(null); setTextFolder(null); setTextMetadata(null)
       setColorColumn(labelColumn); setTargetColumn(labelColumn)
+      if (created.warnings?.length) {
+        const extra = (created.warning_count ?? 0) - created.warnings.length
+        setImportNotice([ ...created.warnings, extra > 0 ? `Plus ${extra} more import warnings.` : '' ].filter(Boolean).join(' · '))
+      }
     } catch (e) { setError((e as Error).message) } finally { setUploading(false) }
   }
 
@@ -755,7 +792,8 @@ function App() {
   const imageUsesPixels = dataset?.modality === 'image' && (vectorizer.method === 'none' || vectorizer.method === 'pixels' || (!vectorizer.method && dataset.name.toLowerCase().includes('mnist')))
   const ready = run?.status === 'succeeded'
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
-  const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'CSV or JSON' : 'Graph JSON'
+  const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
+  const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'Text documents, ZIP/TGZ, CSV or JSON' : 'Graph JSON'
   const prepActive = !!preprocess && runningStatus(preprocess.status)
   const fitUsesCurrentFeatures = ready && featuresReady && run?.settings.preprocess_id === preprocess?.id
   const fitWasTuned = !!run?.settings.tuning
@@ -878,7 +916,7 @@ function App() {
     {startMode === 'pipeline' && <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake">
       <StudioHeading icon="database">Dataset</StudioHeading>
       <div className="dataset-fields">
-        <label className="field"><span>Data type</span><select value={modality} onChange={(e) => { setModality(e.target.value as typeof modality); setDatasetId(''); setUpload(null); setViewBounds(null); setVectorizer({}); setPreprocess(null); setRunId(''); setRuns([]); setSelectedId(''); setSelectedPoint(null) }} aria-label="Data type"><option value="image">Images</option><option value="text">Text</option><option value="graph">Graphs</option></select></label>
+        <label className="field"><span>Data type</span><select value={modality} onChange={(e) => { setModality(e.target.value as typeof modality); setDatasetId(''); setUpload(null); setTextFolder(null); setTextMetadata(null); setImportNotice(''); setViewBounds(null); setVectorizer({}); setPreprocess(null); setRunId(''); setRuns([]); setSelectedId(''); setSelectedPoint(null) }} aria-label="Data type"><option value="image">Images</option><option value="text">Text</option><option value="graph">Graphs</option></select></label>
       <label className="field" htmlFor="dataset-select"><span>Saved dataset</span><select id="dataset-select" value={datasetId} onChange={(e) => { const selectedDataset = datasets.find((item) => item.id === e.target.value); const labelColumn = conventionalLabelColumn(selectedDataset?.metadata_columns || []); setDatasetId(e.target.value); if (selectedDataset) setModality(selectedDataset.modality); setRuns([]); setRunId(''); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); setTargetColumn(labelColumn); setColorColumn(labelColumn); setVectorizer(selectedDataset?.modality === 'image' ? { method: 'none' } : {}); setPreprocess(null) }}><option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</select></label>
       {dataset && <p className="dataset-loaded intake-hint" role="status"><strong>{dataset.item_count.toLocaleString()} {dataset.item_count === 1 ? dataUnit.slice(0, -1) : dataUnit} loaded</strong></p>}
       {dataset && runs.length > 0 && <details className="settings-disclosure previous-settings"><summary>Reuse settings from a previous run</summary><label className="field" htmlFor="run-select"><span>Previous run</span><select id="run-select" value={runId} onChange={(e) => { const selectedRun = runs.find((item) => item.id === e.target.value); setRunId(e.target.value); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null); void restoreRunConfiguration(selectedRun) }}><option value="">Choose a run</option>{runs.map((item) => <option key={item.id} value={item.id}>{runName(item)} · {item.status}</option>)}</select></label></details>}
@@ -886,14 +924,24 @@ function App() {
       <form className="dataset-upload" onSubmit={uploadDataset}>
         <h3>Import a new dataset</h3>
         <p className="intake-hint">{fileFormat}</p>
-        {modality === 'text' && <details className="settings-disclosure">
+        {modality === 'text' && !textCorpus && <details className="settings-disclosure">
           <summary>Text and ID columns</summary>
           <div className="text-upload-fields">
             <label className="field"><span>Text column</span><input value={textColumn} onChange={(e) => setTextColumn(e.target.value)} placeholder="text" /></label>
             <label className="field"><span>ID column (optional)</span><input value={idColumn} onChange={(e) => setIdColumn(e.target.value)} placeholder="id" /></label>
           </div>
         </details>}
-        <FileIntake file={upload} accept={fileKind(modality)} fileLabel={fileFormat} onChange={setUpload} pending={uploading} action="Import dataset" />
+        {textCorpus && <details className="settings-disclosure">
+          <summary>Text dataset metadata</summary>
+          <p className="intake-hint">A root <code>metadata.csv</code> is detected automatically. Use a <code>path</code> column relative to the dataset root, plus <code>label</code>, <code>title</code>, <code>split</code> or other fields.</p>
+          <label className="field"><span>Separate metadata CSV (optional)</span><input aria-label="Separate metadata CSV" type="file" accept=".csv,text/csv" disabled={uploading} onChange={event => { setTextMetadata(event.currentTarget.files?.[0] ?? null); event.currentTarget.value = '' }} /></label>
+          {textMetadata && <p className="intake-hint">Using {textMetadata.name} instead of any bundled CSV. <button type="button" disabled={uploading} onClick={() => setTextMetadata(null)}>Clear</button></p>}
+          <label className="text-folder-labels"><input type="checkbox" checked={folderLabels} disabled={uploading} onChange={event => setFolderLabels(event.target.checked)} /> <span>Use category folders for missing labels</span></label>
+        </details>}
+        <FileIntake file={upload} accept={fileKind(modality)} fileLabel={fileFormat}
+          onChange={file => { setUpload(file); setTextFolder(null); setTextMetadata(null); setImportNotice('') }}
+          folderName={textFolder?.name} onFolder={modality === 'text' ? pickTextFolder : undefined} pending={uploading} action="Import dataset" />
+        {importNotice && <p role="status" className="intake-hint">{importNotice}</p>}
       </form>
     </section>}
 
@@ -1112,16 +1160,20 @@ function StudioHeading({ icon, children, id }: { icon: keyof typeof STUDIO_ICONS
   return <h2 className="studio-section-heading" id={id}><StudioIcon name={icon} />{children}</h2>
 }
 
-function FileIntake({ file, accept, fileLabel, onChange, pending, action, onImport }: { file: File | null; accept: string; fileLabel: string; onChange: (file: File) => void; pending: boolean; action: string; onImport?: () => void }) {
+function FileIntake({ file, accept, fileLabel, onChange, pending, action, onImport, folderName, onFolder }: { file: File | null; accept: string; fileLabel: string; onChange: (file: File) => void; pending: boolean; action: string; onImport?: () => void; folderName?: string; onFolder?: (files: FileList) => void }) {
   return <div className="file-intake">
-    {file && <div className="selected-file" role="status"><StudioIcon name="file" /><span>{file.name}</span></div>}
+    {(file || folderName) && <div className="selected-file" role="status"><StudioIcon name={folderName ? "folder" : "file"} /><span>{folderName ?? file?.name}</span></div>}
     <div className="file-intake-actions">
       <label className="file-button"><StudioIcon name="folder" />{file ? 'Replace file' : 'Choose file'}<input type="file" aria-label={`${file ? 'Replace' : 'Choose'} ${fileLabel} file`} accept={accept} disabled={pending} onChange={(event) => {
         const selected = event.currentTarget.files?.[0]
         if (selected) onChange(selected)
         event.currentTarget.value = ''
       }} /></label>
-      <button type={onImport ? 'button' : 'submit'} className="secondary-button" disabled={!file || pending} onClick={onImport}><StudioIcon name="upload" />{pending ? 'Importing…' : action}</button>
+      {onFolder && <label className="file-button"><StudioIcon name="folder" />{folderName ? 'Replace folder' : 'Choose folder'}<input type="file" aria-label="Choose text dataset folder" {...{ webkitdirectory: '' }} disabled={pending} onChange={event => {
+        if (event.currentTarget.files?.length) onFolder(event.currentTarget.files)
+        event.currentTarget.value = ''
+      }} /></label>}
+      <button type={onImport ? 'button' : 'submit'} className="secondary-button" disabled={(!file && !folderName) || pending} onClick={onImport}><StudioIcon name="upload" />{pending ? 'Importing…' : action}</button>
     </div>
   </div>
 }
