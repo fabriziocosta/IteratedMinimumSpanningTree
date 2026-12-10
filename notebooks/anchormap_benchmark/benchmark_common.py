@@ -18,6 +18,14 @@ from scipy.spatial.distance import pdist
 from scipy.stats import spearmanr
 from sklearn.manifold import trustworthiness
 from threadpoolctl import threadpool_limits
+if __package__:
+    from . import anchormap_inputs as catalog
+else:
+    import anchormap_inputs as catalog
+
+select_datasets = catalog.select
+result_suffix = catalog.result_suffix
+point_cap = catalog.point_cap
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -41,7 +49,9 @@ def versions():
 def load_dataset(name, max_points=None, seed=0):
     """Return one fixed input representation; optional subsampling is seed-controlled."""
     from sklearn.datasets import fetch_20newsgroups, load_digits, make_swiss_roll
-    if name == "digits":
+    if name.startswith(catalog.PREFIX):
+        X, y = catalog.load(name.removeprefix(catalog.PREFIX))
+    elif name == "digits":
         data = load_digits()
         X, y = data.data, data.target
     elif name in {"mnist", "fmnist"}:

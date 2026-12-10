@@ -49,6 +49,62 @@ separate `compare` and `stress` modes. Start with one dataset before running the
 whole suite; dense rank evaluations at 10,000 points and long scaling runs
 are not lightweight. Leave the machine idle for timing runs.
 
+## The published 71-input suite
+
+[The pinned catalog](anchormap_catalog.json) follows AnchorMap’s
+[published split definitions](https://github.com/jacobgil/anchormap/blob/4725aecff17bbcf840d619be8c2b2646c9a4ffe8/bench/landing_tables.py):
+32 development, 32 validation, and seven test inputs. The eight notebooks share
+this selector. Leave it unset to keep the original smoke/four-dataset defaults.
+
+From the benchmark folder in Jupyter, set these in a new cell **before** setup,
+then run the notebook:
+
+```python
+import os
+os.environ["IMSTE_BENCH_DATASETS"] = "digits,dilbert"  # or development, validation, test, all, ready
+os.environ["IMSTE_BENCH_MAX_POINTS"] = "6000"          # optional matched fit cap
+```
+
+Remove the cap for full input sizes where the notebook’s own profile allows it.
+`all` and named splits require every selected dataset; `ready` uses only
+what exists locally and is not a complete benchmark. In notebook 05 an explicit
+selection replaces the timing profile’s built-in workloads; choose `compare`
+for all six methods and leave the machine idle. Notebook 07 writes one figure
+pair per selected dataset. Notebook 08 keeps its own landmark/seed settings.
+
+The default store is `data/anchormap_71/prepared/<upstream-id>.npz`, with numeric
+`X` and optional integer `y`; set `IMSTE_ANCHORMAP_DATA` to use another store.
+To recover downloadable inputs and create their provenance manifest:
+
+```sh
+git clone https://github.com/jacobgil/anchormap /path/to/anchormap
+git -C /path/to/anchormap checkout 4725aecff17bbcf840d619be8c2b2646c9a4ffe8
+~/.venvs/imste-benchmark/bin/python notebooks/anchormap_benchmark/prepare_anchor_datasets.py \
+  --upstream /path/to/anchormap
+```
+
+The preparer resumes from numeric files and records failures or inputs that
+require regeneration in `data/anchormap_71/status.json`. Exact precomputed
+features not publicly distributed are not silently replaced.
+
+For the full campaign, run each notebook on each available input and checkpoint
+the output and coverage, then rerun the same command to pick up newly prepared
+inputs. This explicitly uses full dataset sizes and collects duration and peak
+RSS, so use an idle machine and expect the full campaign to take substantially
+longer than the four-dataset pilot.
+
+```sh
+~/.venvs/imste-benchmark/bin/python notebooks/anchormap_benchmark/run_published.py \
+  --run-dir notebooks/anchormap_benchmark/results/published-71
+```
+
+Only prepared, non-pickle files are read. Published inputs are prefixed
+`anchor__` in outputs so they cannot be confused with the older IMSTE pilot
+representations of similarly named datasets. Some upstream labels are spatial
+colour bins rather than class ground truth; those are not scored as classes.
+Even with all 71 inputs, the notebooks use our scoring and CPU protocol, not
+a bit-for-bit reproduction of AnchorMap’s GPU benchmark.
+
 ## Inputs and interpretation
 
 - **MNIST:** repository cache `data/mnist/cache/mnist_784_v1.npz`, 70k raw-pixel rows scaled to [0,1].
