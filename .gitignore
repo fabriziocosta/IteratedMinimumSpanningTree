@@ -18,11 +18,8 @@ venv/
 # macOS metadata
 .DS_Store
 
-# Downloaded datasets and large generated artifacts
-/data/*
-!/data/arxiv/
-/data/arxiv/*
-!/data/arxiv/prepare_dataset.ipynb
+# Local data (including compatibility aliases)
+/data
 *.npy
 *.npz
 *.parquet
@@ -32,11 +29,6 @@ venv/
 *.h5ad
 *.pt
 *.pth
-
-# Twitter snapshot and generated caches stay local; keep the dataset directory in git.
-!/data/twitter/
-/data/twitter/*
-!/data/twitter/.gitkeep
 
 # Local research study assets; keep paper/ outside version control.
 /paper/

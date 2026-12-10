@@ -13,9 +13,7 @@ python -m pip install "imste[tuning]"
 ```
 
 The complete MNIST workflow, including live trial results, is in
-[`notebooks/tune_mnist.ipynb`](../notebooks/tune_mnist.ipynb). Its reusable
-loading and display helpers are in
-[`notebooks/src/digits_sweep.py`](../notebooks/src/digits_sweep.py).
+the tuning examples below.
 
 ## Plan for the compute cost
 

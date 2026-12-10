@@ -33,7 +33,6 @@ Choose a path
 * **Outlier ranking:** :doc:`outlier-detection`
 * **New rows after fitting:** :doc:`inductive-guide`
 * **Text, images, or graph inputs:** :doc:`preprocessing-guide`
-* **Twitter archive batches and regression layout:** :doc:`twitter-dataset`
 * **A supplied sparse distance graph:** see :doc:`api`
 * **Faster initial layouts:** :doc:`multilevel-initialization`
 * **Parameter search and visualization:** :doc:`tuning-guide` and
@@ -58,7 +57,6 @@ default, exact Prim is available, and CPU optimization works without PyTorch.
    :caption: Guides
 
    preprocessing-guide
-   twitter-dataset
    multilevel-initialization
    tuning-guide
    visualization-guide

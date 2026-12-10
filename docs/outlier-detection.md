@@ -62,5 +62,5 @@ indices refer to the input row order. The embedding and LOF scores describe the
 first evaluated dimension.
 
 The result also includes `result.embedding` and the fitted IMSTE
-`result.estimator`. See the [MNIST outlier notebook](../notebooks/mnist_outlier_detection.ipynb)
+`result.estimator`. See the [synthetic outlier notebook](../notebooks/03_outlier_detection.ipynb)
 for a balanced sample and a 10×10 image grid of the 100 highest-scoring rows.

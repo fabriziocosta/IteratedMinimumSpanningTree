@@ -88,4 +88,4 @@ and does not run an attached preprocessor. For tuning, vectorize the inputs
 separately and call `tune()` on a mapper without an attached preprocessor.
 
 For complete text, image, graph, and custom-transformer examples, see
-[`notebooks/preprocessing_demo.ipynb`](../notebooks/preprocessing_demo.ipynb).
+the modality examples on this page.
