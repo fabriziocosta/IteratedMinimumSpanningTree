@@ -85,8 +85,11 @@ again. Files selected but not yet imported need to be chosen again.
 1. Under **Dataset**, select **Text**, **Images** or **Graphs**, then select a
    dataset of that type or import one.
 2. Under **Embedding**, choose an existing input embedding to reuse its features
-   or **Generate new input embedding** to configure the text model, image
-   representation or graph kernel. Choosing a **saved 2D map** instead opens its
+   or **Generate new input embedding** to configure the text method, image
+   representation or graph kernel. Text supports **EmbeddingGemma 2** and
+   **TF-IDF**. TF-IDF runs locally without a model download and saves sparse
+   word and word-pair features. For large TF-IDF corpora, selecting
+   `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
    When opening an earlier map, **Reuse this map’s fit settings** restores

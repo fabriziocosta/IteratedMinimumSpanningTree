@@ -279,7 +279,22 @@ def _vectorize_dataset(
     image_method = vectorizer_options.pop("method", "embeddinggemma") if dataset["modality"] == "image" else None
     raw_inputs = _raw_inputs(dataset, items)
     report_progress(0.01)
-    if dataset["modality"] == "image" and image_method in {"none", "pixels"}:
+    if dataset["modality"] == "text" and vectorizer_options.pop("method", "embeddinggemma") == "tfidf":
+        from sklearn.feature_extraction.text import TfidfVectorizer
+
+        vectorizer = TfidfVectorizer(
+            ngram_range=(1, vectorizer_options.get("ngram_max", 2)),
+            max_features=vectorizer_options.get("max_features", 60_000),
+            sublinear_tf=True, dtype=np.float32,
+        )
+        try:
+            features = vectorizer.fit_transform(raw_inputs)
+        except ValueError as exc:
+            if "empty vocabulary" in str(exc):
+                raise ValueError("TF-IDF found no usable words. Include documents with words of at least two characters.") from exc
+            raise
+        report_progress(0.96)
+    elif dataset["modality"] == "image" and image_method in {"none", "pixels"}:
         pixel_size = int(vectorizer_options.pop("pixel_size", 28))
         pixel_color = str(vectorizer_options.pop("pixel_color", "grayscale"))
         def report_pixels(done: int, total: int) -> None:
@@ -380,42 +395,12 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         else:
             store.update_run(run_id, status="running", stage="vectorizing", progress=0.01, error=None)
             _operation_checkpoint(run_id, control, "vectorizing", 0.01)
-            vectorizer_options = dict(settings.get("vectorizer", {}))
-            image_method = vectorizer_options.pop("method", "embeddinggemma") if dataset["modality"] == "image" else None
-            raw_inputs = _raw_inputs(dataset, items)
-            if dataset["modality"] == "image" and image_method in {"none", "pixels"}:
-                pixel_size = int(vectorizer_options.pop("pixel_size", 28))
-                pixel_color = str(vectorizer_options.pop("pixel_color", "grayscale"))
-                def report_pixels(done: int, total: int) -> None:
-                    progress = 0.01 + 0.09 * done / max(total, 1)
-                    _operation_checkpoint(run_id, control, "vectorizing", progress)
-                    store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
+            def report_vectorizing(fraction: float) -> None:
+                progress = max(0.01, 0.1 * fraction)
+                _operation_checkpoint(run_id, control, "vectorizing", progress)
+                store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
 
-                features = _raw_image_pixels(
-                    raw_inputs,
-                    pixel_size,
-                    pixel_color,
-                    report_pixels,
-                )
-            elif dataset["modality"] in {"text", "image"}:
-                preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
-                preprocessor.fit(raw_inputs)
-                batch_size = int(vectorizer_options.get("batch_size", 32))
-                feature_batches = []
-                for start in range(0, len(raw_inputs), batch_size):
-                    _operation_checkpoint(run_id, control, "vectorizing", 0.01 + 0.09 * start / max(len(raw_inputs), 1))
-                    batch = preprocessor.transform(raw_inputs[start:start + batch_size])
-                    feature_batches.append(np.asarray(batch, dtype=np.float32))
-                    done = min(start + batch_size, len(raw_inputs))
-                    progress = 0.01 + 0.09 * done / max(len(raw_inputs), 1)
-                    store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
-            else:
-                preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
-                _operation_checkpoint(run_id, control, "vectorizing", 0.01)
-                features = fit_transform_input(preprocessor, raw_inputs)
-                _operation_checkpoint(run_id, control, "vectorizing", 0.1)
-            if dataset["modality"] in {"text", "image"} and image_method not in {"none", "pixels"}:
-                features = np.concatenate(feature_batches, axis=0)
+            features = _vectorize_dataset(dataset, items, settings.get("vectorizer", {}), report_vectorizing)
             feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
             _save_matrix(work_dir / "features", features)
             store.update_run(run_id, status="running", stage="optimizing", progress=0.1, feature_path=str(feature_path))
@@ -801,7 +786,17 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
     if not isinstance(value, dict):
         raise HTTPException(400, "Vectorizer settings must be an object.")
     if dataset["modality"] == "text":
-        allowed = {"model_name", "batch_size", "device", "max_seq_length"}
+        method = value.get("method", "embeddinggemma")
+        if method not in ("embeddinggemma", "tfidf"):
+            raise HTTPException(400, "Text method must be 'embeddinggemma' or 'tfidf'.")
+        if method == "tfidf":
+            allowed = {"method", "ngram_max", "max_features"}
+            for key, default, low, high in (("ngram_max", 2, 1, 2), ("max_features", 60_000, 1, 200_000)):
+                option = value.get(key, default)
+                if type(option) is not int or not low <= option <= high:
+                    raise HTTPException(400, f"TF-IDF {key} must be an integer from {low} to {high}.")
+        else:
+            allowed = {"method", "model_name", "batch_size", "device", "max_seq_length"}
     elif dataset["modality"] == "image":
         allowed = {"method", "pixel_size", "pixel_color", "model_name", "batch_size", "device"}
         if value.get("method") not in {None, "none", "pixels", "embeddinggemma"}:

@@ -504,7 +504,9 @@ function App() {
       ? { radius: 2, distance: 3, nbits: 12, parallel: false, ...vectorizer }
       : dataset.modality === 'image'
         ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
-        : { model_name: 'google/embeddinggemma-2', batch_size: 32, device: 'auto', ...vectorizer }
+        : vectorizer.method === 'tfidf'
+          ? { method: 'tfidf', ngram_max: Number(vectorizer.ngram_max ?? 2), max_features: Number(vectorizer.max_features ?? 60000) }
+          : { model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto', ...(vectorizer.max_seq_length != null ? { max_seq_length: vectorizer.max_seq_length } : {}) }
   }
   const featuresReady = !!dataset && preprocess?.dataset_id === dataset.id && preprocess.status === 'succeeded'
   const startPreprocess = async () => {
@@ -795,7 +797,9 @@ function App() {
     const description = modality === 'graph' ? `Graph kernel · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · ${settings.nbits ?? 12} bits`
       : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
         ? `Pixels · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
-        : String(settings.model_name || 'google/embeddinggemma-2')
+        : settings.method === 'tfidf'
+          ? `TF-IDF · ${settings.ngram_max === 1 ? 'words' : 'words + pairs'} · up to ${Number(settings.max_features ?? 60000).toLocaleString()} terms`
+          : String(settings.model_name || 'google/embeddinggemma-2')
     return `${description} · ${new Date(entry.created_at).toLocaleString()}`
   }
   const invalidateWorkflow = () => {
@@ -954,19 +958,34 @@ function App() {
           : featuresReady && preprocess ? <p className="intake-hint">Input embedding ready. IMSTE will use these features without regenerating them.</p>
           : <fieldset disabled={workflowBusy || restoringPipelineConfiguration} className="embedding-generator">
       <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : 'Graph representation'}</legend>
-      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? 'Use a text model to turn documents into vectors.' : 'Use a graph kernel to compare nodes and connections.'}</p>
+      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? vectorizer.method === 'tfidf' ? 'Compare documents by the terms they share. No model download is needed.' : 'Use a text model to turn documents into vectors.' : 'Use a graph kernel to compare nodes and connections.'}</p>
       {modality === 'image' && <div className="pipeline-preprocess-fields primary-preprocess">
         <label className="field"><span>Image representation</span><select value={imageUsesPixels ? 'none' : 'embeddinggemma'} onChange={(event) => {
           const method = event.target.value
           setVectorizer((current) => ({ ...current, method }))
         }}><option value="none">Pixels</option><option value="embeddinggemma">Embedding model</option></select></label>
       </div>}
+      {modality === 'text' && <div className="pipeline-preprocess-fields primary-preprocess">
+        <label className="field"><span>Text method</span><select value={vectorizer.method === 'tfidf' ? 'tfidf' : 'embeddinggemma'} onChange={(event) => {
+          const method = event.target.value
+          setVectorizer((current) => ({ ...current, method }))
+        }}><option value="embeddinggemma">EmbeddingGemma 2</option><option value="tfidf">TF-IDF</option></select></label>
+      </div>}
       <details className="settings-disclosure advanced-preprocess" open={modality !== 'image' || undefined}>
-        <summary>{modality === 'graph' ? 'Graph kernel settings' : imageUsesPixels ? 'Pixel settings' : 'Model and input settings'}</summary>
+        <summary>{modality === 'graph' ? 'Graph kernel settings' : imageUsesPixels ? 'Pixel settings' : vectorizer.method === 'tfidf' ? 'TF-IDF settings' : 'Model and input settings'}</summary>
         <div className="pipeline-preprocess-fields">
         {modality === 'image' ? <>
           {(imageUsesPixels || !vectorizer.method) && <><Field label="Pixel canvas (px)" value={vectorizer.pixel_size ?? 28} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_size: value })) }} kind="choice" choices={['28', '56']} /><Field label="Pixel channels" value={vectorizer.pixel_color ?? 'grayscale'} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_color: value })) }} kind="choice" choices={['grayscale', 'rgb']} /></>}
           {vectorizer.method === 'embeddinggemma' && <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /></>}
+        </> : modality === 'text' && vectorizer.method === 'tfidf' ? <>
+          <label className="field"><span>Terms</span><select value={String(vectorizer.ngram_max ?? 2)} onChange={(event) => {
+            const ngram_max = Number(event.target.value)
+            setVectorizer((current) => ({ ...current, ngram_max }))
+          }}><option value="1">Single words</option><option value="2">Words + pairs</option></select></label>
+          <label className="field"><span>Max terms</span><input type="number" min={1} max={200000} step={1} value={String(vectorizer.max_features ?? 60000)} onChange={(event) => {
+            const max_features = event.target.value
+            setVectorizer((current) => ({ ...current, max_features }))
+          }} /></label>
         </> : modality === 'text' ? <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /><Field label="Max tokens" value={vectorizer.max_seq_length ?? 2048} onChange={(value) => { setVectorizer((v) => ({ ...v, max_seq_length: value })) }} kind="number" /></> : <><Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => { setVectorizer((v) => ({ ...v, radius: value })) }} kind="number" /><Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => { setVectorizer((v) => ({ ...v, distance: value })) }} kind="number" /><Field label="Bits" value={vectorizer.nbits ?? 12} onChange={(value) => { setVectorizer((v) => ({ ...v, nbits: value })) }} kind="number" /><Field label="Parallel" value={vectorizer.parallel ?? false} onChange={(value) => { setVectorizer((v) => ({ ...v, parallel: value })) }} kind="boolean" /></>}
       </div>
       </details>
@@ -988,6 +1007,7 @@ function App() {
         }}>Reuse this map’s fit settings</button>}
       </> : dataset ? <>
       <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
+      {featuresReady && preprocess?.settings.method === 'tfidf' && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
       <div className="settings-content">
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure advanced-fit">
