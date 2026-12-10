@@ -115,6 +115,12 @@ embedding = mapper.fit_transform(X)
 plt.scatter(embedding[:, 0], embedding[:, 1], c=digits.target, cmap="tab10", s=10)
 ```
 
+### Benchmark embedding quality
+
+The [IMSTE vs. AnchorMap benchmark notebooks](notebooks/anchormap_benchmark)
+cover local and global fidelity, class structure, ablations, CPU speed and
+memory, supplementary metrics, and visual checks. They default to small runs.
+
 ### Detect outliers in an IMSTE embedding
 
 `mapper.outliers()` uses the estimator's configured embedding dimension,
