@@ -811,7 +811,9 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
         if value.get("method") not in {None, "none", "pixels", "embeddinggemma"}:
             raise HTTPException(400, "Image method must be 'embeddinggemma' or 'none'.")
     else:
-        allowed = {"radius", "distance", "nbits", "parallel"}
+        if value.get("method", "nsppk") != "nsppk":
+            raise HTTPException(400, "Graph embedding method must be 'nsppk'.")
+        allowed = {"method", "radius", "distance", "nbits", "parallel"}
     unknown = set(value) - allowed
     if unknown:
         raise HTTPException(400, f"Unknown vectorizer settings: {sorted(unknown)}")
@@ -819,7 +821,11 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
         limit = value["max_seq_length"]
         if isinstance(limit, bool) or not isinstance(limit, int) or not 32 <= limit <= 8192:
             raise HTTPException(400, "Text max sequence length must be an integer from 32 to 8192.")
-    return dict(value)
+    result = dict(value)
+    if dataset["modality"] == "graph":
+        # NSPPK was the implicit graph embedder. Keep the same settings/cache key.
+        result.pop("method", None)
+    return result
 
 
 @app.get("/api/datasets/{dataset_id}/preprocesses")

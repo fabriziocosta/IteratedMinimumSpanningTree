@@ -514,7 +514,8 @@ function App() {
     const defaultImageMethod = 'none'
     const imageMethod = String(vectorizer.method || defaultImageMethod)
     return dataset.modality === 'graph'
-      ? { radius: 2, distance: 3, nbits: 12, parallel: false, ...vectorizer }
+      ? { method: 'nsppk', radius: vectorizer.radius ?? 2, distance: vectorizer.distance ?? 3,
+          nbits: vectorizer.nbits ?? 12, parallel: vectorizer.parallel ?? false }
       : dataset.modality === 'image'
         ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
         : vectorizer.method === 'tfidf'
@@ -830,7 +831,7 @@ function App() {
   const workflowBusy = busy || fitting || prepActive || preprocessing || uploading
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
-    const description = modality === 'graph' ? `Graph kernel · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · ${settings.nbits ?? 12} bits`
+    const description = modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · ${settings.nbits ?? 12} bits`
       : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
         ? `Pixels · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
         : settings.method === 'tfidf'
@@ -993,8 +994,8 @@ function App() {
         {showingSavedMap ? <p className="intake-hint">Viewing saved coordinates. No feature generation or IMSTE fit is needed.</p>
           : featuresReady && preprocess ? <p className="intake-hint">Input embedding ready. IMSTE will use these features without regenerating them.</p>
           : <fieldset disabled={workflowBusy || restoringPipelineConfiguration} className="embedding-generator">
-      <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : 'Graph representation'}</legend>
-      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? vectorizer.method === 'tfidf' ? 'Compare documents by the terms they share. No model download is needed.' : 'Use a text model to turn documents into vectors.' : 'Use a graph kernel to compare nodes and connections.'}</p>
+      <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : 'Graph embedding'}</legend>
+      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? vectorizer.method === 'tfidf' ? 'Compare documents by the terms they share. No model download is needed.' : 'Use a text model to turn documents into vectors.' : 'NSPPK turns graph neighborhoods into features for IMSTE.'}</p>
       {modality === 'image' && <div className="pipeline-preprocess-fields primary-preprocess">
         <label className="field"><span>Image representation</span><select value={imageUsesPixels ? 'none' : 'embeddinggemma'} onChange={(event) => {
           const method = event.target.value
@@ -1007,8 +1008,11 @@ function App() {
           setVectorizer((current) => ({ ...current, method }))
         }}><option value="embeddinggemma">EmbeddingGemma 2</option><option value="tfidf">TF-IDF</option></select></label>
       </div>}
+      {modality === 'graph' && <div className="pipeline-preprocess-fields primary-preprocess">
+        <label className="field"><span>Graph method</span><select defaultValue="nsppk"><option value="nsppk">NSPPK</option></select></label>
+      </div>}
       <details className="settings-disclosure advanced-preprocess" open={modality !== 'image' || undefined}>
-        <summary>{modality === 'graph' ? 'Graph kernel settings' : imageUsesPixels ? 'Pixel settings' : vectorizer.method === 'tfidf' ? 'TF-IDF settings' : 'Model and input settings'}</summary>
+        <summary>{modality === 'graph' ? 'NSPPK settings' : imageUsesPixels ? 'Pixel settings' : vectorizer.method === 'tfidf' ? 'TF-IDF settings' : 'Model and input settings'}</summary>
         <div className="pipeline-preprocess-fields">
         {modality === 'image' ? <>
           {(imageUsesPixels || !vectorizer.method) && <><Field label="Pixel canvas (px)" value={vectorizer.pixel_size ?? 28} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_size: value })) }} kind="choice" choices={['28', '56']} /><Field label="Pixel channels" value={vectorizer.pixel_color ?? 'grayscale'} onChange={(value) => { setVectorizer((v) => ({ ...v, pixel_color: value })) }} kind="choice" choices={['grayscale', 'rgb']} /></>}

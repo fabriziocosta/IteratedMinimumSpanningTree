@@ -27,7 +27,7 @@ to suppress automatic browser opening.
 Then open <http://localhost:8000>. Dataset files, vectorized features, run
 coordinates, and SQLite metadata are stored in `webapp/workspace/` on the host.
 The default text and image preset downloads `google/embeddinggemma-2` the first
-time it runs. Graph vectorization uses NSPPK.
+time it runs. For graphs, choose **NSPPK** under **Graph method**.
 
 The neighborhood grid fetches source previews by item ID and renders each cell
 as an image, text excerpt, or mini graph. Preview data and graph layouts are
@@ -89,7 +89,7 @@ again. Files selected but not yet imported need to be chosen again.
    dataset of that type or import one.
 2. Under **Embedding**, choose an existing input embedding to reuse its features
    or **Generate new input embedding** to configure the text method, image
-   representation or graph kernel. Text supports **EmbeddingGemma 2** and
+   representation or **NSPPK** graph embedding. Text supports **EmbeddingGemma 2** and
    **TF-IDF**. TF-IDF runs locally without a model download. New TF-IDF
    embeddings use centered PCA with up to 50 dimensions by default. Change
    **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Previously
