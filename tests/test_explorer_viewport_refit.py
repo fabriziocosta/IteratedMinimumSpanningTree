@@ -50,6 +50,33 @@ class ViewportRefitTests(unittest.TestCase):
                 self.assertEqual(main.view_points(source["id"], limit=100)["visible_count"], 8)
                 np.testing.assert_array_equal(np.load(cp), coords)
 
+                # A first-level map saved in v1.0.34 has no lineage fields.
+                legacy = s.run(refit["id"])["settings"]
+                for key in ("source_rows", "depth", "root_run_id", "root_bounds"):
+                    legacy["viewport_refit"].pop(key)
+                s.update_run_settings(refit["id"], legacy)
+
+                narrow = {"xmin": -.1, "xmax": 1.1, "ymin": -.1, "ymax": .1}
+                parent = refit["id"]
+                for depth in (2, 3, 4):
+                    nested = main.refit_viewport(parent, {
+                        "bounds": narrow, "color_column": "label", "hidden_categories": ["hide"],
+                    }, BackgroundTasks())
+                    lineage = nested["settings"]["viewport_refit"]
+                    self.assertEqual(lineage["source_run_id"], parent)
+                    self.assertEqual(lineage["root_run_id"], source["id"])
+                    self.assertEqual(lineage["root_bounds"], bounds)
+                    self.assertEqual(lineage["rows"], [3, 4])
+                    self.assertEqual(lineage["source_rows"], [1, 2] if depth == 2 else [0, 1])
+                    self.assertEqual(lineage["depth"], depth)
+                    with patch.object(main, "IteratedMinimumSpanningTreeEmbedder") as estimator:
+                        estimator.return_value.fit_transform.return_value = np.array([[0., 0.], [1., 0.]])
+                        main._run_fit(nested["id"])
+                        np.testing.assert_array_equal(estimator.return_value.fit_transform.call_args.args[0], features[[3, 4]])
+                    self.assertEqual([p["id"] for p in main.view_points(nested["id"], limit=100)["points"]], ["3", "4"])
+                    parent = nested["id"]
+                np.testing.assert_array_equal(np.load(cp), coords)
+
     def test_rejects_empty_or_oversized_viewports_and_bad_ranges(self):
         xy = np.zeros((main.VIEWPORT_REFIT_LIMIT + 1, 2))
         with self.assertRaisesRegex(HTTPException, "Select between"):

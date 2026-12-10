@@ -649,8 +649,30 @@ main.explorer-shell { --header-offset: var(--header-height); }
 }
 
 
+.explorer-views .panel-heading .viewport-refit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
 .explorer-views .panel-heading .viewport-refit-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: 0 0 auto;
   padding: 6px 10px;
   white-space: nowrap;
+}
+
+
+.explorer-views .panel-heading .viewport-refit-action .studio-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 760px) {
+  .explorer-views .global-panel .panel-heading:has(.viewport-refit-actions) {
+    flex-wrap: wrap;
+    padding-block: 7px;
+  }
 }

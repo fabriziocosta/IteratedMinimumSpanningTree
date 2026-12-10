@@ -15,7 +15,7 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { viewport_refit?: { source_run_id: string; bounds: Bounds; count: number }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number; word_count?: number; item_size?: number }
@@ -128,6 +128,8 @@ function App() {
   const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>(initialSession.rendererMode)
   const [refitStarting, setRefitStarting] = useState(false)
   const localRefit = run?.settings.viewport_refit
+  const globalRefitSource = localRefit?.root_run_id ?? localRefit?.source_run_id
+  const nestedRefit = !!localRefit && globalRefitSource !== localRefit.source_run_id
   const mapRenderer = localRefit ? 'plotly' : rendererMode
   const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
@@ -505,7 +507,7 @@ function App() {
   }
 
   const refitViewport = async () => {
-    if (!run || run.status !== 'succeeded' || !run.feature_path || localRefit || refitStarting) return
+    if (!run || run.status !== 'succeeded' || !run.feature_path || refitStarting) return
     // Read the axes that Plotly actually displays (zoom changes are debounced in React).
     const axes = (plotRef.current as (HTMLDivElement & { _fullLayout?: {
       xaxis?: {range?: number[]}; yaxis?: {range?: number[]}
@@ -1212,13 +1214,18 @@ function App() {
     <section className="panels explorer-views" aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel">
         <PanelHeading icon="scatter" title={localRefit ? `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
-          localRefit ? <button type="button" className="secondary-button viewport-refit-action"
-            disabled={!runs.some((entry) => entry.id === localRefit.source_run_id)}
-            onClick={() => { setError(''); changeMap(localRefit.source_run_id, localRefit.bounds) }}>Back to global</button>
-          : ready ? <button type="button" className="secondary-button viewport-refit-action"
-            disabled={!run?.feature_path || !view || refitStarting}
-            title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
-            onClick={() => void refitViewport()}>{refitStarting ? 'Starting…' : 'Refit viewport'}</button> : undefined
+          (ready || localRefit) ? <div className="viewport-refit-actions">
+            {ready && <button type="button" className="secondary-button viewport-refit-action"
+              disabled={!run?.feature_path || !view || refitStarting}
+              title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
+              onClick={() => void refitViewport()}><StudioIcon name="focus" />{refitStarting ? 'Starting…' : 'Refit viewport'}</button>}
+            {nestedRefit && localRefit && <button type="button" className="secondary-button viewport-refit-action"
+              disabled={refitStarting || !runs.some((entry) => entry.id === localRefit.source_run_id)}
+              onClick={() => { setError(''); changeMap(localRefit.source_run_id, localRefit.bounds) }}><StudioIcon name="back" />Back one level</button>}
+            {localRefit && globalRefitSource && <button type="button" className="secondary-button viewport-refit-action"
+              disabled={refitStarting || !runs.some((entry) => entry.id === globalRefitSource)}
+              onClick={() => { setError(''); changeMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds) }}><StudioIcon name="scatter" />Back to global</button>}
+          </div> : undefined
         } />
         <div className="global-plot">
           {ready && view ? <Plot
@@ -1295,6 +1302,8 @@ const STUDIO_ICONS = {
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   database: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0Zm0 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
   display: 'M3 4h18v13H3zM8 21h8m-4-4v4',
+  focus: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m-4-12v6m-3-3h6',
+  back: 'M19 12H5m6-6-6 6 6 6',
   scatter: 'M4 4v16h16 M9 14h.1m4-4h.1m4 3h.1m2-7h.1',
   file: 'M5 2h10l4 4v16H5zM14 2v5h5M8 12h8m-8 4h8',
   folder: 'M3 8V5h7l2 2h8v2M3 8h16a2 2 0 0 1 2 2l-2 8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',

@@ -400,7 +400,8 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                     raise ValueError("The source map’s input features are no longer available.")
                 store.update_run(run_id, status="running", stage="selecting viewport features", progress=0.02)
                 _operation_checkpoint(run_id, control, "selecting viewport features", 0.02)
-                features = _load_matrix(source_path)[local["rows"]]
+                # Features are ordered like the immediate parent map, not the dataset.
+                features = _load_matrix(source_path)[local.get("source_rows", local["rows"])]
                 feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
                 _save_matrix(work_dir / "features", features)
             else:
@@ -1099,7 +1100,7 @@ def _viewport_refit_rows(source, body, xy):
         dataset = store.dataset(source["dataset_id"])
         if not isinstance(color_column, str) or color_column not in dataset["metadata_columns"]:
             raise HTTPException(400, "Invalid legend column.")
-        items = store.summaries(source["dataset_id"])
+        items = _run_rows(source, store.summaries(source["dataset_id"]))
         excluded = set(hidden)
         rows = [index for index in rows if str(items[index]["metadata"].get(color_column, "")) not in excluded]
     count = len(rows)
@@ -1111,13 +1112,19 @@ def _viewport_refit_rows(source, body, xy):
 @app.post("/api/runs/{run_id}/viewport-refit", status_code=202)
 def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: BackgroundTasks):
     source = store.run(run_id)
-    if not source or source["status"] != "succeeded" or source["settings"].get("viewport_refit"):
-        raise HTTPException(409, "Open a completed global map before refitting a viewport.")
+    if not source or source["status"] != "succeeded":
+        raise HTTPException(409, "Open a completed map before refitting a viewport.")
     if not source.get("feature_path") or not Path(source["feature_path"]).is_file():
         raise HTTPException(409, "This map has no saved input features to refit.")
-    bounds, rows = _viewport_refit_rows(source, body, _xy(_coordinates(source)))
-
+    bounds, source_rows = _viewport_refit_rows(source, body, _xy(_coordinates(source)))
     base = source["settings"]
+    parent = base.get("viewport_refit")
+    # Coordinates and features share parent's local indices; map back to original IDs.
+    rows = [parent["rows"][index] for index in source_rows] if parent else source_rows
+    depth = parent.get("depth", 1) + 1 if parent else 1
+    root_run_id = (parent.get("root_run_id") or parent["source_run_id"]) if parent else run_id
+    root_bounds = (parent.get("root_bounds") or parent["bounds"]) if parent else bounds
+
     estimator = dict(base.get("estimator") or {})
     estimator.update(n_components=2, init_coordinates=None)
     estimator["n_msts"] = min(estimator.get("n_msts", 15), len(rows) // 2)
@@ -1127,8 +1134,10 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
         "estimator": estimator,
         "vectorizer": base.get("vectorizer", {}),
         "target_column": base.get("target_column"),
-        "viewport_refit": {"source_run_id": run_id, "rows": rows, "bounds": bounds, "count": len(rows)},
-    }, f"Viewport refit · {len(rows):,} points")
+        "viewport_refit": {"source_run_id": run_id, "source_rows": source_rows, "rows": rows,
+                           "bounds": bounds, "count": len(rows), "depth": depth,
+                           "root_run_id": root_run_id, "root_bounds": root_bounds},
+    }, f"Viewport refit · level {depth} · {len(rows):,} points")
     _run_control(local["id"])
     background_tasks.add_task(_run_fit, local["id"])
     return local
