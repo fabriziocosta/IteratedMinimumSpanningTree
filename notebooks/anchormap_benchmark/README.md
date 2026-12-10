@@ -85,7 +85,10 @@ git -C /path/to/anchormap checkout 4725aecff17bbcf840d619be8c2b2646c9a4ffe8
 
 The preparer resumes from numeric files and records failures or inputs that
 require regeneration in `data/anchormap_71/status.json`. Exact precomputed
-features not publicly distributed are not silently replaced.
+features not publicly distributed are not silently replaced. To deliberately
+include documented regenerated representations from `regenerated/`, set
+`IMSTE_ANCHORMAP_ALLOW_REBUILT=1`; those rows carry `anchor_rebuilt__`, not
+`anchor__`. Report their results separately when making an exact replication claim.
 
 For the full campaign, run each notebook on each available input and checkpoint
 the output and coverage, then rerun the same command to pick up newly prepared

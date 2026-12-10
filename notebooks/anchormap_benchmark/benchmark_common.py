@@ -51,6 +51,8 @@ def load_dataset(name, max_points=None, seed=0):
     from sklearn.datasets import fetch_20newsgroups, load_digits, make_swiss_roll
     if name.startswith(catalog.PREFIX):
         X, y = catalog.load(name.removeprefix(catalog.PREFIX))
+    elif name.startswith(catalog.REBUILT_PREFIX):
+        X, y = catalog.load(name.removeprefix(catalog.REBUILT_PREFIX), rebuilt=True)
     elif name == "digits":
         data = load_digits()
         X, y = data.data, data.target

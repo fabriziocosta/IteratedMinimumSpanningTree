@@ -47,3 +47,17 @@ def test_nonfinite_and_color_bins(tmp_path, monkeypatch):
     np.savez(path, X=np.full((10, 3), np.nan))
     with pytest.raises(ValueError, match="nonfinite"):
         a.load("swissroll")
+
+
+def test_rebuilt_requires_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMSTE_ANCHORMAP_DATA", str(tmp_path))
+    monkeypatch.setenv("IMSTE_BENCH_DATASETS", "cifar10")
+    monkeypatch.delenv("IMSTE_ANCHORMAP_ALLOW_REBUILT", raising=False)
+    p = a.input_file("cifar10", rebuilt=True)
+    p.parent.mkdir()
+    np.savez(p, X=np.ones((60, 3), dtype=np.float32))
+    with pytest.raises(FileNotFoundError):
+        a.select(())
+    monkeypatch.setenv("IMSTE_ANCHORMAP_ALLOW_REBUILT", "1")
+    assert a.select(()) == ("anchor_rebuilt__cifar10",)
+    assert bc.load_dataset("anchor_rebuilt__cifar10")[0].shape == (60, 3)

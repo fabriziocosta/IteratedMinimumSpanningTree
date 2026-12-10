@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import traceback
 
-from anchormap_inputs import ALL, HERE, input_file
+from anchormap_inputs import ALL, HERE, input_id
 
 
 def now():
@@ -68,6 +68,7 @@ def main():
     names = args.dataset or list(ALL)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
     config = dict(revision=revision, kernel=args.kernel, mode="smoke" if args.smoke else "full",
+                  allow_rebuilt=os.environ.get("IMSTE_ANCHORMAP_ALLOW_REBUILT") == "1",
                   notebooks=order, datasets=names)
     status_path = run / "status.json"
     status = json.loads(status_path.read_text()) if status_path.exists() else {
@@ -79,7 +80,7 @@ def main():
 
     def checkpoint():
         status.update(last_checked=now(), pid=os.getpid(),
-                      missing=[n for n in names if not input_file(n).is_file()])
+                      missing=[n for n in names if not input_id(n)])
         temp = status_path.with_suffix(".tmp")
         temp.write_text(json.dumps(status, indent=2) + "\n")
         temp.replace(status_path)
@@ -89,14 +90,15 @@ def main():
     for number in order:
         path = paths[number]
         for name in names:
-            if not input_file(name).is_file():
+            source_id = input_id(name)
+            if not source_id:
                 continue
             key = f"{number}/{name}"
             item = rows.get(key, {})
             if item.get("state") == "complete" or (item.get("state") == "failed" and not args.retry_failed):
                 continue
             rows[key] = item = dict(state="running", started_at=now(),
-                                    attempts=int(item.get("attempts", 0)) + 1)
+                                    attempts=int(item.get("attempts", 0)) + 1, input_id=source_id)
             status["current"] = key
             checkpoint()
             print(now(), "BEGIN", key, flush=True)
@@ -126,9 +128,9 @@ def main():
                                    resources={"metadata": {"path": str(HERE)}},
                                    on_cell_start=on_cell).execute()
                 if number == "05":
-                    from anchormap_inputs import PREFIX, result_suffix
+                    from anchormap_inputs import result_suffix
                     with env_for(name, not args.smoke):
-                        tag = result_suffix("smoke" if args.smoke else "compare", (PREFIX + name,))
+                        tag = result_suffix("smoke" if args.smoke else "compare", (source_id,))
                     timing_folder = output / ("05_speed_" + tag)
                     failures = {}
                     for filename in ("warm_fit_trials.csv", "peak_memory_trials.csv"):

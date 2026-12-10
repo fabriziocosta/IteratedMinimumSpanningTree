@@ -13,6 +13,7 @@ CATALOG = json.loads((HERE / "anchormap_catalog.json").read_text())
 SPLITS = CATALOG["splits"]
 ALL = tuple(name for names in SPLITS.values() for name in names)
 PREFIX = "anchor__"
+REBUILT_PREFIX = "anchor_rebuilt__"
 # Upstream supplies some colour/bin/constructed labels. Do not report them as independent real classes.
 NO_CLASS = frozenset(("mammoth", "scurve", "swissroll", "torus", "pbmc10k"))
 
@@ -21,10 +22,18 @@ def data_dir():
     return Path(os.environ.get("IMSTE_ANCHORMAP_DATA", HERE.parents[1] / "data/anchormap_71")).expanduser()
 
 
-def input_file(name):
+def input_file(name, *, rebuilt=False):
     if name not in ALL:
         raise ValueError(f"Not a published AnchorMap dataset: {name!r}")
-    return data_dir() / "prepared" / (name + ".npz")
+    return data_dir() / ("regenerated" if rebuilt else "prepared") / (name + ".npz")
+
+
+def input_id(name):
+    if input_file(name).is_file():
+        return PREFIX + name
+    if os.environ.get("IMSTE_ANCHORMAP_ALLOW_REBUILT") == "1" and input_file(name, rebuilt=True).is_file():
+        return REBUILT_PREFIX + name
+    return None
 
 
 def select(default):
@@ -36,7 +45,7 @@ def select(default):
     for part in selection.split(","):
         part = part.strip()
         if part in ("all", "ready"):
-            datasets.extend(ALL if part == "all" else (name for name in ALL if input_file(name).is_file()))
+            datasets.extend(ALL if part == "all" else (name for name in ALL if input_id(name)))
         elif part in SPLITS:
             datasets.extend(SPLITS[part])
         elif part in ALL:
@@ -46,18 +55,18 @@ def select(default):
     datasets = tuple(dict.fromkeys(datasets))
     if not datasets:
         raise FileNotFoundError(f"No prepared AnchorMap files under {data_dir() / 'prepared'}.")
-    missing = [name for name in datasets if not input_file(name).is_file()]
+    missing = [name for name in datasets if not input_id(name)]
     if missing:
         raise FileNotFoundError(
             f"{len(missing)} selected AnchorMap inputs missing: {', '.join(missing)}. "
             f"Expected prepared files under {data_dir() / 'prepared'}. "
             "Check the download status, or explicitly select ready inputs with IMSTE_BENCH_DATASETS=ready."
         )
-    return tuple(PREFIX + name for name in datasets)
+    return tuple(input_id(name) for name in datasets)
 
 
 def result_suffix(mode, names):
-    if not any(n.startswith(PREFIX) for n in names):
+    if not any(n.startswith((PREFIX, REBUILT_PREFIX)) for n in names):
         return mode
     key = [*names, os.environ.get("IMSTE_BENCH_MAX_POINTS", "")]
     tag = sha256(json.dumps(key).encode()).hexdigest()[:10]
@@ -74,8 +83,8 @@ def point_cap(default):
     return cap
 
 
-def load(name):
-    path = input_file(name)
+def load(name, *, rebuilt=False):
+    path = input_file(name, rebuilt=rebuilt)
     with np.load(path, allow_pickle=False) as data:
         X = data["X"]
         y = data["y"] if "y" in data else None
