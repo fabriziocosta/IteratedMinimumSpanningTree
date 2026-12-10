@@ -123,6 +123,7 @@ function App() {
   const labelsChecked = labelsAvailable && showTargetLabels
   const [colorColumn, setColorColumn] = useState(initialSession.colorColumn)
   const [categoryValues, setCategoryValues] = useState<string[]>([])
+  const [largestClass, setLargestClass] = useState<string | null>(null)
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null)
   const [showDatasetStats, setShowDatasetStats] = useState(initialSession.showDatasetStats)
   const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
@@ -358,10 +359,11 @@ function App() {
   }, [dataset?.id, preprocess?.id, preprocess?.status])
 
   useEffect(() => {
+    setLargestClass(null)
     if (!dataset || !colorColumn) { setCategoryValues([]); return }
     let live = true
-    api<{ categories: string[] }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(colorColumn)}`)
-      .then((result) => { if (live) setCategoryValues(result.categories) })
+    api<{ categories: string[]; largest_class: string | null }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(colorColumn)}`)
+      .then((result) => { if (live) { setCategoryValues(result.categories); setLargestClass(result.largest_class ?? null) } })
       .catch((e) => { if (live) { setCategoryValues([]); setError((e as Error).message) } })
     return () => { live = false }
   }, [dataset?.id, colorColumn])
@@ -739,6 +741,9 @@ function App() {
       hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
+    // Move the largest class behind the others without changing its palette slot.
+    const backgroundIndex = grouped && largestClass !== null ? groups.findIndex((group) => group.name === largestClass) : -1
+    if (backgroundIndex > 0) traces.unshift(...traces.splice(backgroundIndex, 1))
     // Draw the exact tile set above the map without replacing its point colors.
     const outlined = grouped || rasterUrl && colorColumn
       ? visibleNeighborhood.filter((point) => isCategoryVisible(String(point.metadata?.[colorColumn] ?? '')))
@@ -756,7 +761,7 @@ function App() {
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, mapRenderer, plotAppearance, mapPalette, dataset?.modality])
+  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, mapRenderer, plotAppearance, mapPalette, dataset?.modality, largestClass])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}

@@ -81,6 +81,9 @@ size, none/white/black marker outlines, and the Semantic Studio palettes.
 and higher values make larger items stand out. Size is word count for text,
 original width × height in pixels for images, and nodes plus edges for
 graphs. Plotly appearance preferences are saved in the browser.
+When coloring by a category, Explorer draws the largest class behind the
+others so it cannot obscure rarer labels. The order does not change as you pan
+or zoom.
 
 Refreshing the same tab reopens the current dataset and embedding, including
 the selected item, map position, display and fit settings, and pinned D3

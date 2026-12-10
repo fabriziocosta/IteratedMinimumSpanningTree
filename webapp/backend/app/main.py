@@ -783,6 +783,14 @@ def get_dataset(dataset_id: str) -> dict[str, Any]:
     return dataset
 
 
+def _largest_class(counts: Counter) -> str | None:
+    """Find a unique largest class; equal-size classes keep their normal order."""
+    ranked = counts.most_common(2)
+    if len(ranked) == 2 and ranked[0][1] > ranked[1][1]:
+        return ranked[0][0]
+    return None
+
+
 @app.get("/api/datasets/{dataset_id}/categories")
 def dataset_categories(dataset_id: str, column: str) -> dict[str, Any]:
     dataset = store.dataset(dataset_id)
@@ -790,8 +798,8 @@ def dataset_categories(dataset_id: str, column: str) -> dict[str, Any]:
         raise HTTPException(404, "Dataset not found.")
     if column not in dataset["metadata_columns"]:
         raise HTTPException(400, "Color column is not present in the dataset metadata.")
-    categories = sorted({str(item.get("metadata", {}).get(column, "")) for item in store.summaries(dataset_id)})
-    return {"column": column, "categories": categories}
+    counts = Counter(str(item.get("metadata", {}).get(column, "")) for item in store.summaries(dataset_id))
+    return {"column": column, "categories": sorted(counts), "largest_class": _largest_class(counts)}
 
 
 @app.get("/api/datasets/{dataset_id}/summary")
@@ -1375,7 +1383,8 @@ def raster(
     coords = _xy(_coordinates(run))
     frame = pd.DataFrame({"x": coords[:, 0], "y": coords[:, 1]})
     canvas = ds.Canvas(plot_width=width, plot_height=height, x_range=(xmin, xmax), y_range=(ymin, ymax))
-    summaries = _run_rows(run, store.summaries(run["dataset_id"]))
+    dataset_summaries = store.summaries(run["dataset_id"])
+    summaries = _run_rows(run, dataset_summaries)
     color_values = [str(item.get("metadata", {}).get(color_column, "")) for item in summaries] if color_column else []
     categories = sorted(set(color_values)) if color_values else []
     try:
@@ -1388,7 +1397,17 @@ def raster(
             frame = frame.loc[~frame["category"].astype(str).isin(hidden)]
         aggregate = canvas.points(frame, "x", "y", agg=ds.count_cat("category"))
         palette = ["#526fdd", "#e87967", "#47a88e", "#e9aa48", "#8f72c8", "#4c9ab8", "#c26496", "#8b9d49", "#d78043", "#6873aa", "#63a67a", "#ba6d64", "#a68a48", "#6277a2", "#9a6d9f", "#477d72", "#cb9569", "#737f87", "#af5869", "#64845b"]
-        shaded = tf.shade(aggregate, color_key=dict(zip(categories, palette)), how="eq_hist", alpha=255)
+        colors = dict(zip(categories, palette))
+        largest = _largest_class(Counter(
+            str(item.get("metadata", {}).get(color_column, "")) for item in dataset_summaries
+        ))
+        if largest in colors and largest not in hidden and any(c != largest and c not in hidden for c in categories):
+            smaller = [c for c in categories if c != largest and c not in hidden]
+            background = tf.shade(aggregate.sel(category=[largest]), color_key=colors, how="eq_hist", alpha=255)
+            foreground = tf.shade(aggregate.sel(category=smaller), color_key=colors, how="eq_hist", alpha=255, min_alpha=255)
+            shaded = tf.stack(background, foreground, how="over")
+        else:
+            shaded = tf.shade(aggregate, color_key=colors, how="eq_hist", alpha=255)
     else:
         aggregate = canvas.points(frame, "x", "y", agg=ds.count())
         shaded = tf.shade(aggregate, cmap=["#161b2d", "#5ea5ff", "#f6c96b"], how="eq_hist", alpha=255)
