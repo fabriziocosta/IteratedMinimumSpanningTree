@@ -954,7 +954,7 @@ function App() {
     if (run && terminal) {
       const elapsed = run.updated_at && run.stage !== 'imported' ? (Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000 : NaN
       return {
-        title: ready ? run.stage === 'imported' ? 'Layout ready' : 'Embedding complete' : run.status === 'cancelled' ? 'Embedding stopped' : 'Embedding failed',
+        title: ready ? run.stage === 'imported' ? 'Layout ready' : run.stage === 'single point' ? 'Single point ready' : 'Embedding complete' : run.status === 'cancelled' ? 'Embedding stopped' : 'Embedding failed',
         label: run.stage === 'imported' ? 'Layout' : 'Overall fit',
         description: ready ? startMode === 'pipeline' && !fitMatches ? `Previous embedding. ${inspectHint}` : inspectHint : run.error || run.stage,
         status: ready ? 'succeeded' as const : run.status === 'cancelled' ? 'cancelled' as const : 'failed' as const,
@@ -1213,7 +1213,7 @@ function App() {
 
     <section className="panels explorer-views" aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel">
-        <PanelHeading icon="scatter" title={localRefit ? `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
+        <PanelHeading icon="scatter" title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="secondary-button viewport-refit-action"
               disabled={!run?.feature_path || !view || refitStarting}

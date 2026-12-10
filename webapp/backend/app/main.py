@@ -429,6 +429,14 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 store.update_run(run_id, status="running", stage="optimizing", progress=0.1, feature_path=str(feature_path))
         _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
 
+        if local and len(local["rows"]) == 1:
+            # A lone item has no spanning tree or coordinates to optimize.
+            coordinates_path = work_dir / "coordinates.npy"
+            np.save(coordinates_path, np.zeros((1, 2), dtype=np.float32))
+            store.update_run(run_id, status="succeeded", stage="single point", progress=1.0,
+                             feature_path=str(feature_path), coordinate_path=str(coordinates_path))
+            return
+
         estimator_options = dict(settings.get("estimator", {}))
         def report_optimization(done: int, total: int) -> None:
             progress = 0.1 + 0.9 * done / max(total, 1)
@@ -1074,9 +1082,6 @@ def create_run(
     return run
 
 
-VIEWPORT_REFIT_LIMIT = 2000
-
-
 def _run_rows(run, values):
     local = run["settings"].get("viewport_refit")
     return [values[index] for index in local["rows"]] if local else values
@@ -1103,9 +1108,8 @@ def _viewport_refit_rows(source, body, xy):
         items = _run_rows(source, store.summaries(source["dataset_id"]))
         excluded = set(hidden)
         rows = [index for index in rows if str(items[index]["metadata"].get(color_column, "")) not in excluded]
-    count = len(rows)
-    if count < 2 or count > VIEWPORT_REFIT_LIMIT:
-        raise HTTPException(400, f"Viewport has {count:,} points. Select between 2 and {VIEWPORT_REFIT_LIMIT:,} points to refit.")
+    if not len(rows):
+        raise HTTPException(400, "This viewport has no visible points. Pan or zoom out to include at least one.")
     return {name: bounds[name] for name in names}, [int(index) for index in rows]
 
 
@@ -1127,7 +1131,7 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
 
     estimator = dict(base.get("estimator") or {})
     estimator.update(n_components=2, init_coordinates=None)
-    estimator["n_msts"] = min(estimator.get("n_msts", 15), len(rows) // 2)
+    estimator["n_msts"] = min(estimator.get("n_msts", 15), max(1, len(rows) // 2))
     if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
         estimator["include_knn_attraction"] = False
     local = store.create_run(source["dataset_id"], {

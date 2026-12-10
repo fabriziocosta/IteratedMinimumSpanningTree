@@ -230,10 +230,11 @@ through its launcher.
 ### Refit a viewport
 
 Zoom or pan the **Global view**, then choose **Refit viewport** to fit IMSTE
-on just the visible items (2–2,000), excluding labels hidden in the legend.
+on all visible items, excluding labels hidden in the legend. There is no
+point-count cap. If only one item is visible, Explorer opens it on its own
+without running IMSTE.
 The refit uses the source map’s input features and fit parameters, not its
 projected coordinates. It opens in Plotly with live styling and its own
-neighborhoods. Zoom and refit again at any depth, with the same point-count
-limits each time. **Back one level** restores the parent viewport, while
+neighborhoods. Zoom and refit again at any depth. **Back one level** restores the parent viewport, while
 **Back to global** jumps straight to the original map and zoom. Finished
 viewport refits are saved separately; their source maps are not changed.

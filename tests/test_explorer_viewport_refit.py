@@ -77,14 +77,36 @@ class ViewportRefitTests(unittest.TestCase):
                     parent = nested["id"]
                 np.testing.assert_array_equal(np.load(cp), coords)
 
-    def test_rejects_empty_or_oversized_viewports_and_bad_ranges(self):
-        xy = np.zeros((main.VIEWPORT_REFIT_LIMIT + 1, 2))
-        with self.assertRaisesRegex(HTTPException, "Select between"):
-            main._viewport_refit_rows({}, {"bounds": {"xmin": -1, "xmax": 1, "ymin": -1, "ymax": 1}}, xy)
-        with self.assertRaisesRegex(HTTPException, "0 points"):
+    def test_no_cap_and_empty_or_invalid_viewports_are_reported(self):
+        xy = np.zeros((4500, 2))
+        _, rows = main._viewport_refit_rows({}, {"bounds": {"xmin": -1, "xmax": 1, "ymin": -1, "ymax": 1}}, xy)
+        self.assertEqual(rows, list(range(4500)))
+        with self.assertRaisesRegex(HTTPException, "no visible points"):
             main._viewport_refit_rows({}, {"bounds": {"xmin": 3, "xmax": 4, "ymin": 3, "ymax": 4}}, xy)
         with self.assertRaisesRegex(HTTPException, "positive width"):
             main._viewport_refit_rows({}, {"bounds": {"xmin": 1, "xmax": 0, "ymin": 0, "ymax": 1}}, xy)
+
+    def test_single_point_opens_without_fitting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Store(Path(tmp))
+            dataset = s.create_dataset("Text", "text", [{"id": "a", "text": "alpha"}, {"id": "b", "text": "beta"}])
+            source = s.create_run(dataset["id"], {"estimator": {"n_msts": 3}}, "Full")
+            folder = s.run_dir(source["id"])
+            features, coords = folder / "features.npy", folder / "coordinates.npy"
+            np.save(features, np.array([[1., 2.], [3., 4.]]))
+            np.save(coords, np.array([[0., 0.], [1., 1.]]))
+            s.update_run(source["id"], status="succeeded", coordinate_path=str(coords), feature_path=str(features))
+            with patch.object(main, "store", s):
+                child = main.refit_viewport(source["id"], {
+                    "bounds": {"xmin": .5, "xmax": 1.5, "ymin": .5, "ymax": 1.5},
+                }, BackgroundTasks())
+                with patch.object(main, "IteratedMinimumSpanningTreeEmbedder", side_effect=AssertionError("Unexpected fit")):
+                    main._run_fit(child["id"])
+                result = s.run(child["id"])
+                self.assertEqual(result["stage"], "single point")
+                points = main.view_points(child["id"], limit=100)["points"]
+                self.assertEqual([p["id"] for p in points], ["b"])
+                self.assertEqual(main.neighbors(child["id"], "b", count=10)["neighbors"], [])
 
 
 if __name__ == "__main__":
