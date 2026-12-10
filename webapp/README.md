@@ -136,6 +136,8 @@ on the global map replaces the item without closing the panel.
   become IDs.
 - **Graphs:** JSON object with a `graphs` array. Each graph has an `id`, a
   `nodes` array, and an `edges` array containing `source` and `target` values.
+  The arrays can be on the entry itself or inside its `graph` object.
+  Import these files with **Import dataset**; a 2D layout is not required.
 
 Example graph collection:
 

@@ -705,7 +705,7 @@ async def upload_dataset(
         contents = await file.read()
         if not contents:
             raise ValueError("Uploaded file is empty.")
-        items = parse_upload(modality, filename, contents, text_column=text_column, id_column=id_column)
+        items = await run_in_threadpool(parse_upload, modality, filename, contents, text_column=text_column, id_column=id_column)
         return await run_in_threadpool(store.create_dataset, name, modality, items)
     except (ValueError, csv.Error, zipfile.BadZipFile) as exc:
         raise HTTPException(400, f"Could not read dataset: {exc}") from exc

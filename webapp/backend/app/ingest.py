@@ -92,11 +92,14 @@ def _parse_images(payload: bytes) -> list[dict[str, Any]]:
 
 def _parse_graphs(payload: bytes) -> list[dict[str, Any]]:
     root = json.loads(payload.decode("utf-8"))
+    if isinstance(root, dict) and "points" in root and "graphs" not in root:
+        raise ValueError("This is a layout file. Use Import layout, or select a graph dataset JSON.")
     graphs = root.get("graphs", root) if isinstance(root, dict) else root
     if not isinstance(graphs, list) or not graphs:
         raise ValueError("Graph JSON must contain a non-empty graphs array.")
     result = []
-    for index, graph in enumerate(graphs):
+    for index, entry in enumerate(graphs):
+        graph = entry.get("graph", entry) if isinstance(entry, dict) else None
         if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
             raise ValueError(f"Graph {index + 1} must have nodes and edges arrays.")
         node_ids = {str(node.get("id") if isinstance(node, dict) else node) for node in graph["nodes"]}
@@ -105,9 +108,20 @@ def _parse_graphs(payload: bytes) -> list[dict[str, Any]]:
                 raise ValueError(f"Graph {index + 1} has an edge without source/target.")
             if str(edge["source"]) not in node_ids or str(edge["target"]) not in node_ids:
                 raise ValueError(f"Graph {index + 1} has an edge referencing an unknown node.")
+        inner_metadata = graph.get("metadata")
+        outer_metadata = entry.get("metadata")
+        if any(value is not None and not isinstance(value, dict) for value in (inner_metadata, outer_metadata)):
+            raise ValueError(f"Graph {index + 1} metadata must be an object.")
+        # Graph exporters may put labels and splits beside the nested graph.
+        fields = {
+            key: value for key, value in entry.items()
+            if key not in {"id", "graph", "metadata", "dot", "nodes", "edges", "directed", "x", "y"}
+            and (value is None or isinstance(value, (str, bool, int, float)))
+        }
+        item_id = entry.get("id", graph.get("id", index))
         result.append({
-            "id": str(graph.get("id", index)),
+            "id": str(item_id),
             "graph": graph,
-            "metadata": graph.get("metadata") or {},
+            "metadata": {**fields, **(inner_metadata or {}), **(outer_metadata or {})} if graph is not entry else outer_metadata or {},
         })
     return result
