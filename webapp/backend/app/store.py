@@ -117,7 +117,8 @@ class Store:
                 ],
             )
         self._summary_cache[dataset_id] = [
-            {"id": str(item["id"]), "metadata": item.get("metadata", {}), "preview": str(item.get("text", ""))[:48]}
+            {"id": str(item["id"]), "metadata": item.get("metadata", {}), "preview": str(item.get("text", ""))[:48],
+             **({"word_count": len(item["text"].split())} if modality == "text" and isinstance(item.get("text"), str) else {})}
             for item in stored_items
         ]
         return self.dataset(dataset_id)
@@ -155,15 +156,18 @@ class Store:
 
     def summaries(self, dataset_id: str) -> list[dict[str, Any]]:
         if dataset_id not in self._summary_cache:
+            dataset = self.dataset(dataset_id)
+            include_text = dataset is not None and dataset["modality"] == "text"
+            columns = "item_id, metadata, preview" + (", payload" if include_text else "")
+            summaries = []
             with self.connect() as db:
-                rows = db.execute(
-                    "SELECT item_id, metadata, preview FROM items WHERE dataset_id=? ORDER BY ordinal",
-                    (dataset_id,),
-                ).fetchall()
-            self._summary_cache[dataset_id] = [
-                {"id": row["item_id"], "metadata": json.loads(row["metadata"]), "preview": row["preview"]}
-                for row in rows
-            ]
+                # Stream full documents only on the first read of an existing text dataset.
+                for row in db.execute(f"SELECT {columns} FROM items WHERE dataset_id=? ORDER BY ordinal", (dataset_id,)):
+                    summary = {"id": row["item_id"], "metadata": json.loads(row["metadata"]), "preview": row["preview"]}
+                    if include_text and isinstance(text := json.loads(row["payload"]).get("text"), str):
+                        summary["word_count"] = len(text.split())
+                    summaries.append(summary)
+            self._summary_cache[dataset_id] = summaries
         return self._summary_cache[dataset_id]
 
     def create_run(self, dataset_id: str, settings: dict[str, Any], name: str) -> dict[str, Any]:

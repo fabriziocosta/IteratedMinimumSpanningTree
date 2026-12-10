@@ -1170,7 +1170,8 @@ def view_points(
     if len(indexes) <= limit:
         result["points"] = [
             {"id": items[index]["id"], "x": float(xy[index, 0]), "y": float(xy[index, 1]),
-             "metadata": items[index].get("metadata", {})}
+             "metadata": items[index].get("metadata", {}),
+             **({"word_count": items[index]["word_count"]} if "word_count" in items[index] else {})}
             for index in indexes
         ]
     return result
@@ -1263,8 +1264,12 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
             "id": items[int(neighbor_index)]["id"],
             "x": float(xy[int(neighbor_index), 0]), "y": float(xy[int(neighbor_index), 1]),
             "distance": float(distance), "metadata": items[int(neighbor_index)].get("metadata", {}),
+            **({"word_count": items[int(neighbor_index)]["word_count"]} if "word_count" in items[int(neighbor_index)] else {}),
         })
-    return {"center": {"id": item_id, "x": float(xy[index, 0]), "y": float(xy[index, 1])}, "neighbors": result}
+    center = {"id": item_id, "x": float(xy[index, 0]), "y": float(xy[index, 1])}
+    if "word_count" in items[index]:
+        center["word_count"] = items[index]["word_count"]
+    return {"center": center, "neighbors": result}
 
 
 @app.post("/api/datasets/{dataset_id}/previews")

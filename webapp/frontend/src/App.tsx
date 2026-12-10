@@ -7,7 +7,7 @@ import { StudioProgress } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
 import { ForceGraphDetail } from './ForceGraphDetail'
 import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSettings'
-import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor } from './plotlyAppearance'
+import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor, textMarkerDiameter } from './plotlyAppearance'
 import type { Outline, PaletteId } from './plotlyAppearance'
 import { graphLabelColor } from './graphLabelColor'
 import { loadExplorerSession, saveExplorerSession } from './explorerSession'
@@ -18,12 +18,12 @@ type DatasetSummary = { total: number; labeled: number; class_column: string; na
 type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: { vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
-type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number }
+type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number; word_count?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
 type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
-type NeighborResponse = { center: { id: string; x: number; y: number }; neighbors: Point[] }
+type NeighborResponse = { center: { id: string; x: number; y: number; word_count?: number }; neighbors: Point[] }
 
 const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(url, init)
@@ -634,12 +634,12 @@ function App() {
     const grouped = !!colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length
     const categories = grouped ? categoryValues : ['']
     const positions = new Map(categories.map((name, index) => [name, index]))
-    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[] }))
+    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[], words: [] as (number | undefined)[] }))
     if (!rasterUrl) for (const point of points) {
       const index = grouped ? positions.get(String(point.metadata?.[colorColumn] ?? '')) : 0
       if (index === undefined) continue
       const group = groups[index]
-      group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id)
+      group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id); group.words.push(point.word_count)
     }
     return { groups, grouped, count: points.length }
   }, [view, colorColumn, categoryValues, rasterUrl])
@@ -683,11 +683,14 @@ function App() {
   const plotData = useMemo<Data[]>(() => {
     const { groups, grouped, count } = plotGroups
     const usePlotly = rendererMode === 'plotly'
-    const size = (count > 3000 ? 5 : 8) * (usePlotly ? plotAppearance.dotSize / 100 : 1)
+    const scale = usePlotly ? plotAppearance.dotSize / 100 : 1
+    const size = (count > 3000 ? 5 : 8) * scale
+    const textSizing = usePlotly && dataset?.modality === 'text'
+    const textSize = (words?: number) => textMarkerDiameter(words, plotAppearance.sizeContrast, scale)
     const line = markerLine(usePlotly ? plotAppearance.outline : 'none')
     const traces: Data[] = (grouped || (!rasterUrl && count) ? groups : []).map((group, index) => ({
       type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
-      marker: { size, line, color: grouped || (usePlotly && plotAppearance.palette !== 'explorer') ? paletteColor(mapPalette, index) : '#315486', opacity: grouped ? 0.92 : 0.9 },
+      marker: { size: textSizing ? group.words.map(textSize) : size, line, color: grouped || (usePlotly && plotAppearance.palette !== 'explorer') ? paletteColor(mapPalette, index) : '#315486', opacity: grouped ? 0.92 : 0.9 },
       visible: !grouped || isCategoryVisible(group.name),
       hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
@@ -699,17 +702,17 @@ function App() {
     if (outlined.length) traces.push({
       type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
-      marker: { size: rasterUrl ? 7 : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
+      marker: { size: rasterUrl ? 7 : textSizing ? outlined.map((point) => textSize(point.word_count) + line.width) : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
       hoverinfo: 'skip', name: 'Neighborhood items', showlegend: false,
     })
     // Keep the center's larger offset ring separate from the neighbor edges.
     if (neighborCenter?.id === selectedId) traces.push({
       type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
-      marker: { size: size + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
+      marker: { size: (textSizing ? textSize(neighborCenter.word_count) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, rendererMode, plotAppearance, mapPalette])
+  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, rendererMode, plotAppearance, mapPalette, dataset?.modality])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}
@@ -1106,6 +1109,12 @@ function App() {
             <label className="field plot-dot-size"><span>Dot size <output aria-hidden="true">{plotAppearance.dotSize}%</output></span>
               <input type="range" min={50} max={300} step={5} value={plotAppearance.dotSize} aria-label="Dot size" aria-valuetext={`${plotAppearance.dotSize}%`} onChange={(e) => setPlotAppearance((current) => ({ ...current, dotSize: Number(e.target.value) }))} />
             </label>
+            {dataset?.modality === 'text' && <label className="field plot-dot-size" title="Higher values make longer documents stand out. Zero makes all dots the same size.">
+              <span>Size contrast <output aria-hidden="true">{plotAppearance.sizeContrast === 0 ? 'Equal' : plotAppearance.sizeContrast.toFixed(1)}</output></span>
+              <input type="range" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast} aria-label="Size contrast"
+                aria-valuetext={plotAppearance.sizeContrast === 0 ? 'Equal sizes' : `Exponent ${plotAppearance.sizeContrast.toFixed(1)}`}
+                onChange={(e) => setPlotAppearance((current) => ({ ...current, sizeContrast: Number(e.target.value) }))} />
+            </label>}
             <div className="plot-appearance-fields">
               <label className="field"><span>Marker outline</span><select value={plotAppearance.outline} onChange={(e) => setPlotAppearance((current) => ({ ...current, outline: e.target.value as Outline }))}>
                 <option value="none">None</option><option value="white">White</option><option value="black">Black</option>

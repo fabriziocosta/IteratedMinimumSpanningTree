@@ -12,19 +12,21 @@ export const PALETTES = {
 
 export type PaletteId = keyof typeof PALETTES
 export type Outline = 'none' | 'white' | 'black'
-export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number }
+export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number; sizeContrast: number }
 
 const KEY = 'imste-explorer-plotly-appearance'
-const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100 }
+const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100, sizeContrast: 1 }
 
 export function loadAppearance(): PlotlyAppearance {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}')
     const size = saved?.dotSize
+    const contrast = saved?.sizeContrast
     return {
       palette: Object.hasOwn(PALETTES, saved?.palette) ? saved.palette : DEFAULT.palette,
       outline: saved?.outline === 'white' || saved?.outline === 'black' ? saved.outline : DEFAULT.outline,
       dotSize: Number.isFinite(size) ? Math.max(50, Math.min(300, Math.round(size / 5) * 5)) : DEFAULT.dotSize,
+      sizeContrast: Number.isFinite(contrast) ? Math.min(3, Math.max(0, Math.round(10 * contrast) / 10)) : DEFAULT.sizeContrast,
     }
   } catch { return DEFAULT }
 }
@@ -39,4 +41,12 @@ export function markerLine(outline: Outline) {
 
 export function paletteColor(palette: readonly string[], index: number) {
   return palette[index % palette.length]
+}
+
+
+// Match Semantic Studio: 200 words stays at 8px before the overall size multiplier.
+export function textMarkerDiameter(words: number | undefined, contrast: number, scale: number) {
+  const normalized = typeof words === 'number' && Number.isFinite(words) && words >= 0
+    ? Math.log1p(words) / Math.log1p(200) : 1
+  return scale * Math.min(28, Math.max(3, 8 * normalized ** contrast))
 }
