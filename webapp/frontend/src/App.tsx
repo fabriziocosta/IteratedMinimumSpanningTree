@@ -515,7 +515,9 @@ function App() {
     const imageMethod = String(vectorizer.method || defaultImageMethod)
     return dataset.modality === 'graph'
       ? { method: 'nsppk', radius: vectorizer.radius ?? 2, distance: vectorizer.distance ?? 3,
-          nbits: vectorizer.nbits ?? 12, parallel: vectorizer.parallel ?? false }
+          connector: vectorizer.connector ?? 0, nbits: vectorizer.nbits ?? 12, parallel: vectorizer.parallel ?? true,
+          use_simplex_features: vectorizer.use_simplex_features ?? false,
+          ...(vectorizer.use_simplex_features ? { simplex_feature_order: vectorizer.simplex_feature_order ?? 2 } : {}) }
       : dataset.modality === 'image'
         ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
         : vectorizer.method === 'tfidf'
@@ -831,7 +833,7 @@ function App() {
   const workflowBusy = busy || fitting || prepActive || preprocessing || uploading
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
-    const description = modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · ${settings.nbits ?? 12} bits`
+    const description = modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · connector ${settings.connector ?? 0}${settings.use_simplex_features ? ` · simplex ≤ ${settings.simplex_feature_order ?? 2}` : ''} · ${settings.nbits ?? 12} bits`
       : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
         ? `Pixels · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
         : settings.method === 'tfidf'
@@ -1033,7 +1035,15 @@ function App() {
             }} />
             <span className="intake-hint" id="tfidf-pca-hint">{invalidPca ? 'Enter a whole number from 0 to 512.' : '0 keeps raw TF-IDF. Small datasets may produce fewer dimensions.'}</span>
           </label>
-        </> : modality === 'text' ? <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /><Field label="Max tokens" value={vectorizer.max_seq_length ?? 2048} onChange={(value) => { setVectorizer((v) => ({ ...v, max_seq_length: value })) }} kind="number" /></> : <><Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => { setVectorizer((v) => ({ ...v, radius: value })) }} kind="number" /><Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => { setVectorizer((v) => ({ ...v, distance: value })) }} kind="number" /><Field label="Bits" value={vectorizer.nbits ?? 12} onChange={(value) => { setVectorizer((v) => ({ ...v, nbits: value })) }} kind="number" /><Field label="Parallel" value={vectorizer.parallel ?? false} onChange={(value) => { setVectorizer((v) => ({ ...v, parallel: value })) }} kind="boolean" /></>}
+        </> : modality === 'text' ? <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /><Field label="Max tokens" value={vectorizer.max_seq_length ?? 2048} onChange={(value) => { setVectorizer((v) => ({ ...v, max_seq_length: value })) }} kind="number" /></> : <>
+          <Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => setVectorizer((v) => ({ ...v, radius: value }))} kind="number" />
+          <Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => setVectorizer((v) => ({ ...v, distance: value }))} kind="number" />
+          <Field label="Connector" value={vectorizer.connector ?? 0} onChange={(value) => setVectorizer((v) => ({ ...v, connector: value }))} kind="number" />
+          <Field label="Bits" value={vectorizer.nbits ?? 12} onChange={(value) => setVectorizer((v) => ({ ...v, nbits: value }))} kind="number" />
+          <Field label="Use simplex features" value={vectorizer.use_simplex_features ?? false} onChange={(value) => setVectorizer((v) => ({ ...v, use_simplex_features: value }))} kind="boolean" />
+          {vectorizer.use_simplex_features && <Field label="Max simplex order" value={vectorizer.simplex_feature_order ?? 2} onChange={(value) => setVectorizer((v) => ({ ...v, simplex_feature_order: value }))} kind="number" />}
+          <Field label="Parallel" value={vectorizer.parallel ?? true} onChange={(value) => setVectorizer((v) => ({ ...v, parallel: value }))} kind="boolean" />
+        </>}
       </div>
       </details>
       <div className="preprocess-next">

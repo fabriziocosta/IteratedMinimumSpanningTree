@@ -27,7 +27,11 @@ to suppress automatic browser opening.
 Then open <http://localhost:8000>. Dataset files, vectorized features, run
 coordinates, and SQLite metadata are stored in `webapp/workspace/` on the host.
 The default text and image preset downloads `google/embeddinggemma-2` the first
-time it runs. For graphs, choose **NSPPK** under **Graph method**.
+time it runs. For graphs, choose **NSPPK** under **Graph method**. Set
+radius, distance and connector (0 disables connector summaries). **Use
+simplex features** enables **Max simplex order**; order 2 includes
+triangles. Parallel is on by default for new inputs; NSPPK uses
+multiple CPU processes when there are enough graphs.
 
 The neighborhood grid fetches source previews by item ID and renders each cell
 as an image, text excerpt, or mini graph. Preview data and graph layouts are

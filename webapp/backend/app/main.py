@@ -813,7 +813,14 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
     else:
         if value.get("method", "nsppk") != "nsppk":
             raise HTTPException(400, "Graph embedding method must be 'nsppk'.")
-        allowed = {"method", "radius", "distance", "nbits", "parallel"}
+        allowed = {"method", "radius", "distance", "connector", "nbits", "parallel",
+                   "use_simplex_features", "simplex_feature_order"}
+        for key in ("radius", "distance", "connector", "simplex_feature_order"):
+            if key in value and (type(value[key]) is not int or value[key] < 0):
+                raise HTTPException(400, f"NSPPK {key} must be a non-negative integer.")
+        for key in ("parallel", "use_simplex_features"):
+            if key in value and type(value[key]) is not bool:
+                raise HTTPException(400, f"NSPPK {key} must be true or false.")
     unknown = set(value) - allowed
     if unknown:
         raise HTTPException(400, f"Unknown vectorizer settings: {sorted(unknown)}")
@@ -823,8 +830,15 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
             raise HTTPException(400, "Text max sequence length must be an integer from 32 to 8192.")
     result = dict(value)
     if dataset["modality"] == "graph":
-        # NSPPK was the implicit graph embedder. Keep the same settings/cache key.
+        # Keep the original cache key for settings that retain the previous defaults.
         result.pop("method", None)
+        if result.get("connector") == 0:
+            result.pop("connector")
+        if result.get("use_simplex_features"):
+            result.setdefault("simplex_feature_order", 2)
+        else:
+            result.pop("use_simplex_features", None)
+            result.pop("simplex_feature_order", None)
     return result
 
 
@@ -849,6 +863,8 @@ def start_preprocess(
     vectorizer = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
     if vectorizer.get("method") == "tfidf":
         vectorizer.setdefault("pca_dimensions", DEFAULT_PCA_DIMENSIONS)
+    if dataset["modality"] == "graph":
+        vectorizer.setdefault("parallel", True)
     cached = store.find_cached_preprocess(dataset_id, vectorizer)
     if cached and cached.get("feature_path") and Path(cached["feature_path"]).is_file():
         return cached
