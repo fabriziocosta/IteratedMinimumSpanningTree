@@ -44,6 +44,12 @@ const PARAMETER_LABELS: Record<string, string> = {
   target_strength: 'regression_target_strength',
 }
 
+function displayedFitValue(values: Record<string, unknown>, parameter: Parameter) {
+  // An unspecified random seed is valid and must stay null on a refit.
+  if (parameter.name === 'random_state' && values[parameter.name] === null) return null
+  return values[parameter.name] ?? parameter.default
+}
+
 function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
   cache.delete(key)
   cache.set(key, value)
@@ -491,10 +497,13 @@ function App() {
     if (!dataset || !featuresReady || !preprocess) return
     setError(''); setFitting(true)
     const vectorizerOptions = preprocess.settings
+    // Submit the same fallback values the two parameter panels display.
+    const fitParameters = { ...estimator }
+    for (const parameter of parameters) fitParameters[parameter.name] = displayedFitValue(estimator, parameter)
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator, target_column: targetColumn || null, preprocess_id: preprocess.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
+        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: preprocess.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
       })
       setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
     } catch (e) { setError((e as Error).message) } finally { setFitting(false) }
@@ -774,7 +783,7 @@ function App() {
 
   const renderEstimatorField = (parameter: Parameter) => (
     <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
-      value={estimator[parameter.name] ?? parameter.default} kind={parameter.kind}
+      value={displayedFitValue(estimator, parameter)} kind={parameter.kind}
       onChange={(value) => setEstimator((current) => ({ ...current, [parameter.name]: value }))} />
   )
 
@@ -804,7 +813,7 @@ function App() {
   const fitWasTuned = !!run?.settings.tuning
   const fitUsesCurrentSettings = !!run && parameters.every((parameter) =>
     (fitWasTuned && Object.hasOwn(run.settings.tuning_results?.best_params || {}, parameter.name))
-      || JSON.stringify(estimator[parameter.name] ?? parameter.default) === JSON.stringify(run.settings.estimator?.[parameter.name] ?? parameter.default))
+      || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(run.settings.estimator || {}, parameter)))
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : 'documents'

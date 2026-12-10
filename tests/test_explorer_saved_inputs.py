@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from webapp.backend.app.store import Store
 from webapp.backend.app import main
 
@@ -14,6 +16,22 @@ class SavedInputsTests(unittest.TestCase):
         self.assertEqual({k: defaults[k] for k in expected}, expected)
         signature = main._estimator_signature
         self.assertEqual([signature.parameters[k].default for k in expected], [15, 5, 200])
+
+    def test_blank_numeric_fit_controls_use_displayed_defaults(self):
+        options = main._fit_estimator_options({
+            "n_epochs": None, "negative_ratio": 1,
+            "gravity_strength": 0, "mean_shift_iterations": 0, "random_state": None,
+        })
+        self.assertEqual(options["n_epochs"], 50)
+        self.assertEqual(options["negative_ratio"], 1)
+        self.assertEqual(options["gravity_strength"], 0)
+        self.assertEqual(options["mean_shift_iterations"], 0)
+        self.assertIsNone(options["random_state"])
+        self.assertEqual(main._fit_estimator_options({"n_epochs": 0})["n_epochs"], 0)
+        for value in (-1, 2.5, "50", True):
+            with self.subTest(value=value), self.assertRaises(HTTPException) as error:
+                main._fit_estimator_options({"n_epochs": value})
+            self.assertEqual(error.exception.status_code, 400)
 
     def test_scope_status_and_artifact_availability(self):
         with tempfile.TemporaryDirectory() as tmp:

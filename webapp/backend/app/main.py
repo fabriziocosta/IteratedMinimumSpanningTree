@@ -917,6 +917,25 @@ def stop_preprocess(preprocess_id: str) -> dict[str, Any]:
     return store.preprocess(preprocess_id)
 
 
+def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
+    """Treat blank required numeric controls like the defaults shown in Explorer."""
+    if not isinstance(supplied, dict):
+        raise HTTPException(400, "IMSTE settings must be an object.")
+    defaults = {item["name"]: item["default"] for item in estimator_parameters()}
+    unknown = set(supplied) - set(defaults)
+    if unknown:
+        raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
+    options = {**_EXPLORER_FIT_DEFAULTS, **supplied}
+    for name, value in supplied.items():
+        annotation = _estimator_signature.parameters[name].annotation
+        if value is None and annotation in (int, float, "int", "float"):
+            options[name] = defaults[name]
+    epochs = options["n_epochs"]
+    if type(epochs) is not int or epochs < 0:
+        raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")
+    return options
+
+
 @app.post("/api/datasets/{dataset_id}/runs")
 def create_run(
     dataset_id: str,
@@ -929,14 +948,7 @@ def create_run(
     if len(store.items(dataset_id)) < 2:
         raise HTTPException(400, "At least two items are required to fit IMSTE.")
     vectorizer_options = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
-    supplied_estimator = settings.get("estimator", {})
-    if not isinstance(supplied_estimator, dict):
-        raise HTTPException(400, "IMSTE settings must be an object.")
-    estimator_options = {**_EXPLORER_FIT_DEFAULTS, **supplied_estimator}
-    allowed = {item["name"] for item in estimator_parameters()}
-    unknown = set(estimator_options) - allowed
-    if unknown:
-        raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
+    estimator_options = _fit_estimator_options(settings.get("estimator", {}))
     target_column = settings.get("target_column")
     label_strength = float(estimator_options.get("label_strength") or 0)
     target_strength = float(estimator_options.get("target_strength") or 0)
