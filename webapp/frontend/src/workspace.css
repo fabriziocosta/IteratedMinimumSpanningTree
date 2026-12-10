@@ -571,7 +571,7 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .class-legend {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(var(--legend-columns, 1), minmax(0, 1fr));
   min-height: 0;
   height: auto;
   max-height: none;
@@ -579,8 +579,6 @@ main.explorer-shell { --header-offset: var(--header-height); }
   gap: 2px 10px;
   align-items: start;
 }
-.explorer-views .class-legend[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.explorer-views .class-legend[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .explorer-views .class-legend-item {
   min-width: 0;
   max-width: 100%;

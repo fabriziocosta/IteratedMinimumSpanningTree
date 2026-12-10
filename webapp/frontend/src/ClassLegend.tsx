@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { paletteColor } from './plotlyAppearance'
 
 export function ClassLegend({ categories, palette, isVisible, onToggle, onIsolate }: {
@@ -22,7 +22,7 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onIsolat
       const width = grid.getBoundingClientRect().width
       const widest = probe.getBoundingClientRect().width
       // Use equal-width columns only if the widest complete entry fits.
-      const max = Math.min(3, categories.length)
+      const max = Math.min(10, categories.length)
       setColumns(Math.max(1, Math.min(max, Math.floor((width + gap) / (widest + gap)))))
     }
     fit()
@@ -32,7 +32,8 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onIsolat
     return () => observer.disconnect()
   }, [categories])
 
-  return <div className="class-legend" data-columns={columns} ref={legend}>
+  return <div className="class-legend" data-columns={columns}
+    style={{ "--legend-columns": columns } as CSSProperties} ref={legend}>
     {categories.map((category, index) => {
       const label = category || '(empty)'
       return <button type="button" className={`class-legend-item ${isVisible(category) ? '' : 'is-hidden'}`}
