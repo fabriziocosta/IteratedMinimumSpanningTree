@@ -715,3 +715,24 @@ main.explorer-shell { --header-offset: var(--header-height); }
     padding-block: 7px;
   }
 }
+
+/* Put a readable label above the tile without shrinking its preview or blocking clicks. */
+.explorer-views .neighbor-cell:has(.neighborhood-item-label) { position: relative; }
+.explorer-views .neighborhood-item-label {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 3px;
+  inset-block-end: 3px;
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border: 1px solid var(--target-label-color, var(--line));
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 10px;
+  line-height: 1.2;
+  pointer-events: none;
+}

@@ -83,7 +83,8 @@ original width × height in pixels for images, and nodes plus edges for
 graphs. Plotly appearance preferences are saved in the browser.
 When coloring by a category, Explorer draws the largest class behind the
 others so it cannot obscure rarer labels. The order does not change as you pan
-or zoom.
+or zoom. Turn on **Neighborhood → Labels** to see the map’s selected label
+on each tile. This works without a supervised target or a new fit.
 
 Refreshing the same tab reopens the current dataset and embedding, including
 the selected item, map position, display and fit settings, and pinned D3

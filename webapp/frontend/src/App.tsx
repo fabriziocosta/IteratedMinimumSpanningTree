@@ -117,12 +117,17 @@ function App() {
   const [estimator, setEstimator] = useState<Record<string, unknown>>(initialSession.estimator)
   const [vectorizer, setVectorizer] = useState<Record<string, unknown>>(initialSession.vectorizer)
   const [targetColumn, setTargetColumn] = useState(initialSession.targetColumn)
-  const [targetCategories, setTargetCategories] = useState<string[]>([])
   const [showTargetLabels, setShowTargetLabels] = useState(initialSession.showTargetLabels)
-  const labelsAvailable = Boolean(targetColumn && targetCategories.length)
-  const labelsChecked = labelsAvailable && showTargetLabels
   const [colorColumn, setColorColumn] = useState(initialSession.colorColumn)
   const [categoryValues, setCategoryValues] = useState<string[]>([])
+  const columns = dataset?.metadata_columns ?? []
+  const neighborhoodLabelColumn = [colorColumn, targetColumn, conventionalLabelColumn(columns)].find((column) => column && columns.includes(column)) ?? ''
+  const neighborhoodLabelKey = JSON.stringify([dataset?.id, neighborhoodLabelColumn])
+  const [fallbackLabels, setFallbackLabels] = useState<{ key: string; categories: string[] } | null>(null)
+  const neighborhoodCategories = neighborhoodLabelColumn === colorColumn ? categoryValues
+    : fallbackLabels?.key === neighborhoodLabelKey ? fallbackLabels.categories : []
+  const labelsAvailable = !!neighborhoodLabelColumn
+  const labelsChecked = labelsAvailable && showTargetLabels
   const [largestClass, setLargestClass] = useState<string | null>(null)
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null)
   const [showDatasetStats, setShowDatasetStats] = useState(initialSession.showDatasetStats)
@@ -369,13 +374,13 @@ function App() {
   }, [dataset?.id, colorColumn])
 
   useEffect(() => {
-    if (!dataset || !targetColumn || !dataset.metadata_columns.includes(targetColumn)) { setTargetCategories([]); return }
+    if (!dataset || !neighborhoodLabelColumn || neighborhoodLabelColumn === colorColumn) return
     let live = true
-    api<{ categories: string[] }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(targetColumn)}`)
-      .then((result) => { if (live) setTargetCategories(result.categories) })
-      .catch(() => { if (live) setTargetCategories([]) })
+    api<{ categories: string[] }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(neighborhoodLabelColumn)}`)
+      .then((result) => { if (live) setFallbackLabels({ key: neighborhoodLabelKey, categories: result.categories }) })
+      .catch(() => { if (live) setFallbackLabels(null) })
     return () => { live = false }
-  }, [dataset?.id, targetColumn])
+  }, [dataset?.id, neighborhoodLabelColumn, neighborhoodLabelKey, colorColumn])
 
   useEffect(() => {
     if (!dataset || !colorColumn || !dataset.metadata_columns.includes(colorColumn)) { setDatasetSummary(null); return }
@@ -1234,8 +1239,8 @@ function App() {
             <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
             <div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>
             <button type="button" className="neighborhood-label-switch" role="switch"
-              title={targetColumn ? `Outline by ${targetColumn}` : 'Choose a metadata target to show label colors'}
-              aria-label="Show target-label colors" aria-checked={labelsChecked} disabled={!labelsAvailable}
+              title={neighborhoodLabelColumn ? `Show ${neighborhoodLabelColumn} on neighborhood tiles` : 'Choose a map color column to label neighborhood tiles'}
+              aria-label="Show neighborhood labels" aria-checked={labelsChecked} disabled={!labelsAvailable}
               onClick={() => setShowTargetLabels((visible) => !visible)}>
               <span>Labels</span><span className="label-switch-state" aria-hidden="true">{labelsChecked ? 'Yes' : 'No'}</span>
               <span className="label-switch-track" aria-hidden="true"><span /></span>
@@ -1291,21 +1296,23 @@ function App() {
             const point = cell.center ? undefined : cell.point
             const previewItem = cell.center ? (selectedId ? sourcePreviews[selectedId] || detail : undefined) : (point ? sourcePreviews[point.id] : undefined)
             const textPreview = previewItem?.modality === 'text'
-            const labelValue = targetColumn ? previewItem?.metadata?.[targetColumn] : undefined
-            const labelPalette = targetColumn === colorColumn ? mapPalette : CLASS_PALETTE
-            const labelIndex = labelsChecked && labelValue !== undefined ? targetCategories.indexOf(String(labelValue)) : -1
-            const labelStyle = labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? { '--target-label-color': paletteColor(labelPalette, labelIndex) } as React.CSSProperties : undefined
+            const labelValue = labelsChecked ? (point?.metadata?.[neighborhoodLabelColumn] ?? previewItem?.metadata?.[neighborhoodLabelColumn]) : undefined
+            const labelText = labelValue == null || String(labelValue) === '' ? '' : String(labelValue)
+            const labelPalette = neighborhoodLabelColumn === colorColumn ? mapPalette : CLASS_PALETTE
+            const labelIndex = labelText && neighborhoodCategories.length <= CLASS_PALETTE.length ? neighborhoodCategories.indexOf(labelText) : -1
+            const labelStyle = labelIndex >= 0 ? { '--target-label-color': paletteColor(labelPalette, labelIndex) } as React.CSSProperties : undefined
             const cellStyle = gridShape === 'hex' ? hexCellStyle(cell.row, cell.col, gridSize) : { gridRow: cell.row + 1, gridColumn: cell.col + 1 }
             return <button
               key={`${cell.row}-${cell.col}`}
-              className={`neighbor-cell ${cell.center ? 'center-cell center-item-cell' : ''} ${point ? 'has-point' : ''} ${selectedId === point?.id ? 'is-selected' : ''} ${textPreview ? 'text-cell' : ''} ${labelIndex >= 0 && labelIndex < CLASS_PALETTE.length ? 'target-label-edge' : ''} ${gridShape === 'hex' ? 'hex-cell' : ''}`}
+              className={`neighbor-cell ${cell.center ? 'center-cell center-item-cell' : ''} ${point ? 'has-point' : ''} ${selectedId === point?.id ? 'is-selected' : ''} ${textPreview ? 'text-cell' : ''} ${labelIndex >= 0 ? 'target-label-edge' : ''} ${gridShape === 'hex' ? 'hex-cell' : ''}`}
               style={{ ...cellStyle, ...labelStyle }}
               onClick={() => { if (!cell.center && point) { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(false) } }}
               onDoubleClick={() => { if (cell.center) { if (selectedPoint) setDetailOpen(true) } else if (point) { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) } }}
-              title={point ? `Click to center · double-click to inspect ${point.id}` : cell.center ? `Double-click to inspect ${selectedId || 'selected item'}` : 'No item in this direction'}
+              title={labelText ? `${neighborhoodLabelColumn}: ${labelText} · Double-click to inspect` : point ? `Click to center · double-click to inspect ${point.id}` : cell.center ? `Double-click to inspect ${selectedId || 'selected item'}` : 'No item in this direction'}
               disabled={!cell.center && !point}
             >
           {cell.center ? selectedId ? <NeighborPreview item={previewItem} fontSize={neighborTextFontSize} /> : <span className="center-cross">✦</span> : point ? <NeighborPreview item={previewItem} fontSize={neighborTextFontSize} /> : <span className="empty-cell-dot"/>}
+              {labelText && <span className="neighborhood-item-label">{labelText}</span>}
             </button>
           })}
         </div>}
