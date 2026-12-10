@@ -13,6 +13,7 @@ to how IMSTE fits or how Explorer runs.
 | [05 Speed and memory](05_speed_memory.ipynb) | How long do fits take and what is their peak memory? Includes isolated RSS and IMSTE's stage timings. |
 | [06 ZADU robustness](06_zadu_robustness.ipynb) | Do conclusions survive measures of group distortion, density, rank error, and label distortion? |
 | [07 Visual diagnostics](07_visual_diagnostics.ipynb) | Where do the maps disagree? Matched scatterplots and ambient/geodesic distance rank plots. |
+| [08 Landmark distance ablation](08_landmark_distance_ablation.ipynb) | Does a landmark loss improve IMSTE's global fidelity without sacrificing neighbor recall? Standalone experimental notebook; set `IMSTE_LANDMARK_MODE=compare` for the matched four-dataset run. |
 
 ## Run on the Mac
 
