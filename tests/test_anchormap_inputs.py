@@ -61,3 +61,10 @@ def test_rebuilt_requires_opt_in(tmp_path, monkeypatch):
     monkeypatch.setenv("IMSTE_ANCHORMAP_ALLOW_REBUILT", "1")
     assert a.select(()) == ("anchor_rebuilt__cifar10",)
     assert bc.load_dataset("anchor_rebuilt__cifar10")[0].shape == (60, 3)
+
+
+def test_editable_local_selection_overrides_environment(monkeypatch):
+    monkeypatch.setenv("IMSTE_BENCH_DATASETS", "all")
+    assert a.select((), ["local:pbmc3k", "local:swissroll"]) == ("pbmc3k", "swissroll")
+    with pytest.raises(ValueError, match="Unknown local"):
+        a.select((), "local:invalid")

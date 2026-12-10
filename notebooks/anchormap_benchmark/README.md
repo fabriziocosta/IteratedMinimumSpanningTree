@@ -56,14 +56,19 @@ are not lightweight. Leave the machine idle for timing runs.
 32 development, 32 validation, and seven test inputs. The eight notebooks share
 this selector. Leave it unset to keep the original smoke/four-dataset defaults.
 
-From the benchmark folder in Jupyter, set these in a new cell **before** setup,
-then run the notebook:
+Edit **Notebook settings** near the top of any notebook, then choose **Run All**:
 
 ```python
-import os
-os.environ["IMSTE_BENCH_DATASETS"] = "digits,dilbert"  # or development, validation, test, all, ready
-os.environ["IMSTE_BENCH_MAX_POINTS"] = "6000"          # optional matched fit cap
+RUN_MODE = "full"  # notebook 05 uses RUN_PROFILE instead
+DATASETS_TO_RUN = ["local:pbmc3k", "local:swissroll"]  # local pilot inputs
+MAX_ROWS = None
 ```
+
+Use `"ready"` for all currently prepared published inputs, `"all"` for
+the complete catalog, a published split name, or a list of published IDs
+such as `["digits", "dilbert"]`. The background runner can still set the
+same options through environment variables. The visual notebook displays and
+writes both plots for **every** selected dataset, not just the first one.
 
 Remove the cap for full input sizes where the notebook’s own profile allows it.
 `all` and named splits require every selected dataset; `ready` uses only

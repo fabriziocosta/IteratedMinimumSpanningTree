@@ -36,9 +36,11 @@ def input_id(name):
     return None
 
 
-def select(default):
+def select(default, selection=None):
     """Keep legacy defaults; opt into a split or a comma-separated list of exact IDs."""
-    selection = os.environ.get("IMSTE_BENCH_DATASETS", "").strip()
+    if isinstance(selection, (list, tuple)):
+        selection = ",".join(selection)
+    selection = (os.environ.get("IMSTE_BENCH_DATASETS", "") if selection is None else selection).strip()
     if not selection:
         return tuple(default)
     datasets = []
@@ -48,6 +50,11 @@ def select(default):
             datasets.extend(ALL if part == "all" else (name for name in ALL if input_id(name)))
         elif part in SPLITS:
             datasets.extend(SPLITS[part])
+        elif part.startswith("local:"):
+            key = part.split(":", 1)[1]
+            if key not in {"mnist", "news20", "pbmc3k", "swissroll", "digits", "fmnist"}:
+                raise ValueError(f"Unknown local IMSTE input: {key!r}")
+            datasets.append(part)
         elif part in ALL:
             datasets.append(part)
         else:
@@ -55,14 +62,14 @@ def select(default):
     datasets = tuple(dict.fromkeys(datasets))
     if not datasets:
         raise FileNotFoundError(f"No prepared AnchorMap files under {data_dir() / 'prepared'}.")
-    missing = [name for name in datasets if not input_id(name)]
+    missing = [name for name in datasets if not name.startswith("local:") and not input_id(name)]
     if missing:
         raise FileNotFoundError(
             f"{len(missing)} selected AnchorMap inputs missing: {', '.join(missing)}. "
             f"Expected prepared files under {data_dir() / 'prepared'}. "
             "Check the download status, or explicitly select ready inputs with IMSTE_BENCH_DATASETS=ready."
         )
-    return tuple(input_id(name) for name in datasets)
+    return tuple(name.split(":", 1)[1] if name.startswith("local:") else input_id(name) for name in datasets)
 
 
 def result_suffix(mode, names):
