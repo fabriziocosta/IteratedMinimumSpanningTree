@@ -95,7 +95,9 @@ again. Files selected but not yet imported need to be chosen again.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and parameters for a new fit.
 
-Select a point and double-click a neighborhood tile to inspect it.
+Select a point to see its neighborhood. Tiles in the current grid have red
+outlines on the global map; the center keeps its larger ring. Double-click
+a tile to inspect it.
 
 ## Supported uploads
 

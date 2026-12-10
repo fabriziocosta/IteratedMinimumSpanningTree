@@ -152,7 +152,7 @@ function App() {
   const [gridShape, setGridShape] = useState<'square' | 'hex'>(initialSession.gridShape)
   const [neighbors, setNeighbors] = useState<Point[]>([])
   const [sourcePreviews, setSourcePreviews] = useState<Record<string, Item>>({})
-  const [neighborCenter, setNeighborCenter] = useState<{ x: number; y: number } | null>(null)
+  const [neighborCenter, setNeighborCenter] = useState<NeighborResponse['center'] | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [viewBounds, setViewBounds] = useState<Bounds | null>(initialSession.viewBounds)
   const [rasterUrl, setRasterUrl] = useState('')
@@ -571,35 +571,33 @@ function App() {
         remember(detailCache.current, detailKey, item, 120)
         return item
       })
-    const neighborKey = `${run.id}|${selectedId}`
+    const radius = Math.floor(gridSize / 2)
+    const capacity = gridShape === 'hex' ? 3 * radius * (radius + 1) : gridSize * gridSize - 1
+    const neighborKey = `${run.id}|${selectedId}|${capacity}`
     const neighborPromise = neighborsCache.current.get(neighborKey)
       ? Promise.resolve(neighborsCache.current.get(neighborKey)!)
-      : api<NeighborResponse>(`/api/runs/${run.id}/neighbors?item_id=${encodeURIComponent(selectedId)}&count=120`).then((local) => {
+      : api<NeighborResponse>(`/api/runs/${run.id}/neighbors?item_id=${encodeURIComponent(selectedId)}&count=${capacity}`).then((local) => {
         remember(neighborsCache.current, neighborKey, local, 300)
         return local
       })
-    Promise.all([itemPromise, neighborPromise]).then(([item, local]) => {
-      const radius = Math.floor(gridSize / 2)
-      const capacity = gridShape === 'hex' ? 3 * radius * (radius + 1) : gridSize * gridSize - 1
-      const visibleNeighbors = local.neighbors.slice(0, capacity)
-      const previewIds = visibleNeighbors.map((neighbor) => neighbor.id)
+    Promise.all([itemPromise, neighborPromise]).then(async ([item, local]) => {
+      if (!live) return
+      setDetail(item); setNeighbors(local.neighbors); setNeighborCenter(local.center)
+      const previewIds = local.neighbors.slice(0, capacity).map((neighbor) => neighbor.id)
       const missingIds = previewIds.filter((id) => !previewCache.current.has(`${dataset.id}|${id}`))
-      const previewPromise = missingIds.length ? api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ item_ids: missingIds }),
-      }) : Promise.resolve([] as Item[])
-      return previewPromise.then((previews) => {
+      for (let offset = 0; offset < missingIds.length && live; offset += 120) {
+        const previews = await api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ item_ids: missingIds.slice(offset, offset + 120) }),
+        })
+        if (!live) return
         previews.forEach((preview) => remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500))
-        const visiblePreviews = Object.fromEntries(previewIds.flatMap((id) => {
-          const preview = previewCache.current.get(`${dataset.id}|${id}`)
-          return preview ? [[id, preview]] : []
-        }))
-        if (live) {
-          setDetail(item); setNeighbors(local.neighbors); setNeighborCenter(local.center)
-          setSourcePreviews(visiblePreviews)
-        }
-      })
-    }).catch((e) => setError((e as Error).message))
+      }
+      if (live) setSourcePreviews(Object.fromEntries(previewIds.flatMap((id) => {
+        const preview = previewCache.current.get(`${dataset.id}|${id}`)
+        return preview ? [[id, preview]] : []
+      })))
+    }).catch((e) => { if (live) setError((e as Error).message) })
     return () => { live = false }
   }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape])
 
@@ -633,6 +631,42 @@ function App() {
     return { groups, grouped, count: points.length }
   }, [view, colorColumn, categoryValues, rasterUrl])
 
+  const gridCells = useMemo<Cell[]>(() => {
+    const half = Math.floor(gridSize / 2)
+    const cells: Cell[] = []
+    for (let row = 0; row < gridSize; row++) for (let col = 0; col < gridSize; col++) {
+      const q = col - half; const r = row - half
+      if (gridShape === 'hex' && Math.abs(q + r) > half) continue
+      if (row === half && col === half) cells.push({ row, col, center: true })
+      else cells.push({ row, col })
+    }
+    if (!selectedId || !view || neighborCenter?.id !== selectedId) return cells
+    const available = cells.filter((cell) => !cell.center)
+    const sorted = neighbors.filter((point) => point.id !== selectedId).sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))
+    const maxDistance = sorted.at(-1)?.distance || 1
+    const placed = new Map<string, Point>()
+    for (const point of sorted) {
+      const angle = Math.atan2(point.y - (neighborCenter?.y || 0), point.x - (neighborCenter?.x || 0))
+      const radius = Math.min(1, (point.distance || 0) / maxDistance)
+      let best: Cell | undefined; let bestScore = Infinity
+      for (const cell of available) {
+        if (placed.has(`${cell.row}-${cell.col}`)) continue
+        const q = cell.col - half; const r = cell.row - half
+        const dx = gridShape === 'hex' ? Math.sqrt(3) * (q + r / 2) : q
+        const dy = gridShape === 'hex' ? -1.5 * r : -r
+        const cellAngle = Math.atan2(dy, dx)
+        let angleDiff = Math.abs(angle - cellAngle); angleDiff = Math.min(angleDiff, Math.PI * 2 - angleDiff)
+        const cellRadius = Math.hypot(dx, dy) / (gridShape === 'hex' ? Math.max(Math.sqrt(3) * half, 1) : Math.hypot(half, half))
+        const score = angleDiff + Math.abs(radius - cellRadius) * 0.65
+        if (score < bestScore) { best = cell; bestScore = score }
+      }
+      if (best) placed.set(`${best.row}-${best.col}`, point)
+    }
+    return cells.map((cell) => cell.center ? cell : { ...cell, point: placed.get(`${cell.row}-${cell.col}`) })
+  }, [gridSize, gridShape, selectedId, neighbors, view, neighborCenter])
+
+  const visibleNeighborhood = useMemo(() => gridCells.flatMap((cell) => cell.point ? [cell.point] : []), [gridCells])
+
   const plotData = useMemo<Data[]>(() => {
     const { groups, grouped, count } = plotGroups
     const usePlotly = rendererMode === 'plotly'
@@ -645,14 +679,24 @@ function App() {
       hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
-    // Draw only the selection ring on top; the original marker or raster stays intact.
-    if (neighborCenter) traces.push({
+    // Draw the exact tile set above the map without replacing its point colors.
+    const outlined = grouped || rasterUrl && colorColumn
+      ? visibleNeighborhood.filter((point) => isCategoryVisible(String(point.metadata?.[colorColumn] ?? '')))
+      : visibleNeighborhood
+    if (outlined.length) traces.push({
+      type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
+      customdata: outlined.map((point) => point.id),
+      marker: { size: rasterUrl ? 7 : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
+      hoverinfo: 'skip', name: 'Neighborhood items', showlegend: false,
+    })
+    // Keep the center's larger offset ring separate from the neighbor edges.
+    if (neighborCenter?.id === selectedId) traces.push({
       type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
       marker: { size: size + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, rasterUrl, neighborCenter, colorColumn, hiddenCategories, rendererMode, plotAppearance, mapPalette])
+  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, rendererMode, plotAppearance, mapPalette])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}
@@ -723,40 +767,6 @@ function App() {
     root.addEventListener('click', handleMapClick)
     return () => root.removeEventListener('click', handleMapClick)
   }, [run?.id, run?.status, view, rasterUrl, viewBounds])
-
-  const gridCells = useMemo<Cell[]>(() => {
-    const half = Math.floor(gridSize / 2)
-    const cells: Cell[] = []
-    for (let row = 0; row < gridSize; row++) for (let col = 0; col < gridSize; col++) {
-      const q = col - half; const r = row - half
-      if (gridShape === 'hex' && Math.abs(q + r) > half) continue
-      if (row === half && col === half) cells.push({ row, col, center: true })
-      else cells.push({ row, col })
-    }
-    if (!selectedId || !view) return cells
-    const available = cells.filter((cell) => !cell.center)
-    const sorted = [...neighbors].sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))
-    const maxDistance = sorted.at(-1)?.distance || 1
-    const placed = new Map<string, Point>()
-    for (const point of sorted) {
-      const angle = Math.atan2(point.y - (neighborCenter?.y || 0), point.x - (neighborCenter?.x || 0))
-      const radius = Math.min(1, (point.distance || 0) / maxDistance)
-      let best: Cell | undefined; let bestScore = Infinity
-      for (const cell of available) {
-        if (placed.has(`${cell.row}-${cell.col}`)) continue
-        const q = cell.col - half; const r = cell.row - half
-        const dx = gridShape === 'hex' ? Math.sqrt(3) * (q + r / 2) : q
-        const dy = gridShape === 'hex' ? -1.5 * r : -r
-        const cellAngle = Math.atan2(dy, dx)
-        let angleDiff = Math.abs(angle - cellAngle); angleDiff = Math.min(angleDiff, Math.PI * 2 - angleDiff)
-        const cellRadius = Math.hypot(dx, dy) / (gridShape === 'hex' ? Math.max(Math.sqrt(3) * half, 1) : Math.hypot(half, half))
-        const score = angleDiff + Math.abs(radius - cellRadius) * 0.65
-        if (score < bestScore) { best = cell; bestScore = score }
-      }
-      if (best) placed.set(`${best.row}-${best.col}`, point)
-    }
-    return cells.map((cell) => cell.center ? cell : { ...cell, point: placed.get(`${cell.row}-${cell.col}`) })
-  }, [gridSize, gridShape, selectedId, neighbors, view, neighborCenter])
 
   const renderGraph = () => {
     if (graphLayout === 'dot' && detail?.graph_svg_url) {
@@ -1136,7 +1146,7 @@ function App() {
             </button>
           })}
         </div>}
-        <div className="panel-footer neighborhood-footer">{selectedId ? `${neighbors.length} nearest neighbors · Double-click a tile to inspect it` : ''}</div>
+        <div className="panel-footer neighborhood-footer">{selectedId ? `${visibleNeighborhood.length} shown · Double-click a tile to inspect it` : ''}</div>
       </article> :
 
       <article className="panel detail-panel">
