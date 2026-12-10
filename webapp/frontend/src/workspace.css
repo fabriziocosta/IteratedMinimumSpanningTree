@@ -1,16 +1,19 @@
 /* Transposon Studio visual tokens, adapted to the Explorer’s three-column workspace. */
 :root {
-  --ink: #23354a;
-  --muted: #526479;
+  --ink: #294762;
+  --muted: #4d647b;
   --line: #d3dce6;
   --blue: #3a5b7d;
-  --navy: #23354a;
+  --navy: #253f59;
   --surface: #fff;
   --shadow: 0 3px 13px #22374a10;
   --workspace: #f3f6fa;
   --card-heading: #d9e3ef;
   --bar: #f1f5f9;
   --active: #dce8f6;
+  --action-surface: #edf3f8;
+  --action-border: #b6c9db;
+  --action-hover: #e1ebf4;
   color: var(--ink);
   background: var(--workspace);
 }
@@ -20,6 +23,7 @@ main.explorer-shell {
   --gutter: clamp(9px, 1.1vw, 17px);
   --header-height: 78px;
   font-family: system-ui, sans-serif;
+  color: var(--ink);
   padding: 0 var(--gutter) var(--gutter);
 }
 /* Center the wordmark and attach a small, unboxed version to its baseline. */
@@ -37,6 +41,7 @@ main.explorer-shell {
 .explorer-shell .brand-title {
   margin: 0;
   text-align: center;
+  color: var(--navy);
   font: 790 clamp(1.75rem, 3.7vw, 3rem)/1.08 system-ui, sans-serif;
   letter-spacing: -.045em;
 }
@@ -84,7 +89,7 @@ main.explorer-shell {
 }
 .parameters-sidebar :is(.start-choice h2, .pipeline-step-title h2, .view-settings h2) {
   font-size: 13px;
-  color: var(--ink);
+  color: var(--blue);
 }
 .parameters-sidebar :is(.pipeline-step-title p, .start-choice p, .vectorizer-note, .tuning-note, .pipeline-fit small, .field) { color: var(--muted); }
 .parameters-sidebar .pipeline-step-title {
@@ -168,7 +173,7 @@ main.explorer-shell {
 }
 .parameters-sidebar :is(.start-choice-buttons button.active, .fit-mode-toggle button.active, .shape-toggle button.active, .label-toggle.active) {
   background: var(--active);
-  color: #294d6e;
+  color: var(--blue);
   border-color: #a2b8cd;
 }
 .parameters-sidebar .primary-button { background: var(--blue); box-shadow: none; }
@@ -177,7 +182,7 @@ main.explorer-shell {
 .explorer-shell :is(button, input, select, textarea, summary, a):focus-visible,
 .parameters-sidebar .file-button:focus-within { outline: 2px solid #426e99; outline-offset: 2px; }
 
-.parameters-sidebar .view-settings h3 { margin: 10px 0 5px; font-size: 12px; color: var(--ink); }
+.parameters-sidebar .view-settings h3 { margin: 10px 0 5px; font-size: 12px; color: var(--blue); }
 .parameters-sidebar .view-settings :is(.global-controls, .grid-controls) {
   width: 100%;
   max-width: none;
@@ -261,7 +266,7 @@ main.explorer-shell {
   border-bottom: 1px solid var(--line);
   background: var(--card-heading);
 }
-.explorer-views .panel-heading h2 { color: var(--ink); font-size: 14px; }
+.explorer-views .panel-heading h2 { color: var(--blue); font-size: 14px; }
 .explorer-views .panel-footer { padding-inline: 10px; background: var(--bar); }
 .explorer-views .global-legend-footer:not(:has(.class-legend)), .explorer-views .neighborhood-footer:empty { display: none; }
 .explorer-views .empty-map .map-center { padding: 0 16px; text-align: center; color: var(--muted); }
@@ -298,7 +303,7 @@ main.explorer-shell {
   padding: 8px 12px;
   border-radius: 3px 3px 0 0;
   background: var(--card-heading);
-  color: var(--ink);
+  color: var(--blue);
   font: 760 14px/1.35 system-ui, sans-serif;
 }
 .parameters-sidebar .configuration-card > .studio-section-heading { margin: 0; }
@@ -655,17 +660,30 @@ main.explorer-shell { --header-offset: var(--header-height); }
   justify-content: flex-end;
   gap: 5px;
 }
+.explorer-shell .secondary-button {
+  color: var(--blue);
+  background: var(--action-surface);
+  border: 1px solid var(--action-border);
+}
+.explorer-shell .secondary-button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--action-hover);
+  border-color: var(--blue);
+}
+
 .explorer-views .panel-heading .viewport-refit-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
   padding: 6px 10px;
+  border-radius: 4px;
   white-space: nowrap;
 }
 
 
 .explorer-views .panel-heading .viewport-refit-action .studio-icon {
+  color: currentColor;
   flex: none;
   width: 13px;
   height: 13px;
