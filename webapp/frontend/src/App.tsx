@@ -596,9 +596,10 @@ function App() {
         remember(neighborsCache.current, neighborKey, local, 300)
         return local
       })
-    Promise.all([itemPromise, neighborPromise]).then(async ([item, local]) => {
+    const displayItem = itemPromise.then((item) => { if (live) setDetail(item) })
+    Promise.all([displayItem, neighborPromise]).then(async ([, local]) => {
       if (!live) return
-      setDetail(item); setNeighbors(local.neighbors); setNeighborCenter(local.center)
+      setNeighbors(local.neighbors); setNeighborCenter(local.center)
       const previewIds = local.neighbors.slice(0, capacity).map((neighbor) => neighbor.id)
       const missingIds = previewIds.filter((id) => !previewCache.current.has(`${dataset.id}|${id}`))
       for (let offset = 0; offset < missingIds.length && live; offset += 120) {
@@ -772,6 +773,7 @@ function App() {
   useEffect(() => {
     const root = plotRef.current as (HTMLDivElement & { _fullLayout?: any }) | null
     if (!root || !run || !view) return
+    let pendingPick: AbortController | undefined
     const handleMapClick = (click: MouseEvent) => {
       const full = root._fullLayout
       if (!full || (click.target as HTMLElement)?.closest('.modebar')) return
@@ -782,10 +784,21 @@ function App() {
       const x = full.xaxis.p2d(px); const y = full.yaxis.p2d(py)
       const span = Math.max(Math.abs((viewBounds?.xmax || 1) - (viewBounds?.xmin || 0)), Math.abs((viewBounds?.ymax || 1) - (viewBounds?.ymin || 0)))
       const maxDistance = Math.max(span * 0.025, 1e-8)
-      api<{ id: string; x: number; y: number }>(`/api/runs/${run.id}/pick?x=${x}&y=${y}&max_distance=${maxDistance}`).then((picked) => { setSelectedId(picked.id); setSelectedPoint(picked); setDetailOpen(false) }).catch(() => {})
+      pendingPick?.abort()
+      const pick = new AbortController()
+      pendingPick = pick
+      api<{ id: string; x: number; y: number }>(`/api/runs/${run.id}/pick?x=${x}&y=${y}&max_distance=${maxDistance}`, { signal: pick.signal })
+        .then((picked) => {
+          if (pick.signal.aborted) return
+          // Update the selection without switching between Neighborhood and Selected item.
+          setSelectedId(picked.id); setSelectedPoint(picked)
+        }).catch(() => {})
     }
     root.addEventListener('click', handleMapClick)
-    return () => root.removeEventListener('click', handleMapClick)
+    return () => {
+      pendingPick?.abort()
+      root.removeEventListener('click', handleMapClick)
+    }
   }, [run?.id, run?.status, view, rasterUrl, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => (
@@ -1216,7 +1229,7 @@ function App() {
       <article className="panel detail-panel">
         <PanelHeading icon="file" title="Selected item" trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
-          {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>Choose an item from the map or neighborhood.</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
+          {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>{selectedId ? "Loading selected item…" : "Choose an item from the map or neighborhood."}</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
         </div>
         {detail && <div className="item-report" aria-label="Selected item information">
           <span><b>ID:</b><strong>{detail.id}</strong></span>

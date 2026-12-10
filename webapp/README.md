@@ -110,7 +110,8 @@ again. Files selected but not yet imported need to be chosen again.
 
 Select a point to see its neighborhood. Tiles in the current grid have red
 outlines on the global map; the center keeps its larger ring. Double-click
-a tile to inspect it.
+a tile to inspect it. While **Selected item** is open, clicking another point
+on the global map replaces the item without closing the panel.
 
 ## Supported uploads
 
