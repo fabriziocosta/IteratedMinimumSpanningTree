@@ -39,6 +39,7 @@ from .store import Store
 from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
                           read_files, read_tgz, read_zip, use_folder_labels)
 from .server_control import RestartGuard, ServerControl
+from .text_features import DEFAULT_PCA_DIMENSIONS, MAX_PCA_DIMENSIONS, sparse_pca_scores
 
 
 app = FastAPI(title="IMSTE Explorer", version="0.1.0")
@@ -61,6 +62,7 @@ _run_controls: dict[str, "RunControl"] = {}
 _run_controls_lock = threading.Lock()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
 _excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
+_EXPLORER_FIT_DEFAULTS = {"n_msts": 3, "negative_ratio": 2, "n_epochs": 50}
 
 
 class RunControl:
@@ -293,6 +295,9 @@ def _vectorize_dataset(
             if "empty vocabulary" in str(exc):
                 raise ValueError("TF-IDF found no usable words. Include documents with words of at least two characters.") from exc
             raise
+        if dimensions := vectorizer_options.get("pca_dimensions", 0):
+            report_progress(0.5)
+            features = sparse_pca_scores(features, dimensions)
         report_progress(0.96)
     elif dataset["modality"] == "image" and image_method in {"none", "pixels"}:
         pixel_size = int(vectorizer_options.pop("pixel_size", 28))
@@ -558,7 +563,7 @@ def estimator_parameters() -> list[dict[str, Any]]:
     for name, parameter in _estimator_signature.parameters.items():
         if name in _excluded_params:
             continue
-        default = parameter.default
+        default = _EXPLORER_FIT_DEFAULTS.get(name, parameter.default)
         if default is inspect.Parameter.empty:
             continue
         output.append({
@@ -790,8 +795,12 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
         if method not in ("embeddinggemma", "tfidf"):
             raise HTTPException(400, "Text method must be 'embeddinggemma' or 'tfidf'.")
         if method == "tfidf":
-            allowed = {"method", "ngram_max", "max_features"}
-            for key, default, low, high in (("ngram_max", 2, 1, 2), ("max_features", 60_000, 1, 200_000)):
+            allowed = {"method", "ngram_max", "max_features", "pca_dimensions"}
+            for key, default, low, high in (
+                ("ngram_max", 2, 1, 2),
+                ("max_features", 60_000, 1, 200_000),
+                ("pca_dimensions", DEFAULT_PCA_DIMENSIONS, 0, MAX_PCA_DIMENSIONS),
+            ):
                 option = value.get(key, default)
                 if type(option) is not int or not low <= option <= high:
                     raise HTTPException(400, f"TF-IDF {key} must be an integer from {low} to {high}.")
@@ -832,6 +841,8 @@ def start_preprocess(
     if dataset["item_count"] < 2:
         raise HTTPException(400, "At least two items are required to preprocess a dataset.")
     vectorizer = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
+    if vectorizer.get("method") == "tfidf":
+        vectorizer.setdefault("pca_dimensions", DEFAULT_PCA_DIMENSIONS)
     cached = store.find_cached_preprocess(dataset_id, vectorizer)
     if cached and cached.get("feature_path") and Path(cached["feature_path"]).is_file():
         return cached
@@ -918,7 +929,10 @@ def create_run(
     if len(store.items(dataset_id)) < 2:
         raise HTTPException(400, "At least two items are required to fit IMSTE.")
     vectorizer_options = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
-    estimator_options = settings.get("estimator", {})
+    supplied_estimator = settings.get("estimator", {})
+    if not isinstance(supplied_estimator, dict):
+        raise HTTPException(400, "IMSTE settings must be an object.")
+    estimator_options = {**_EXPLORER_FIT_DEFAULTS, **supplied_estimator}
     allowed = {item["name"] for item in estimator_parameters()}
     unknown = set(estimator_options) - allowed
     if unknown:

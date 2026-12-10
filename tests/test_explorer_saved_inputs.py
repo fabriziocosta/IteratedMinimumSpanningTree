@@ -4,9 +4,17 @@ import unittest
 from pathlib import Path
 
 from webapp.backend.app.store import Store
+from webapp.backend.app import main
 
 
 class SavedInputsTests(unittest.TestCase):
+    def test_explorer_defaults_are_distinct_from_library_defaults(self):
+        defaults = {p["name"]: p["default"] for p in main.estimator_parameters()}
+        expected = {"n_msts": 3, "negative_ratio": 2, "n_epochs": 50}
+        self.assertEqual({k: defaults[k] for k in expected}, expected)
+        signature = main._estimator_signature
+        self.assertEqual([signature.parameters[k].default for k in expected], [15, 5, 200])
+
     def test_scope_status_and_artifact_availability(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

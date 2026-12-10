@@ -54,13 +54,22 @@ export function loadExplorerSession(): ExplorerSession {
   const bounds = object(stored.viewBounds)
   const tuningSamples = Math.round(number(stored.tuningSamples, 10, 1, 100))
   const gridRadius = Math.round((number(stored.gridSize, 7, 3, 19) - 1) / 2)
+  const estimator = { ...object(stored.estimator) }
+  // Existing runs keep their settings. Upgrade older, unmodified fit drafts.
+  if (!runId && stored.fitDefaultsVersion !== 2 &&
+      estimator.n_msts === 15 && estimator.negative_ratio === 5 && estimator.n_epochs === 200) {
+    delete estimator.n_msts
+    delete estimator.negative_ratio
+    delete estimator.n_epochs
+  }
+
   return {
     datasetId,
     runId,
     startMode: stored.startMode === 'existing' ? 'existing' : 'pipeline',
     modality: stored.modality === 'image' || stored.modality === 'graph' ? stored.modality : 'text',
     preprocessId: datasetId ? string(stored.preprocessId) : '',
-    estimator: object(stored.estimator),
+    estimator,
     vectorizer: object(stored.vectorizer),
     targetColumn: datasetId ? string(stored.targetColumn) : '',
     colorColumn: datasetId ? string(stored.colorColumn) : '',
@@ -92,5 +101,5 @@ export function loadExplorerSession(): ExplorerSession {
 }
 
 export function saveExplorerSession(session: ExplorerSession) {
-  try { sessionStorage.setItem(KEY, JSON.stringify(session)) } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(KEY, JSON.stringify({ ...session, fitDefaultsVersion: 2 })) } catch { /* Storage is optional. */ }
 }

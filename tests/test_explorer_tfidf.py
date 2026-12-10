@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 import numpy as np
-from scipy.sparse import issparse
+from scipy.sparse import csr_matrix, issparse
+from sklearn.decomposition import PCA
 
 from webapp.backend.app import main
 
@@ -24,6 +25,29 @@ class TfidfTests(unittest.TestCase):
         self.assertEqual(limited.shape, (3, 2))
         self.assertEqual(updates[-1], 0.96)
 
+    def test_centered_pca_matches_dense_reference_without_densifying_terms(self):
+        dense = np.array([[1., 0., 3.], [2., 3., 0.], [1., 1., 1.], [0., 2., 2.]])
+        with patch.object(csr_matrix, "toarray", side_effect=AssertionError("Full matrix was densified")):
+            reduced = main.sparse_pca_scores(csr_matrix(dense), 2)
+        expected = PCA(n_components=2).fit_transform(dense)
+        np.testing.assert_allclose(reduced.mean(axis=0), 0, atol=1e-6)
+        np.testing.assert_allclose(reduced @ reduced.T, expected @ expected.T, atol=1e-6)
+        self.assertEqual(reduced.dtype, np.float32)
+        full = main.sparse_pca_scores(csr_matrix(dense), 50)
+        self.assertEqual(full.shape, (4, 3))
+        np.testing.assert_allclose(full @ full.T, (dense - dense.mean(0)) @ (dense - dense.mean(0)).T, atol=1e-6)
+        self.assertEqual(main.sparse_pca_scores(csr_matrix(dense[:2]), 50).shape, (2, 1))
+        np.testing.assert_array_equal(main.sparse_pca_scores(csr_matrix(np.ones((4, 3))), 2), 0.)
+
+    def test_pca_applies_after_tfidf_and_raw_is_still_available(self):
+        items = [{"text": text} for text in ("red river", "red forest", "blue river")]
+        dataset = {"modality": "text"}
+        reduced = main._vectorize_dataset(dataset, items, {"method": "tfidf", "pca_dimensions": 50}, lambda _: None)
+        raw = main._vectorize_dataset(dataset, items, {"method": "tfidf", "pca_dimensions": 0}, lambda _: None)
+        self.assertEqual(reduced.shape, (3, 2))
+        self.assertFalse(issparse(reduced))
+        self.assertTrue(issparse(raw))
+
     def test_invalid_settings_and_empty_vocabulary(self):
         dataset = {"modality": "text"}
         for settings in (
@@ -31,6 +55,9 @@ class TfidfTests(unittest.TestCase):
             {"method": "tfidf", "ngram_max": 3},
             {"method": "tfidf", "max_features": True},
             {"method": "tfidf", "device": "mps"},
+            {"method": "tfidf", "pca_dimensions": -1},
+            {"method": "tfidf", "pca_dimensions": 513},
+            {"method": "embeddinggemma", "pca_dimensions": 50},
             {"ngram_max": 2},
         ):
             with self.subTest(settings=settings), self.assertRaises(HTTPException) as error:

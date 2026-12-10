@@ -619,3 +619,5 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .parameters-sidebar .embedding-generator .primary-preprocess { grid-template-columns: minmax(0, 1fr); }
 .parameters-sidebar .embedding-generator .field { min-width: 0; }
 .parameters-sidebar .embedding-choice + .intake-hint { margin-top: 8px; }
+
+.parameters-sidebar .tfidf-pca-field { grid-column: 1 / -1; }

@@ -505,7 +505,7 @@ function App() {
       : dataset.modality === 'image'
         ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
         : vectorizer.method === 'tfidf'
-          ? { method: 'tfidf', ngram_max: Number(vectorizer.ngram_max ?? 2), max_features: Number(vectorizer.max_features ?? 60000) }
+          ? { method: 'tfidf', ngram_max: Number(vectorizer.ngram_max ?? 2), max_features: Number(vectorizer.max_features ?? 60000), pca_dimensions: Number(vectorizer.pca_dimensions ?? 50) }
           : { model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto', ...(vectorizer.max_seq_length != null ? { max_seq_length: vectorizer.max_seq_length } : {}) }
   }
   const featuresReady = !!dataset && preprocess?.dataset_id === dataset.id && preprocess.status === 'succeeded'
@@ -784,6 +784,9 @@ function App() {
   const imageUsesPixels = dataset?.modality === 'image' && vectorizer.method !== 'embeddinggemma'
   const ready = run?.status === 'succeeded'
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
+  const pcaInput = String(vectorizer.pca_dimensions ?? 50)
+  const invalidPca = modality === 'text' && vectorizer.method === 'tfidf' &&
+    (!pcaInput.trim() || !Number.isInteger(Number(pcaInput)) || Number(pcaInput) < 0 || Number(pcaInput) > 512)
   const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
   const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'Text documents, ZIP/TGZ, CSV or JSON' : 'Graph JSON'
   const prepActive = !!preprocess && runningStatus(preprocess.status)
@@ -808,7 +811,7 @@ function App() {
       : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
         ? `Pixels · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
         : settings.method === 'tfidf'
-          ? `TF-IDF · ${settings.ngram_max === 1 ? 'words' : 'words + pairs'} · up to ${Number(settings.max_features ?? 60000).toLocaleString()} terms`
+          ? `TF-IDF${settings.pca_dimensions ? ` + PCA (up to ${settings.pca_dimensions}D)` : ''} · ${settings.ngram_max === 1 ? 'words' : 'words + pairs'} · up to ${Number(settings.max_features ?? 60000).toLocaleString()} terms`
           : String(settings.model_name || 'google/embeddinggemma-2')
     return `${description} · ${new Date(entry.created_at).toLocaleString()}`
   }
@@ -996,12 +999,19 @@ function App() {
             const max_features = event.target.value
             setVectorizer((current) => ({ ...current, max_features }))
           }} /></label>
+          <label className="field tfidf-pca-field"><span>PCA dimensions</span>
+            <input type="number" min={0} max={512} step={1} value={pcaInput} aria-describedby="tfidf-pca-hint" aria-invalid={invalidPca} onChange={(event) => {
+              const pca_dimensions = event.target.value
+              setVectorizer((current) => ({ ...current, pca_dimensions }))
+            }} />
+            <span className="intake-hint" id="tfidf-pca-hint">{invalidPca ? 'Enter a whole number from 0 to 512.' : '0 keeps raw TF-IDF. Small datasets may produce fewer dimensions.'}</span>
+          </label>
         </> : modality === 'text' ? <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /><Field label="Max tokens" value={vectorizer.max_seq_length ?? 2048} onChange={(value) => { setVectorizer((v) => ({ ...v, max_seq_length: value })) }} kind="number" /></> : <><Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => { setVectorizer((v) => ({ ...v, radius: value })) }} kind="number" /><Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => { setVectorizer((v) => ({ ...v, distance: value })) }} kind="number" /><Field label="Bits" value={vectorizer.nbits ?? 12} onChange={(value) => { setVectorizer((v) => ({ ...v, nbits: value })) }} kind="number" /><Field label="Parallel" value={vectorizer.parallel ?? false} onChange={(value) => { setVectorizer((v) => ({ ...v, parallel: value })) }} kind="boolean" /></>}
       </div>
       </details>
       <div className="preprocess-next">
         <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved inputs…' : prepActive ? 'See the progress above.' : 'Generate the inputs before fitting IMSTE.'}</span>
-        {!prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={dataset.item_count < 2}><StudioIcon name="play" />{preprocessing ? 'Generating…' : 'Generate embedding'}</button>}
+        {!prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={dataset.item_count < 2 || invalidPca}><StudioIcon name="play" />{preprocessing ? 'Generating…' : 'Generate embedding'}</button>}
       </div>
       {dataset.item_count < 2 && <p className="intake-hint">At least two items are required.</p>}
       {preprocess?.status === 'failed' && <div className="error-banner">Generation failed: {preprocess.error || preprocess.stage}</div>}
@@ -1017,7 +1027,7 @@ function App() {
         }}>Reuse this map’s fit settings</button>}
       </> : dataset ? <>
       <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
-      {featuresReady && preprocess?.settings.method === 'tfidf' && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
+      {featuresReady && preprocess?.settings.method === 'tfidf' && !preprocess.settings.pca_dimensions && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
       <div className="settings-content">
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure advanced-fit">

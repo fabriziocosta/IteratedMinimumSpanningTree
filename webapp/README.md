@@ -87,11 +87,14 @@ again. Files selected but not yet imported need to be chosen again.
 2. Under **Embedding**, choose an existing input embedding to reuse its features
    or **Generate new input embedding** to configure the text method, image
    representation or graph kernel. Text supports **EmbeddingGemma 2** and
-   **TF-IDF**. TF-IDF runs locally without a model download and saves sparse
-   word and word-pair features. For large TF-IDF corpora, selecting
+   **TF-IDF**. TF-IDF runs locally without a model download. New TF-IDF
+   embeddings use centered PCA with up to 50 dimensions by default. Change
+   **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Previously
+   saved inputs are unchanged. With raw TF-IDF on large corpora, selecting
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
+   New Explorer fits default to 3 MSTs, a negative ratio of 2 and 50 epochs.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and parameters for a new fit.
 
