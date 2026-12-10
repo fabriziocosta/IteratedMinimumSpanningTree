@@ -90,6 +90,20 @@ include documented regenerated representations from `regenerated/`, set
 `IMSTE_ANCHORMAP_ALLOW_REBUILT=1`; those rows carry `anchor_rebuilt__`, not
 `anchor__`. Report their results separately when making an exact replication claim.
 
+The optional rebuild command uses pinned public model and dataset revisions.
+It retains download caches and writes output checksums and provenance to
+`data/anchormap_71/regeneration_status.json`. The historic ResNet-50 encoding
+pipeline was not published; its new recreation is not equivalent to the old
+matrix. Keep this work away from timed benchmarks.
+
+```sh
+~/.venvs/imste-benchmark/bin/python -m pip install -r notebooks/anchormap_benchmark/requirements-embeddings.txt
+~/.venvs/imste-benchmark/bin/python notebooks/anchormap_benchmark/rebuild_anchor_features.py
+```
+
+To resume the same rebuild after an interruption, repeat the command. Append
+`--prefetch-only` to download without encoding.
+
 For the full campaign, run each notebook on each available input and checkpoint
 the output and coverage, then rerun the same command to pick up newly prepared
 inputs. This explicitly uses full dataset sizes and collects duration and peak

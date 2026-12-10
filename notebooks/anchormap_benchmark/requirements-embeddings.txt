@@ -1,0 +1,7 @@
+# Optional, only for rebuilding unpublished AnchorMap representations.
+# CLIP's official checkpoint requires restricted torch loading (PyTorch >=2.6).
+torch>=2.6
+transformers>=5
+huggingface-hub>=1
+pyarrow>=18
+safetensors>=0.5
