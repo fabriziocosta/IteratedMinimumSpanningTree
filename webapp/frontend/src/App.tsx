@@ -35,6 +35,10 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   return response.json() as Promise<T>
 }
 
+const PRIMARY_IMSTE_PARAMETERS = [
+  'n_msts', 'n_epochs', 'negative_ratio', 'gravity_strength', 'mean_shift_iterations',
+] as const
+
 const PARAMETER_LABELS: Record<string, string> = {
   label_strength: 'classification_target_strength',
   target_strength: 'regression_target_strength',
@@ -768,6 +772,12 @@ function App() {
     return () => root.removeEventListener('click', handleMapClick)
   }, [run?.id, run?.status, view, rasterUrl, viewBounds])
 
+  const renderEstimatorField = (parameter: Parameter) => (
+    <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
+      value={estimator[parameter.name] ?? parameter.default} kind={parameter.kind}
+      onChange={(value) => setEstimator((current) => ({ ...current, [parameter.name]: value }))} />
+  )
+
   const renderGraph = () => {
     if (graphLayout === 'dot' && detail?.graph_svg_url) {
       return <GraphvizDetail key={detail.graph_svg_url} url={detail.graph_svg_url} id={detail.id} />
@@ -1030,9 +1040,16 @@ function App() {
       {featuresReady && preprocess?.settings.method === 'tfidf' && !preprocess.settings.pca_dimensions && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
       <div className="settings-content">
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
-        <details className="settings-disclosure advanced-fit">
-          <summary>Advanced IMSTE parameters</summary>
-          <div className="parameter-grid">{parameters.map((parameter) => <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name} value={estimator[parameter.name] ?? parameter.default} kind={parameter.kind} onChange={(value) => setEstimator((current) => ({ ...current, [parameter.name]: value }))} />)}</div>
+        <details className="settings-disclosure basic-fit" id="imste-default-parameters" open>
+          <summary>Parameters</summary>
+          <div className="parameter-grid">{PRIMARY_IMSTE_PARAMETERS.flatMap((name) => {
+            const parameter = parameters.find((entry) => entry.name === name)
+            return parameter ? [renderEstimatorField(parameter)] : []
+          })}</div>
+        </details>
+        <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
+          <summary>Advanced Parameters</summary>
+          <div className="parameter-grid">{parameters.map(renderEstimatorField)}</div>
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>

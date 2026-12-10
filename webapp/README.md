@@ -94,6 +94,9 @@ again. Files selected but not yet imported need to be chosen again.
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
+   The **Parameters** panel contains MSTs, epochs, negative ratio, gravity
+   strength and mean-shift iterations. **Advanced Parameters** contains all
+   settings. The panels open independently and edits in either update both.
    New Explorer fits default to 3 MSTs, a negative ratio of 2 and 50 epochs.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and parameters for a new fit.
