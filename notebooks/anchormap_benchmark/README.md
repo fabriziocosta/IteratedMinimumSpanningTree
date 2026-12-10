@@ -17,21 +17,27 @@ to how IMSTE fits or how Explorer runs.
 
 ## Run on the Mac
 
-Use a separate environment so this does not change the Explorer environment.
-From the repository root:
+From the repository root, run the setup script once. On Apple Silicon,
+install Homebrew's OpenMP first if needed (`brew install libomp`).
 
 ```sh
-python3.12 -m venv ~/.venvs/imste-benchmark
-source ~/.venvs/imste-benchmark/bin/activate
-python -m pip install -e '.[notebook]'
-python -m pip install -r notebooks/anchormap_benchmark/requirements.txt
-jupyter lab notebooks/anchormap_benchmark
+bash notebooks/anchormap_benchmark/setup_kernel.sh
 ```
 
-If the AnchorMap native library can't load `libomp.dylib` on Apple Silicon,
-ensure OpenMP is installed (`brew install libomp` if needed) and start
-Jupyter with `DYLD_LIBRARY_PATH="$(brew --prefix libomp)/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"`.
-Do not change the system loader configuration. If you want to verify the
+In Jupyter or VS Code, choose the registered **Python 3.12 (IMSTE Benchmark)**
+kernel, then restart the kernel and use **Run All**. In VS Code, choose
+**Select Another Kernel → Jupyter Kernel** if the current interpreter is
+still selected. Installing packages on the terminal's Python does not make
+them available in a different notebook kernel. The registered kernel also
+sets the macOS OpenMP path without changing system settings.
+
+To start a new JupyterLab instance from the repository root:
+
+```sh
+~/.venvs/imste-benchmark/bin/python -m jupyter lab notebooks/anchormap_benchmark
+```
+
+If you want to verify the
 notebook without optional baselines, set `IMSTE_BENCH_METHODS=pca,imste`;
 the ZADU notebook additionally needs ZADU and the timing notebook uses its own
 method list.
