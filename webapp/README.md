@@ -225,3 +225,13 @@ local launcher on a fixed loopback port. Active jobs, including paused jobs
 still held in memory, block restart. Let them finish or choose **Stop** in the
 progress controls. A reload-mode or externally hosted server must be restarted
 through its launcher.
+
+
+### Refit a viewport
+
+Zoom or pan the **Global view**, then choose **Refit viewport** to fit IMSTE
+on just the visible items (2–2,000), excluding labels hidden in the legend.
+The refit uses the source map’s input features and fit parameters, not its
+projected coordinates. It opens in Plotly with live styling and its own
+neighborhoods. **Back to global** restores the source viewport. Finished
+viewport refits are saved separately; the source map is not changed.

@@ -647,3 +647,10 @@ main.explorer-shell { --header-offset: var(--header-height); }
 :is(.explorer-shell, .full-graph-page) :is(.settings-disclosure, .server-card)[open] > summary::after {
   transform: translateY(-50%) rotate(45deg);
 }
+
+
+.explorer-views .panel-heading .viewport-refit-action {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  white-space: nowrap;
+}

@@ -15,7 +15,7 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: { vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { viewport_refit?: { source_run_id: string; bounds: Bounds; count: number }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number; word_count?: number; item_size?: number }
@@ -126,9 +126,12 @@ function App() {
   const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
   const [isolatedCategory, setIsolatedCategory] = useState<string | null>(initialSession.isolatedCategory)
   const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>(initialSession.rendererMode)
+  const [refitStarting, setRefitStarting] = useState(false)
+  const localRefit = run?.settings.viewport_refit
+  const mapRenderer = localRefit ? 'plotly' : rendererMode
   const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
-  const mapPalette = rendererMode === 'plotly' ? PALETTES[plotAppearance.palette].colors : CLASS_PALETTE
+  const mapPalette = mapRenderer === 'plotly' ? PALETTES[plotAppearance.palette].colors : CLASS_PALETTE
   useEffect(() => { saveAppearance(plotAppearance) }, [plotAppearance])
   const [modality, setModality] = useState<'text' | 'image' | 'graph'>(initialSession.modality)
   const [textColumn, setTextColumn] = useState(initialSession.textColumn)
@@ -493,6 +496,36 @@ function App() {
     } catch (e) { setError((e as Error).message) } finally { setUploading(false) }
   }
 
+  const changeMap = (id: string, bounds: Bounds | null) => {
+    if (refreshTimer.current !== undefined) {
+      window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
+    }
+    setStartMode('existing'); setRunId(id); setViewBounds(bounds)
+    setView(null); setRasterUrl(''); setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null)
+  }
+
+  const refitViewport = async () => {
+    if (!run || run.status !== 'succeeded' || !run.feature_path || localRefit || refitStarting) return
+    // Read the axes that Plotly actually displays (zoom changes are debounced in React).
+    const axes = (plotRef.current as (HTMLDivElement & { _fullLayout?: {
+      xaxis?: {range?: number[]}; yaxis?: {range?: number[]}
+    } }) | null)?._fullLayout
+    const x = axes?.xaxis?.range, y = axes?.yaxis?.range
+    if (!x || !y || x.length !== 2 || y.length !== 2 || [...x, ...y].some((n) => !Number.isFinite(n))) return
+    const bounds = { xmin: Math.min(...x), xmax: Math.max(...x), ymin: Math.min(...y), ymax: Math.max(...y) }
+    const hidden = colorColumn && categoryValues.length <= CLASS_PALETTE.length
+      ? categoryValues.filter((category) => !isCategoryVisible(category)) : []
+    setError(''); setRefitStarting(true)
+    try {
+      const result = await api<Run>(`/api/runs/${encodeURIComponent(run.id)}/viewport-refit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bounds, color_column: colorColumn, hidden_categories: hidden }),
+      })
+      setRuns((current) => [result, ...current.filter((entry) => entry.id !== result.id)])
+      changeMap(result.id, null)
+    } catch (e) { setError((e as Error).message) } finally { setRefitStarting(false) }
+  }
+
   const startFit = async () => {
     if (!dataset || !featuresReady || !preprocess) return
     setError(''); setFitting(true)
@@ -554,12 +587,12 @@ function App() {
     setLoading(true)
     const params = new URLSearchParams()
     if (viewBounds) Object.entries(viewBounds).forEach(([key, value]) => params.set(key, String(value)))
-    params.set('limit', rendererMode === 'plotly' ? '1000000' : '10000')
+    params.set('limit', mapRenderer === 'plotly' ? '1000000' : '10000')
     api<View>(`/api/runs/${run.id}/view?${params}`)
       .then(async (result) => {
         if (!live) return
         setView(result); setPickedCount(result.visible_count)
-        const useDatashader = rendererMode === 'datashader'
+        const useDatashader = mapRenderer === 'datashader'
         if (useDatashader && viewBounds) {
           const rasterOptions: Record<string, string | number> = { ...viewBounds, width: 1100, height: 760 }
           if (colorColumn) rasterOptions.color_column = colorColumn
@@ -573,7 +606,7 @@ function App() {
       .catch((e) => setError(e.message))
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [run?.id, run?.status, viewBounds, colorColumn, rendererMode, hiddenCategories, isolatedCategory, categoryValues])
+  }, [run?.id, run?.status, viewBounds, colorColumn, mapRenderer, hiddenCategories, isolatedCategory, categoryValues])
 
   useEffect(() => {
     if (!run || !dataset || !selectedId || run.status !== 'succeeded') { setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({}); return }
@@ -686,7 +719,7 @@ function App() {
 
   const plotData = useMemo<Data[]>(() => {
     const { groups, grouped, count } = plotGroups
-    const usePlotly = rendererMode === 'plotly'
+    const usePlotly = mapRenderer === 'plotly'
     const scale = usePlotly ? plotAppearance.dotSize / 100 : 1
     const size = (count > 3000 ? 5 : 8) * scale
     const sizedMarkers = usePlotly && !!dataset
@@ -717,7 +750,7 @@ function App() {
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, rendererMode, plotAppearance, mapPalette, dataset?.modality])
+  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, mapRenderer, plotAppearance, mapPalette, dataset?.modality])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}
@@ -842,8 +875,8 @@ function App() {
   const featureOptions = featuresReady && preprocess && !savedFeatures.some((entry) => entry.id === preprocess.id)
     ? [preprocess, ...savedFeatures] : savedFeatures
   const showingSavedMap = startMode === 'existing' && ready
-  const embeddingChoice = showingSavedMap ? `map:${runId}` : featuresReady ? `input:${preprocess?.id}` : 'new'
-  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading
+  const embeddingChoice = showingSavedMap || localRefit ? `map:${runId}` : featuresReady ? `input:${preprocess?.id}` : 'new'
+  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || refitStarting
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
     const description = modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · connector ${settings.connector ?? 0}${settings.use_simplex_features ? ` · simplex ≤ ${settings.simplex_feature_order ?? 2}` : ''} · ${settings.nbits ?? 12} bits`
@@ -881,7 +914,7 @@ function App() {
     setPreprocess(saved || null)
     if (saved) setVectorizer(saved.settings)
   }
-  const mapStatus = ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.'
+  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.'
       : !dataset ? 'Choose a data type and a dataset to get started.'
       : !featuresReady ? 'Choose or generate an input embedding, or open a saved 2D map.'
       : 'Fit IMSTE to create the 2D map.'
@@ -1004,6 +1037,9 @@ function App() {
         <label className="field embedding-choice"><span>Embedding source</span><select value={embeddingChoice} disabled={workflowBusy || restoringPipelineConfiguration} onChange={(event) => chooseEmbedding(event.target.value)}>
           <option value="new">Generate new input embedding</option>
           {featureOptions.length > 0 && <optgroup label="Saved input embeddings">{featureOptions.map((entry) => <option key={entry.id} value={`input:${entry.id}`}>{inputName(entry)}</option>)}</optgroup>}
+          {runs.some((entry) => entry.settings.viewport_refit && entry.status !== 'succeeded') &&
+            <optgroup label="Other viewport refits">{runs.filter((entry) => entry.settings.viewport_refit && entry.status !== 'succeeded').map((entry) =>
+              <option key={entry.id} value={`map:${entry.id}`}>{runName(entry)} · {entry.status}</option>)}</optgroup>}
           {completedRuns.length > 0 && <optgroup label="Saved 2D maps · open directly">{completedRuns.map((entry) => <option key={entry.id} value={`map:${entry.id}`}>{runName(entry)}</option>)}</optgroup>}
         </select></label>
         {showingSavedMap ? <p className="intake-hint">Viewing saved coordinates. No feature generation or IMSTE fit is needed.</p>
@@ -1129,10 +1165,10 @@ function App() {
             {graphLayout === 'force' && <ForceLayoutSettings options={forceOptions} onChange={setForceOptions} icon={<StudioIcon name="settings" />} />}
           </div>}
           <h3>Global view</h3>
-          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}<RendererToggle label="Map renderer" value={rendererMode} onChange={setRendererMode} options={[
+          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}{localRefit ? <span className="intake-hint">Plotly</span> : <RendererToggle label="Map renderer" value={rendererMode} onChange={setRendererMode} options={[
             { value: 'plotly', label: 'Plotly' }, { value: 'datashader', label: 'Datashader' },
-          ]} /></div>
-          {rendererMode === 'plotly' && <details className="settings-disclosure plot-appearance">
+          ]} />}</div>
+          {mapRenderer === 'plotly' && <details className="settings-disclosure plot-appearance">
             <summary><StudioIcon name="settings" />Map appearance</summary>
             <label className="field plot-dot-size"><span>Dot size <output aria-hidden="true">{plotAppearance.dotSize}%</output></span>
               <input type="range" min={50} max={300} step={5} value={plotAppearance.dotSize} aria-label="Dot size" aria-valuetext={`${plotAppearance.dotSize}%`} onChange={(e) => setPlotAppearance((current) => ({ ...current, dotSize: Number(e.target.value) }))} />
@@ -1175,7 +1211,15 @@ function App() {
 
     <section className="panels explorer-views" aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel">
-        <PanelHeading icon="scatter" title="Global view" />
+        <PanelHeading icon="scatter" title={localRefit ? `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
+          localRefit ? <button type="button" className="secondary-button viewport-refit-action"
+            disabled={!runs.some((entry) => entry.id === localRefit.source_run_id)}
+            onClick={() => { setError(''); changeMap(localRefit.source_run_id, localRefit.bounds) }}>Back to global</button>
+          : ready ? <button type="button" className="secondary-button viewport-refit-action"
+            disabled={!run?.feature_path || !view || refitStarting}
+            title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
+            onClick={() => void refitViewport()}>{refitStarting ? 'Starting…' : 'Refit viewport'}</button> : undefined
+        } />
         <div className="global-plot">
           {ready && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}

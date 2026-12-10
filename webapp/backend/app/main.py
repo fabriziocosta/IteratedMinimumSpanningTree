@@ -383,32 +383,49 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             _run_controls.pop(run_id, None)
         return
     work_dir = store.run_dir(run_id)
-    items = store.items(dataset["id"])
     settings = run["settings"]
+    local = settings.get("viewport_refit")
     try:
         preprocess_id = settings.get("preprocess_id")
         preprocess = store.preprocess(preprocess_id) if preprocess_id else None
         if preprocess_id and (not preprocess or preprocess["status"] != "succeeded" or not preprocess.get("feature_path")):
             raise ValueError("Complete preprocessing before starting the IMSTE embedding.")
         feature_path = Path(preprocess["feature_path"]) if preprocess else (Path(run["feature_path"]) if run.get("feature_path") else None)
-        if preprocess and feature_path and feature_path.is_file():
-            features = _load_matrix(feature_path)
+        if local:
+            items = _run_rows(run, store.summaries(dataset["id"]))
+            if not feature_path or not feature_path.is_file():
+                source = store.run(local["source_run_id"])
+                source_path = Path(source["feature_path"]) if source and source.get("feature_path") else None
+                if not source_path or not source_path.is_file():
+                    raise ValueError("The source map’s input features are no longer available.")
+                store.update_run(run_id, status="running", stage="selecting viewport features", progress=0.02)
+                _operation_checkpoint(run_id, control, "selecting viewport features", 0.02)
+                features = _load_matrix(source_path)[local["rows"]]
+                feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
+                _save_matrix(work_dir / "features", features)
+            else:
+                features = _load_matrix(feature_path)
             store.update_run(run_id, status="running", stage="optimizing", progress=0.1, error=None, feature_path=str(feature_path))
-        elif (run["status"] == "paused" or resume_after_restart) and feature_path and feature_path.is_file():
-            features = _load_matrix(feature_path)
-            store.update_run(run_id, status="running", stage="optimizing", progress=max(0.1, run["progress"]), error=None)
         else:
-            store.update_run(run_id, status="running", stage="vectorizing", progress=0.01, error=None)
-            _operation_checkpoint(run_id, control, "vectorizing", 0.01)
-            def report_vectorizing(fraction: float) -> None:
-                progress = max(0.01, 0.1 * fraction)
-                _operation_checkpoint(run_id, control, "vectorizing", progress)
-                store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
+            items = store.items(dataset["id"])
+            if preprocess and feature_path and feature_path.is_file():
+                features = _load_matrix(feature_path)
+                store.update_run(run_id, status="running", stage="optimizing", progress=0.1, error=None, feature_path=str(feature_path))
+            elif (run["status"] == "paused" or resume_after_restart) and feature_path and feature_path.is_file():
+                features = _load_matrix(feature_path)
+                store.update_run(run_id, status="running", stage="optimizing", progress=max(0.1, run["progress"]), error=None)
+            else:
+                store.update_run(run_id, status="running", stage="vectorizing", progress=0.01, error=None)
+                _operation_checkpoint(run_id, control, "vectorizing", 0.01)
+                def report_vectorizing(fraction: float) -> None:
+                    progress = max(0.01, 0.1 * fraction)
+                    _operation_checkpoint(run_id, control, "vectorizing", progress)
+                    store.update_run(run_id, status="running", stage="vectorizing", progress=progress)
 
-            features = _vectorize_dataset(dataset, items, settings.get("vectorizer", {}), report_vectorizing)
-            feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
-            _save_matrix(work_dir / "features", features)
-            store.update_run(run_id, status="running", stage="optimizing", progress=0.1, feature_path=str(feature_path))
+                features = _vectorize_dataset(dataset, items, settings.get("vectorizer", {}), report_vectorizing)
+                feature_path = work_dir / ("features.npz" if issparse(features) else "features.npy")
+                _save_matrix(work_dir / "features", features)
+                store.update_run(run_id, status="running", stage="optimizing", progress=0.1, feature_path=str(feature_path))
         _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
 
         estimator_options = dict(settings.get("estimator", {}))
@@ -1056,6 +1073,67 @@ def create_run(
     return run
 
 
+VIEWPORT_REFIT_LIMIT = 2000
+
+
+def _run_rows(run, values):
+    local = run["settings"].get("viewport_refit")
+    return [values[index] for index in local["rows"]] if local else values
+
+
+def _viewport_refit_rows(source, body, xy):
+    bounds = body.get("bounds")
+    names = ("xmin", "xmax", "ymin", "ymax")
+    if not isinstance(bounds, dict) or any(
+        type(bounds.get(name)) not in (float, int) or not -float("inf") < bounds[name] < float("inf") for name in names
+    ):
+        raise HTTPException(400, "Choose a finite map viewport.")
+    x0, x1, y0, y1 = (bounds[name] for name in names)
+    if x0 >= x1 or y0 >= y1:
+        raise HTTPException(400, "Choose a map viewport with a positive width and height.")
+    rows = np.flatnonzero((xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1))
+    color_column, hidden = body.get("color_column"), body.get("hidden_categories", [])
+    if not isinstance(hidden, list) or len(hidden) > 100 or any(not isinstance(label, str) for label in hidden):
+        raise HTTPException(400, "Invalid legend filter.")
+    if hidden:
+        dataset = store.dataset(source["dataset_id"])
+        if not isinstance(color_column, str) or color_column not in dataset["metadata_columns"]:
+            raise HTTPException(400, "Invalid legend column.")
+        items = store.summaries(source["dataset_id"])
+        excluded = set(hidden)
+        rows = [index for index in rows if str(items[index]["metadata"].get(color_column, "")) not in excluded]
+    count = len(rows)
+    if count < 2 or count > VIEWPORT_REFIT_LIMIT:
+        raise HTTPException(400, f"Viewport has {count:,} points. Select between 2 and {VIEWPORT_REFIT_LIMIT:,} points to refit.")
+    return {name: bounds[name] for name in names}, [int(index) for index in rows]
+
+
+@app.post("/api/runs/{run_id}/viewport-refit", status_code=202)
+def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: BackgroundTasks):
+    source = store.run(run_id)
+    if not source or source["status"] != "succeeded" or source["settings"].get("viewport_refit"):
+        raise HTTPException(409, "Open a completed global map before refitting a viewport.")
+    if not source.get("feature_path") or not Path(source["feature_path"]).is_file():
+        raise HTTPException(409, "This map has no saved input features to refit.")
+    bounds, rows = _viewport_refit_rows(source, body, _xy(_coordinates(source)))
+
+    base = source["settings"]
+    estimator = dict(base.get("estimator") or {})
+    estimator.update(n_components=2, init_coordinates=None)
+    estimator["n_msts"] = min(estimator.get("n_msts", 15), len(rows) // 2)
+    if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
+        estimator["include_knn_attraction"] = False
+    local = store.create_run(source["dataset_id"], {
+        "estimator": estimator,
+        "vectorizer": base.get("vectorizer", {}),
+        "target_column": base.get("target_column"),
+        "viewport_refit": {"source_run_id": run_id, "rows": rows, "bounds": bounds, "count": len(rows)},
+    }, f"Viewport refit · {len(rows):,} points")
+    _run_control(local["id"])
+    background_tasks.add_task(_run_fit, local["id"])
+    return local
+
+
 @app.get("/api/datasets/{dataset_id}/runs")
 def list_runs(dataset_id: str) -> list[dict[str, Any]]:
     if not store.dataset(dataset_id):
@@ -1183,7 +1261,7 @@ def view_points(
         raise HTTPException(409, "Run is not ready.")
     coords = _coordinates(run)
     dataset = store.dataset(run["dataset_id"])
-    items = store.summaries(dataset["id"])
+    items = _run_rows(run, store.summaries(dataset["id"]))
     xy = _xy(coords)
     minimum = xy.min(axis=0)
     maximum = xy.max(axis=0)
@@ -1199,6 +1277,8 @@ def view_points(
     result: dict[str, Any] = {"visible_count": int(len(indexes)), "bounds": bounds}
     if len(indexes) <= limit:
         sizes = store.visual_sizes(dataset["id"], dataset["modality"])
+        if sizes:
+            sizes = _run_rows(run, sizes)
         result["points"] = [
             {"id": items[index]["id"], "x": float(xy[index, 0]), "y": float(xy[index, 1]),
              "metadata": items[index].get("metadata", {}),
@@ -1232,7 +1312,7 @@ def raster(
     coords = _xy(_coordinates(run))
     frame = pd.DataFrame({"x": coords[:, 0], "y": coords[:, 1]})
     canvas = ds.Canvas(plot_width=width, plot_height=height, x_range=(xmin, xmax), y_range=(ymin, ymax))
-    summaries = store.summaries(run["dataset_id"])
+    summaries = _run_rows(run, store.summaries(run["dataset_id"]))
     color_values = [str(item.get("metadata", {}).get(color_column, "")) for item in summaries] if color_column else []
     categories = sorted(set(color_values)) if color_values else []
     try:
@@ -1266,7 +1346,7 @@ def pick_point(run_id: str, x: float, y: float, max_distance: float | None = Non
         raise HTTPException(404, "No point is close to the selected location.")
     dataset = store.dataset(run["dataset_id"])
     return {
-        "id": store.item_ids(dataset["id"])[int(index)],
+        "id": _run_rows(run, store.item_ids(dataset["id"]))[int(index)],
         "distance": float(distance),
         "x": float(coords[int(index), 0]),
         "y": float(coords[int(index), 1]),
@@ -1279,7 +1359,7 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
     if not run or run["status"] != "succeeded":
         raise HTTPException(409, "Run is not ready.")
     dataset = store.dataset(run["dataset_id"])
-    items = store.summaries(dataset["id"])
+    items = _run_rows(run, store.summaries(dataset["id"]))
     index_by_id = {item["id"]: index for index, item in enumerate(items)}
     if item_id not in index_by_id:
         raise HTTPException(404, "Item not found.")
@@ -1288,6 +1368,8 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
     index = index_by_id[item_id]
     distances, indexes = _tree(run_id, coords).query(xy[index], k=min(count + 1, len(items)))
     sizes = store.visual_sizes(dataset["id"], dataset["modality"])
+    if sizes:
+        sizes = _run_rows(run, sizes)
     result = []
     for distance, neighbor_index in zip(np.atleast_1d(distances), np.atleast_1d(indexes)):
         if int(neighbor_index) == index:
