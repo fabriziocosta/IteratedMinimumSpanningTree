@@ -450,12 +450,39 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             return
 
         estimator_options = dict(settings.get("estimator", {}))
+        stepwise = estimator_options.get("stepwise_refinement", False)
+        fit_pass = 1
+        last_stepwise_progress = 0.10
+
+        def step_phase(detail: str, fraction: float) -> None:
+            nonlocal last_stepwise_progress
+            start, end = (0.10, 0.52) if fit_pass == 1 else (0.52, 0.99)
+            dimensions = (estimator_options.get("intermediate_dimensions", 4) if fit_pass == 1
+                          else estimator_options.get("n_components", 2))
+            stage = f"Pass {fit_pass} of 2 · {dimensions}D · {detail}"
+            progress = start + (end - start) * min(max(fraction, 0), 1)
+            # Graph construction emits several subphases with independent counters.
+            progress = last_stepwise_progress = max(progress, last_stepwise_progress)
+            _operation_checkpoint(run_id, control, stage, progress)
+            store.update_run(run_id, status="running", stage=stage, progress=progress)
+
         def report_optimization(done: int, total: int) -> None:
+            if stepwise:
+                step_phase("optimizing", 0.2 + 0.8 * done / max(total, 1))
+                return
             progress = 0.1 + 0.9 * done / max(total, 1)
             _operation_checkpoint(run_id, control, "optimizing", progress)
             store.update_run(run_id, status="running", stage="optimizing", progress=progress)
 
         def report_mst(done: int, total: int, detail: str) -> None:
+            nonlocal fit_pass
+            if stepwise:
+                if detail in {"stepwise intermediate", "stepwise final"}:
+                    fit_pass = 1 if detail == "stepwise intermediate" else 2
+                    step_phase("starting", 0.0)
+                else:
+                    step_phase(detail, 0.2 * done / max(total, 1))
+                return
             progress = min(0.1, 0.01 + 0.09 * done / max(total, 1))
             stage = f"building graph: {detail}"
             _operation_checkpoint(run_id, control, stage, progress)
@@ -980,7 +1007,7 @@ def stop_preprocess(preprocess_id: str) -> dict[str, Any]:
     return store.preprocess(preprocess_id)
 
 
-def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
+def _fit_estimator_options(supplied: Any, *, tuning: bool = False) -> dict[str, Any]:
     """Treat blank required numeric controls like the defaults shown in Explorer."""
     if not isinstance(supplied, dict):
         raise HTTPException(400, "IMSTE settings must be an object.")
@@ -996,6 +1023,14 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     epochs = options["n_epochs"]
     if type(epochs) is not int or epochs < 0:
         raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")
+    if type(options.get("stepwise_refinement", False)) is not bool:
+        raise HTTPException(400, "Stepwise refinement must be true or false.")
+    if options.get("stepwise_refinement"):
+        final_dimensions = 2 if tuning else options.get("n_components", 2)
+        intermediate = options.get("intermediate_dimensions", 4)
+        if (type(final_dimensions) is not int or final_dimensions < 1
+                or type(intermediate) is not int or intermediate <= final_dimensions):
+            raise HTTPException(400, "Intermediate dimensions must be a whole number larger than the final dimensions.")
     return options
 
 
@@ -1011,7 +1046,7 @@ def create_run(
     if len(store.items(dataset_id)) < 2:
         raise HTTPException(400, "At least two items are required to fit IMSTE.")
     vectorizer_options = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
-    estimator_options = _fit_estimator_options(settings.get("estimator", {}))
+    estimator_options = _fit_estimator_options(settings.get("estimator", {}), tuning=bool(settings.get("tuning")))
     target_column = settings.get("target_column")
     label_strength = float(estimator_options.get("label_strength") or 0)
     target_strength = float(estimator_options.get("target_strength") or 0)

@@ -47,6 +47,11 @@ class _EstimatorGraphMethods:
         are available as ``embedding_``; feature-based ``transform`` is
         unavailable after ``fit_graph``.
         """
+        if self.stepwise_refinement:
+            raise ValueError("Stepwise refinement requires feature-based fit(X), not fit_graph().")
+        if hasattr(self, "stepwise_embedding_"):
+            del self.stepwise_embedding_
+        self.stepwise_intermediate_time_ = 0.0
         fit_started = time.perf_counter()
         options = self._validated_fit_options()
         for name in ("feature_neighbor_graph_", "feature_neighbor_graph_reused_"):

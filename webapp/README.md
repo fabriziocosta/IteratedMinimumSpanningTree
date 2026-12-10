@@ -107,6 +107,10 @@ again. Files selected but not yet imported need to be chosen again.
    strength and mean-shift iterations. **Advanced Parameters** contains all
    settings. The panels open independently and edits in either update both.
    New Explorer fits default to 3 MSTs, a negative ratio of 2 and 50 epochs.
+   **Stepwise refinement** is off by default. Enable it to run IMSTE first
+   in an intermediate space (4 dimensions by default), then use those
+   coordinates as features for the final fit. The first pass skips gravity
+   and mean shift because those refinements act on the first two axes.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and parameters for a new fit.
 

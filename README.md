@@ -36,6 +36,14 @@ model = IteratedMinimumSpanningTreeEmbedder(device="cpu", random_state=42)
 Y = model.fit_transform(X)
 ```
 
+For an optional two-pass embedding, use
+`IteratedMinimumSpanningTreeEmbedder(stepwise_refinement=True, intermediate_dimensions=4)`.
+IMSTE fits the original features in 4D, then fits a fresh 2D graph using
+the 4D coordinates as features. The first pass is available as
+`model.stepwise_embedding_`; gravity and mean shift run only after the
+final fit. This option is off by default.
+
+
 The core embedder learns coordinates for the fitted rows. Use
 `InductiveIMSTE` when you also need an approximate mapping for new rows.
 For precomputed sparse distance graphs, use `fit_graph_transform`.

@@ -62,6 +62,12 @@ class IteratedMinimumSpanningTreeEmbedder(
         be reused, with their rank incremented each time.
     n_components : int, default=2
         Number of embedding coordinates per sample.
+    stepwise_refinement : bool, default=False
+        Fit once in intermediate dimensions, then fit again using the
+        intermediate embedding as input features. Applies to feature-based fits.
+    intermediate_dimensions : int, default=4
+        Number of dimensions in the first pass when stepwise refinement is on.
+        Must be larger than the final n_components.
     pca_init : bool, default=True
         Initialize ``fit(X)`` coordinates from PCA on standardized features.
         ``fit_graph`` also uses PCA when ``init_features`` is supplied. Extra
@@ -263,9 +269,13 @@ class IteratedMinimumSpanningTreeEmbedder(
         target_bandwidth: float = 1.0,
         gravity_community_sample_size: int = 50000,
         gravity_min_dist_iterations: int = 32,
+        stepwise_refinement: bool = False,
+        intermediate_dimensions: int = 4,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
+        self.stepwise_refinement = stepwise_refinement
+        self.intermediate_dimensions = intermediate_dimensions
         self.n_epochs = n_epochs
         self.batch_size = batch_size
         self.learning_rate = learning_rate
@@ -1025,6 +1035,11 @@ class IteratedMinimumSpanningTreeEmbedder(
         ``init_coordinates`` starts from those coordinates instead and takes
         precedence over either setting.
 
+        With stepwise refinement, `stepwise_embedding_` is the first pass's
+        embedding, while `embedding_` is the final layout. Each pass reports
+        its own epoch counts, with pass boundaries reported by the MST callback.
+        The original input rows remain the input to `transform`.
+
         Successful fits expose stage timings in seconds: `graph_construction_time_`,
         `multilevel_initialization_time_`, `final_embedding_optimization_time_`,
         `embedding_optimization_time_`, `optimizer_negative_sampling_time_`,
@@ -1061,6 +1076,39 @@ class IteratedMinimumSpanningTreeEmbedder(
         X_checked = check_array(
             X, dtype=np.float64, ensure_2d=True, accept_sparse="csr"
         )
+        if not isinstance(self.stepwise_refinement, (bool, np.bool_)):
+            raise ValueError("stepwise_refinement must be a boolean.")
+        if hasattr(self, "stepwise_embedding_"):
+            del self.stepwise_embedding_
+        self.stepwise_intermediate_time_ = 0.0
+        original_features = X_checked
+        if self.stepwise_refinement:
+            dimensions = _positive_integer("intermediate_dimensions", self.intermediate_dimensions)
+            if dimensions <= options["n_components"]:
+                raise ValueError("intermediate_dimensions must be larger than n_components.")
+            if self.mst_progress_callback is not None:
+                self.mst_progress_callback(0, 1, "stepwise intermediate")
+            intermediate_started = time.perf_counter()
+            params = self.get_params(deep=False)
+            params.update(
+                n_components=dimensions,
+                stepwise_refinement=False,
+                input_preprocessor=None,
+                init_coordinates=None,
+                # These refinements change only the first two axes; apply them only
+                # to the final output, not to the geometry used to build its graph.
+                gravity_strength=0.0,
+                gravity_min_dist=0.0,
+                gravity_pack_regions=False,
+                mean_shift_iterations=0,
+            )
+            first_pass = IteratedMinimumSpanningTreeEmbedder(**params)
+            X_checked = first_pass.fit_transform(X_checked, y=y)
+            self.stepwise_embedding_ = X_checked
+            del first_pass
+            self.stepwise_intermediate_time_ = time.perf_counter() - intermediate_started
+            if self.mst_progress_callback is not None:
+                self.mst_progress_callback(0, 1, "stepwise final")
         if issparse(X_checked):
             X_checked = csr_matrix(X_checked)
             if self.mst_method == "famst":
@@ -1155,7 +1203,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             fit_started=fit_started,
             resolved_device=options["resolved_device"],
             schedule_by_rank=self.mst_method != "prim",
-            X_checked=X_checked,
+            X_checked=original_features if self.stepwise_refinement else X_checked,
             X_original=X,
             labels=y,
             initialization_features=metric_features,
