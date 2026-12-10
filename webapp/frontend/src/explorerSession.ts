@@ -14,7 +14,6 @@ export type ExplorerSession = {
   colorColumn: string
   hiddenCategories: string[]
   isolatedCategory: string | null
-  rendererMode: 'datashader' | 'plotly'
   showTargetLabels: boolean
   showDatasetStats: boolean
   textColumn: string
@@ -75,7 +74,6 @@ export function loadExplorerSession(): ExplorerSession {
     colorColumn: datasetId ? string(stored.colorColumn) : '',
     hiddenCategories: datasetId && Array.isArray(stored.hiddenCategories) ? stored.hiddenCategories.filter((value): value is string => typeof value === 'string') : [],
     isolatedCategory: datasetId && typeof stored.isolatedCategory === 'string' ? stored.isolatedCategory : null,
-    rendererMode: stored.rendererMode === 'datashader' ? 'datashader' : 'plotly',
     showTargetLabels: stored.showTargetLabels === true,
     showDatasetStats: stored.showDatasetStats === true,
     textColumn: string(stored.textColumn, 'text'),

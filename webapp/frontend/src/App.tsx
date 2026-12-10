@@ -133,15 +133,13 @@ function App() {
   const [showDatasetStats, setShowDatasetStats] = useState(initialSession.showDatasetStats)
   const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
   const [isolatedCategory, setIsolatedCategory] = useState<string | null>(initialSession.isolatedCategory)
-  const [rendererMode, setRendererMode] = useState<'datashader' | 'plotly'>(initialSession.rendererMode)
   const [refitStarting, setRefitStarting] = useState(false)
   const localRefit = run?.settings.viewport_refit
   const globalRefitSource = localRefit?.root_run_id ?? localRefit?.source_run_id
   const nestedRefit = !!localRefit && globalRefitSource !== localRefit.source_run_id
-  const mapRenderer = localRefit ? 'plotly' : rendererMode
   const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
-  const mapPalette = mapRenderer === 'plotly' ? PALETTES[plotAppearance.palette].colors : CLASS_PALETTE
+  const mapPalette = PALETTES[plotAppearance.palette].colors
   useEffect(() => { saveAppearance(plotAppearance) }, [plotAppearance])
   const [modality, setModality] = useState<'text' | 'image' | 'graph'>(initialSession.modality)
   const [textColumn, setTextColumn] = useState(initialSession.textColumn)
@@ -178,7 +176,6 @@ function App() {
   const [neighborCenter, setNeighborCenter] = useState<NeighborResponse['center'] | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [viewBounds, setViewBounds] = useState<Bounds | null>(initialSession.viewBounds)
-  const [rasterUrl, setRasterUrl] = useState('')
   const [pickedCount, setPickedCount] = useState(0)
   const [loading, setLoading] = useState(false)
   const [clockNow, setClockNow] = useState(Date.now())
@@ -247,12 +244,12 @@ function App() {
     saveExplorerSession({
       datasetId, runId, startMode, modality,
       preprocessId: preprocess?.dataset_id === datasetId ? preprocess?.id || '' : datasetId === initialSession.datasetId ? pendingPreprocessId : '',
-      estimator, vectorizer, targetColumn, colorColumn, hiddenCategories, isolatedCategory, rendererMode, showTargetLabels, showDatasetStats,
+      estimator, vectorizer, targetColumn, colorColumn, hiddenCategories, isolatedCategory, showTargetLabels, showDatasetStats,
       textColumn, idColumn, fitMode, tuningTask, tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight,
       selectedId, selectedPoint, imageNaturalSize, graphLayout, gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen,
     })
   }, [datasetsLoaded, dataset, datasetId, runId, startMode, modality, preprocess, estimator, vectorizer, targetColumn, colorColumn,
-    hiddenCategories, isolatedCategory, rendererMode, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
+    hiddenCategories, isolatedCategory, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
     tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight, selectedId, selectedPoint, imageNaturalSize, graphLayout,
     gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen, initialSession.datasetId, pendingPreprocessId])
 
@@ -344,7 +341,7 @@ function App() {
       runLoadSequence.current += 1
       setDatasetId(''); setRuns([]); setRunId(''); setPreprocess(null)
       setSelectedId(''); setSelectedPoint(null); setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({})
-      setView(null); setViewBounds(null); setRasterUrl(''); setPickedCount(0); setCategoryValues([])
+      setView(null); setViewBounds(null); setPickedCount(0); setCategoryValues([])
       setColorColumn(''); setTargetColumn(''); setVectorizer({}); setDetailOpen(false); setError('')
       previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
     } catch (e) { setError((e as Error).message) }
@@ -512,7 +509,7 @@ function App() {
       window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
     }
     setStartMode('existing'); setRunId(id); setViewBounds(bounds)
-    setView(null); setRasterUrl(''); setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null)
+    setView(null); setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null)
   }
 
   const refitViewport = async () => {
@@ -595,31 +592,22 @@ function App() {
   }
 
   useEffect(() => {
-    if (!run || run.status !== 'succeeded') { setView(null); setRasterUrl(''); setNeighbors([]); return }
+    if (!run || run.status !== 'succeeded') { setView(null); setNeighbors([]); return }
     let live = true
     setLoading(true)
     const params = new URLSearchParams()
     if (viewBounds) Object.entries(viewBounds).forEach(([key, value]) => params.set(key, String(value)))
-    params.set('limit', mapRenderer === 'plotly' ? '1000000' : '10000')
+    params.set('limit', '1000000')
     api<View>(`/api/runs/${run.id}/view?${params}`)
-      .then(async (result) => {
+      .then((result) => {
         if (!live) return
         setView(result); setPickedCount(result.visible_count)
-        const useDatashader = mapRenderer === 'datashader'
-        if (useDatashader && viewBounds) {
-          const rasterOptions: Record<string, string | number> = { ...viewBounds, width: 1100, height: 760 }
-          if (colorColumn) rasterOptions.color_column = colorColumn
-          const hidden = isolatedCategory === null ? hiddenCategories : categoryValues.filter((category) => category !== isolatedCategory)
-          if (hidden.length) rasterOptions.hidden_categories = JSON.stringify(hidden)
-          const rasterParams = new URLSearchParams(Object.entries(rasterOptions).map(([key, value]) => [key, String(value)]))
-          setRasterUrl(`/api/runs/${run.id}/raster.png?${rasterParams}`)
-        } else setRasterUrl('')
         if (!viewBounds) setViewBounds(result.bounds)
       })
       .catch((e) => setError(e.message))
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [run?.id, run?.status, viewBounds, colorColumn, mapRenderer, hiddenCategories, isolatedCategory, categoryValues])
+  }, [run?.id, run?.status, viewBounds])
 
   useEffect(() => {
     if (!run || !dataset || !selectedId || run.status !== 'succeeded') { setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({}); return }
@@ -685,14 +673,14 @@ function App() {
     const categories = grouped ? categoryValues : ['']
     const positions = new Map(categories.map((name, index) => [name, index]))
     const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[], sizes: [] as (number | undefined)[] }))
-    if (!rasterUrl) for (const point of points) {
+    for (const point of points) {
       const index = grouped ? positions.get(String(point.metadata?.[colorColumn] ?? '')) : 0
       if (index === undefined) continue
       const group = groups[index]
       group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id); group.sizes.push(point.word_count ?? point.item_size)
     }
     return { groups, grouped, count: points.length }
-  }, [view, colorColumn, categoryValues, rasterUrl])
+  }, [view, colorColumn, categoryValues])
 
   const gridCells = useMemo<Cell[]>(() => {
     const half = Math.floor(gridSize / 2)
@@ -730,18 +718,17 @@ function App() {
 
   const visibleNeighborhood = useMemo(() => gridCells.flatMap((cell) => cell.point ? [cell.point] : []), [gridCells])
 
-  const plotData = useMemo<Data[]>(() => {
+  const plotGeometry = useMemo<Data[]>(() => {
     const { groups, grouped, count } = plotGroups
-    const usePlotly = mapRenderer === 'plotly'
-    const scale = usePlotly ? plotAppearance.dotSize / 100 : 1
+    const scale = plotAppearance.dotSize / 100
     const size = (count > 3000 ? 5 : 8) * scale
-    const sizedMarkers = usePlotly && !!dataset
+    const sizedMarkers = !!dataset
     const reference = dataset ? SIZE_REFERENCE[dataset.modality] : 200
     const pointSize = (value?: number) => contrastMarkerDiameter(value, reference, plotAppearance.sizeContrast, scale)
-    const line = markerLine(usePlotly ? plotAppearance.outline : 'none')
-    const traces: Data[] = (grouped || (!rasterUrl && count) ? groups : []).map((group, index) => ({
+    const line = markerLine(plotAppearance.outline)
+    const traces: Data[] = (grouped || count ? groups : []).map((group, index) => ({
       type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
-      marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line, color: grouped || (usePlotly && plotAppearance.palette !== 'explorer') ? paletteColor(mapPalette, index) : '#315486', opacity: grouped ? 0.92 : 0.9 },
+      marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line, color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' },
       visible: !grouped || isCategoryVisible(group.name),
       hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
@@ -750,13 +737,13 @@ function App() {
     const backgroundIndex = grouped && largestClass !== null ? groups.findIndex((group) => group.name === largestClass) : -1
     if (backgroundIndex > 0) traces.unshift(...traces.splice(backgroundIndex, 1))
     // Draw the exact tile set above the map without replacing its point colors.
-    const outlined = grouped || rasterUrl && colorColumn
+    const outlined = grouped
       ? visibleNeighborhood.filter((point) => isCategoryVisible(String(point.metadata?.[colorColumn] ?? '')))
       : visibleNeighborhood
     if (outlined.length) traces.push({
       type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
-      marker: { size: rasterUrl ? 7 : sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width) : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
+      marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width) : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
       hoverinfo: 'skip', name: 'Neighborhood items', showlegend: false,
     })
     // Keep the center's larger offset ring separate from the neighbor edges.
@@ -766,7 +753,12 @@ function App() {
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, rasterUrl, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory, mapRenderer, plotAppearance, mapPalette, dataset?.modality, largestClass])
+  }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory,
+    plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
+  // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
+  const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl'
+    ? { ...trace, marker: { ...trace.marker, opacity: (100 - plotAppearance.transparency) / 100 } }
+    : trace), [plotGeometry, plotAppearance.transparency])
 
   const plotLayout = useMemo<Partial<Layout>>(() => {
     if (!view) return {}
@@ -777,10 +769,9 @@ function App() {
       paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
       xaxis: { range: [b.xmin, b.xmax], autorange: false, visible: false, showgrid: false, zeroline: false },
       yaxis: { range: [b.ymin, b.ymax], autorange: false, visible: false, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1 },
-      images: rasterUrl ? [{ source: rasterUrl, xref: 'x', yref: 'y', x: b.xmin, y: b.ymax, sizex: b.xmax - b.xmin, sizey: b.ymax - b.ymin, sizing: 'stretch', opacity: 1, layer: 'below' }] : [],
       shapes: [],
     }
-  }, [view, viewBounds, rasterUrl, selectedId, detail, colorColumn, categoryValues])
+  }, [view, viewBounds])
 
   const resetViewport = () => {
     if (refreshTimer.current !== undefined) {
@@ -848,7 +839,7 @@ function App() {
       pendingPick?.abort()
       root.removeEventListener('click', handleMapClick)
     }
-  }, [run?.id, run?.status, view, rasterUrl, viewBounds])
+  }, [run?.id, run?.status, view, viewBounds])
 
   const stepwise = estimator.stepwise_refinement === true
   const finalDimensions = fitMode === 'tune' ? 2 : Number(estimator.n_components ?? 2)
@@ -1207,10 +1198,8 @@ function App() {
             {graphLayout === 'force' && <ForceLayoutSettings options={forceOptions} onChange={setForceOptions} icon={<StudioIcon name="settings" />} />}
           </div>}
           <h3>Global view</h3>
-          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}{localRefit ? <span className="intake-hint">Plotly</span> : <RendererToggle label="Map renderer" value={rendererMode} onChange={setRendererMode} options={[
-            { value: 'plotly', label: 'Plotly' }, { value: 'datashader', label: 'Datashader' },
-          ]} />}</div>
-          {mapRenderer === 'plotly' && <details className="settings-disclosure plot-appearance">
+          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}</div>
+          <details className="settings-disclosure plot-appearance">
             <summary><StudioIcon name="settings" />Map appearance</summary>
             <label className="field plot-dot-size"><span>Dot size <output aria-hidden="true">{plotAppearance.dotSize}%</output></span>
               <input type="range" min={50} max={300} step={5} value={plotAppearance.dotSize} aria-label="Dot size" aria-valuetext={`${plotAppearance.dotSize}%`} onChange={(e) => setPlotAppearance((current) => ({ ...current, dotSize: Number(e.target.value) }))} />
@@ -1225,6 +1214,12 @@ function App() {
                 aria-valuetext={plotAppearance.sizeContrast === 0 ? 'Equal sizes' : `Exponent ${plotAppearance.sizeContrast.toFixed(1)}`}
                 onChange={(e) => setPlotAppearance((current) => ({ ...current, sizeContrast: Number(e.target.value) }))} />
             </label>
+            <label className="field plot-dot-size" title="Make individual points fainter so overlapping points show density.">
+              <span>Transparency <output aria-hidden="true">{plotAppearance.transparency}%</output></span>
+              <input type="range" min={0} max={100} step={1} value={plotAppearance.transparency} aria-label="Point transparency"
+                aria-valuetext={`${plotAppearance.transparency}% transparent`}
+                onChange={(e) => setPlotAppearance((current) => ({ ...current, transparency: Number(e.target.value) }))} />
+            </label>
             <div className="plot-appearance-fields">
               <label className="field"><span>Marker outline</span><select value={plotAppearance.outline} onChange={(e) => setPlotAppearance((current) => ({ ...current, outline: e.target.value as Outline }))}>
                 <option value="none">None</option><option value="white">White</option><option value="black">Black</option>
@@ -1233,7 +1228,7 @@ function App() {
                 {Object.entries(PALETTES).map(([key, palette]) => <option key={key} value={key}>{palette.label}</option>)}
               </select></label>
             </div>
-          </details>}
+          </details>
           <h3>Neighborhood</h3>
           <div className="grid-controls">
             <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>

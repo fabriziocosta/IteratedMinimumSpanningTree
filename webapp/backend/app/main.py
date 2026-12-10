@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import inspect
-import io
 import json
 import os
 import shutil
@@ -1357,64 +1356,6 @@ def view_points(
             for index in indexes
         ]
     return result
-
-
-@app.get("/api/runs/{run_id}/raster.png")
-def raster(
-    run_id: str,
-    xmin: float,
-    xmax: float,
-    ymin: float,
-    ymax: float,
-    width: int = Query(1000, ge=100, le=2400),
-    height: int = Query(700, ge=100, le=1800),
-    color_column: str | None = None,
-    hidden_categories: str | None = None,
-) -> Response:
-    run = store.run(run_id)
-    if not run or run["status"] != "succeeded":
-        raise HTTPException(409, "Run is not ready.")
-    try:
-        import datashader as ds
-        import datashader.transfer_functions as tf
-        import pandas as pd
-    except ImportError as exc:
-        raise HTTPException(503, "Datashader is not installed.") from exc
-    coords = _xy(_coordinates(run))
-    frame = pd.DataFrame({"x": coords[:, 0], "y": coords[:, 1]})
-    canvas = ds.Canvas(plot_width=width, plot_height=height, x_range=(xmin, xmax), y_range=(ymin, ymax))
-    dataset_summaries = store.summaries(run["dataset_id"])
-    summaries = _run_rows(run, dataset_summaries)
-    color_values = [str(item.get("metadata", {}).get(color_column, "")) for item in summaries] if color_column else []
-    categories = sorted(set(color_values)) if color_values else []
-    try:
-        hidden = set(json.loads(hidden_categories)) if hidden_categories else set()
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(400, "hidden_categories must be a JSON array of label values.") from exc
-    if color_column and color_column in store.dataset(run["dataset_id"])["metadata_columns"] and 0 < len(categories) <= 20:
-        frame["category"] = pd.Categorical(color_values, categories=categories)
-        if hidden:
-            frame = frame.loc[~frame["category"].astype(str).isin(hidden)]
-        aggregate = canvas.points(frame, "x", "y", agg=ds.count_cat("category"))
-        palette = ["#526fdd", "#e87967", "#47a88e", "#e9aa48", "#8f72c8", "#4c9ab8", "#c26496", "#8b9d49", "#d78043", "#6873aa", "#63a67a", "#ba6d64", "#a68a48", "#6277a2", "#9a6d9f", "#477d72", "#cb9569", "#737f87", "#af5869", "#64845b"]
-        colors = dict(zip(categories, palette))
-        largest = _largest_class(Counter(
-            str(item.get("metadata", {}).get(color_column, "")) for item in dataset_summaries
-        ))
-        if largest in colors and largest not in hidden and any(c != largest and c not in hidden for c in categories):
-            smaller = [c for c in categories if c != largest and c not in hidden]
-            background = tf.shade(aggregate.sel(category=[largest]), color_key=colors, how="eq_hist", alpha=255)
-            foreground = tf.shade(aggregate.sel(category=smaller), color_key=colors, how="eq_hist", alpha=255, min_alpha=255)
-            shaded = tf.stack(background, foreground, how="over")
-        else:
-            shaded = tf.shade(aggregate, color_key=colors, how="eq_hist", alpha=255)
-    else:
-        aggregate = canvas.points(frame, "x", "y", agg=ds.count())
-        shaded = tf.shade(aggregate, cmap=["#161b2d", "#5ea5ff", "#f6c96b"], how="eq_hist", alpha=255)
-    image = tf.set_background(shaded, "white").to_pil().convert("RGB")
-    output = io.BytesIO()
-    image.save(output, format="PNG")
-    return Response(output.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/runs/{run_id}/pick")

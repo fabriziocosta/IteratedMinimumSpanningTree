@@ -80,7 +80,7 @@ size, none/white/black marker outlines, and the Semantic Studio palettes.
 **Size contrast** uses the Semantic Studio curve: zero gives equal dots
 and higher values make larger items stand out. Size is word count for text,
 original width × height in pixels for images, and nodes plus edges for
-graphs. Plotly appearance preferences are saved in the browser.
+graphs. Use **Transparency** (0–100%) to reveal overlap in dense regions. It changes point opacity without moving the map or fading selection rings. Appearance preferences are saved in the browser.
 When coloring by a category, Explorer draws the largest class behind the
 others so it cannot obscure rarer labels. The order does not change as you pan
 or zoom. Turn on **Neighborhood → Labels** to see the map’s selected label

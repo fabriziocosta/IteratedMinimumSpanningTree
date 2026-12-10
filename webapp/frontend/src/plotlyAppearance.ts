@@ -12,21 +12,23 @@ export const PALETTES = {
 
 export type PaletteId = keyof typeof PALETTES
 export type Outline = 'none' | 'white' | 'black'
-export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number; sizeContrast: number }
+export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number; sizeContrast: number; transparency: number }
 
 const KEY = 'imste-explorer-plotly-appearance'
-const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100, sizeContrast: 1 }
+const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100, sizeContrast: 1, transparency: 16 }
 
 export function loadAppearance(): PlotlyAppearance {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}')
     const size = saved?.dotSize
     const contrast = saved?.sizeContrast
+    const transparency = saved?.transparency
     return {
       palette: Object.hasOwn(PALETTES, saved?.palette) ? saved.palette : DEFAULT.palette,
       outline: saved?.outline === 'white' || saved?.outline === 'black' ? saved.outline : DEFAULT.outline,
       dotSize: Number.isFinite(size) ? Math.max(50, Math.min(300, Math.round(size / 5) * 5)) : DEFAULT.dotSize,
       sizeContrast: Number.isFinite(contrast) ? Math.min(3, Math.max(0, Math.round(10 * contrast) / 10)) : DEFAULT.sizeContrast,
+      transparency: Number.isFinite(transparency) ? Math.min(100, Math.max(0, Math.round(transparency))) : DEFAULT.transparency,
     }
   } catch { return DEFAULT }
 }
