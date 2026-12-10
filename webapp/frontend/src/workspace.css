@@ -133,7 +133,7 @@ main.explorer-shell {
 .parameters-sidebar .tuning-controls { padding: 7px; }
 .parameters-sidebar summary { cursor: pointer; color: var(--blue); }
 .parameters-sidebar :is(.field, .dataset-select, .run-select) > :is(select, input:not([type=checkbox]), textarea),
-.parameters-sidebar .estimator-group .boolean-control,
+.parameters-sidebar :is(.estimator-group, .basic-fit, .advanced-fit) .boolean-control,
 .parameters-sidebar .workspace-bar.setup-step .column-input {
   width: 100%;
   min-width: 0;
@@ -458,6 +458,29 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .parameters-sidebar .preprocess-next { margin-top: 7px; }
 .parameters-sidebar .preprocess-next > span { flex: 1 1 120px; }
 .parameters-sidebar :is(.basic-fit, .advanced-fit) .field { min-width: 0; }
+.parameters-sidebar :is(.basic-fit, .advanced-fit) .boolean-field {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.parameters-sidebar :is(.basic-fit, .advanced-fit) .boolean-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+}
+.parameters-sidebar :is(.basic-fit, .advanced-fit) .boolean-control input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.parameters-sidebar :is(.basic-fit, .advanced-fit) .parameter-grid > .field > :is(input[type=number], .boolean-control) {
+  margin-block-start: auto;
+}
 .parameters-sidebar :is(.basic-fit, .advanced-fit) .parameter-grid > .field > span { overflow-wrap: anywhere; }
 .parameters-sidebar .advanced-fit .json-field { grid-column: 1 / -1; }
 @media (max-width: 1000px) {
