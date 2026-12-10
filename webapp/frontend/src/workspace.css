@@ -623,7 +623,7 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .parameters-sidebar .embedding-generator .field { min-width: 0; }
 .parameters-sidebar .embedding-choice + .intake-hint { margin-top: 8px; }
 
-.parameters-sidebar .tfidf-pca-field { grid-column: 1 / -1; }
+.parameters-sidebar .preprocess-pca-field { grid-column: 1 / -1; }
 
 
 /* Keep the native disclosure interaction, but put a light chevron at the end. */

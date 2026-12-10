@@ -279,6 +279,8 @@ def _vectorize_dataset(
 ) -> Any:
     vectorizer_options = dict(options)
     image_method = vectorizer_options.pop("method", "embeddinggemma") if dataset["modality"] == "image" else None
+    image_pca = vectorizer_options.pop("pca_dimensions", 0) if dataset["modality"] == "image" else 0
+    feature_end = 0.75 if image_pca else 0.96
     raw_inputs = _raw_inputs(dataset, items)
     report_progress(0.01)
     if dataset["modality"] == "text" and vectorizer_options.pop("method", "embeddinggemma") == "tfidf":
@@ -303,7 +305,7 @@ def _vectorize_dataset(
         pixel_size = int(vectorizer_options.pop("pixel_size", 28))
         pixel_color = str(vectorizer_options.pop("pixel_color", "grayscale"))
         def report_pixels(done: int, total: int) -> None:
-            report_progress(0.01 + 0.95 * done / max(total, 1))
+            report_progress(0.01 + (feature_end - 0.01) * done / max(total, 1))
         features = _raw_image_pixels(raw_inputs, pixel_size, pixel_color, report_pixels)
     elif dataset["modality"] in {"text", "image"}:
         if dataset["modality"] == "image" and image_method != "embeddinggemma":
@@ -316,11 +318,21 @@ def _vectorize_dataset(
             batch = preprocessor.transform(raw_inputs[start:start + batch_size])
             feature_batches.append(np.asarray(batch, dtype=np.float32))
             done = min(start + batch_size, len(raw_inputs))
-            report_progress(0.01 + 0.95 * done / max(len(raw_inputs), 1))
+            report_progress(0.01 + (feature_end - 0.01) * done / max(len(raw_inputs), 1))
         features = np.concatenate(feature_batches, axis=0)
     else:
         preprocessor = make_preprocessor(dataset["modality"], options=vectorizer_options)
         features = fit_transform_input(preprocessor, raw_inputs)
+        report_progress(0.96)
+    if image_pca:
+        from sklearn.decomposition import PCA
+
+        # These dense features are newly allocated, so PCA can center them in place.
+        components = min(image_pca, features.shape[0] - 1, features.shape[1])
+        if components < 1:
+            raise ValueError("Image PCA needs at least two images and one feature.")
+        report_progress(feature_end)
+        features = PCA(n_components=components, copy=False, random_state=0).fit_transform(features)
         report_progress(0.96)
     return features
 
@@ -833,7 +845,10 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
         else:
             allowed = {"method", "model_name", "batch_size", "device", "max_seq_length"}
     elif dataset["modality"] == "image":
-        allowed = {"method", "pixel_size", "pixel_color", "model_name", "batch_size", "device"}
+        allowed = {"method", "pixel_size", "pixel_color", "model_name", "batch_size", "device", "pca_dimensions"}
+        dimensions = value.get("pca_dimensions", DEFAULT_PCA_DIMENSIONS)
+        if type(dimensions) is not int or not 0 <= dimensions <= MAX_PCA_DIMENSIONS:
+            raise HTTPException(400, f"Image PCA dimensions must be an integer from 0 to {MAX_PCA_DIMENSIONS}.")
         if value.get("method") not in {None, "none", "pixels", "embeddinggemma"}:
             raise HTTPException(400, "Image method must be 'embeddinggemma' or 'none'.")
     else:
@@ -887,7 +902,7 @@ def start_preprocess(
     if dataset["item_count"] < 2:
         raise HTTPException(400, "At least two items are required to preprocess a dataset.")
     vectorizer = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
-    if vectorizer.get("method") == "tfidf":
+    if dataset["modality"] == "image" or vectorizer.get("method") == "tfidf":
         vectorizer.setdefault("pca_dimensions", DEFAULT_PCA_DIMENSIONS)
     if dataset["modality"] == "graph":
         vectorizer.setdefault("parallel", True)

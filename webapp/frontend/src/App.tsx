@@ -554,7 +554,9 @@ function App() {
           use_simplex_features: vectorizer.use_simplex_features ?? false,
           ...(vectorizer.use_simplex_features ? { simplex_feature_order: vectorizer.simplex_feature_order ?? 2 } : {}) }
       : dataset.modality === 'image'
-        ? ['none', 'pixels'].includes(imageMethod) ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') } : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }
+        ? { pca_dimensions: Number(vectorizer.pca_dimensions ?? 50), ...(['none', 'pixels'].includes(imageMethod)
+          ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') }
+          : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }) }
         : vectorizer.method === 'tfidf'
           ? { method: 'tfidf', ngram_max: Number(vectorizer.ngram_max ?? 2), max_features: Number(vectorizer.max_features ?? 60000), pca_dimensions: Number(vectorizer.pca_dimensions ?? 50) }
           : { model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto', ...(vectorizer.max_seq_length != null ? { max_seq_length: vectorizer.max_seq_length } : {}) }
@@ -859,8 +861,15 @@ function App() {
   const ready = run?.status === 'succeeded'
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
   const pcaInput = String(vectorizer.pca_dimensions ?? 50)
-  const invalidPca = modality === 'text' && vectorizer.method === 'tfidf' &&
+  const invalidPca = (modality === 'image' || modality === 'text' && vectorizer.method === 'tfidf') &&
     (!pcaInput.trim() || !Number.isInteger(Number(pcaInput)) || Number(pcaInput) < 0 || Number(pcaInput) > 512)
+  const pcaField = <label className="field preprocess-pca-field"><span>PCA dimensions</span>
+      <input type="number" min={0} max={512} step={1} value={pcaInput} aria-describedby="preprocess-pca-hint" aria-invalid={invalidPca} onChange={(event) => {
+        const pca_dimensions = event.target.value
+        setVectorizer((current) => ({ ...current, pca_dimensions }))
+      }} />
+      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a whole number from 0 to 512.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : 'raw TF-IDF'}. Small datasets may produce fewer dimensions.`}</span>
+    </label>
   const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
   const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'Text documents, ZIP/TGZ, CSV or JSON' : 'Graph JSON'
   const prepActive = !!preprocess && runningStatus(preprocess.status)
@@ -881,12 +890,13 @@ function App() {
   const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || refitStarting
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
+    const pca = settings.pca_dimensions ? ` + PCA (up to ${settings.pca_dimensions}D)` : ''
     const description = modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · connector ${settings.connector ?? 0}${settings.use_simplex_features ? ` · simplex ≤ ${settings.simplex_feature_order ?? 2}` : ''} · ${settings.nbits ?? 12} bits`
       : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
-        ? `Pixels · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
+        ? `Pixels${pca} · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
         : settings.method === 'tfidf'
-          ? `TF-IDF${settings.pca_dimensions ? ` + PCA (up to ${settings.pca_dimensions}D)` : ''} · ${settings.ngram_max === 1 ? 'words' : 'words + pairs'} · up to ${Number(settings.max_features ?? 60000).toLocaleString()} terms`
-          : String(settings.model_name || 'google/embeddinggemma-2')
+          ? `TF-IDF${pca} · ${settings.ngram_max === 1 ? 'words' : 'words + pairs'} · up to ${Number(settings.max_features ?? 60000).toLocaleString()} terms`
+          : `${settings.model_name || 'google/embeddinggemma-2'}${pca}`
     return `${description} · ${new Date(entry.created_at).toLocaleString()}`
   }
   const invalidateWorkflow = () => {
@@ -1054,6 +1064,7 @@ function App() {
           const method = event.target.value
           setVectorizer((current) => ({ ...current, method }))
         }}><option value="none">Pixels</option><option value="embeddinggemma">Embedding model</option></select></label>
+        {pcaField}
       </div>}
       {modality === 'text' && <div className="pipeline-preprocess-fields primary-preprocess">
         <label className="field"><span>Text method</span><select value={vectorizer.method === 'tfidf' ? 'tfidf' : 'embeddinggemma'} onChange={(event) => {
@@ -1079,13 +1090,7 @@ function App() {
             const max_features = event.target.value
             setVectorizer((current) => ({ ...current, max_features }))
           }} /></label>
-          <label className="field tfidf-pca-field"><span>PCA dimensions</span>
-            <input type="number" min={0} max={512} step={1} value={pcaInput} aria-describedby="tfidf-pca-hint" aria-invalid={invalidPca} onChange={(event) => {
-              const pca_dimensions = event.target.value
-              setVectorizer((current) => ({ ...current, pca_dimensions }))
-            }} />
-            <span className="intake-hint" id="tfidf-pca-hint">{invalidPca ? 'Enter a whole number from 0 to 512.' : '0 keeps raw TF-IDF. Small datasets may produce fewer dimensions.'}</span>
-          </label>
+          {pcaField}
         </> : modality === 'text' ? <><Field label="Model ID" value={vectorizer.model_name ?? 'google/embeddinggemma-2'} onChange={(value) => { setVectorizer((v) => ({ ...v, model_name: value })) }} kind="string" /><Field label="Batch size" value={vectorizer.batch_size ?? 32} onChange={(value) => { setVectorizer((v) => ({ ...v, batch_size: value })) }} kind="number" /><Field label="Device" value={vectorizer.device ?? 'auto'} onChange={(value) => { setVectorizer((v) => ({ ...v, device: value })) }} kind="choice" choices={['auto', 'cpu', 'cuda', 'mps']} /><Field label="Max tokens" value={vectorizer.max_seq_length ?? 2048} onChange={(value) => { setVectorizer((v) => ({ ...v, max_seq_length: value })) }} kind="number" /></> : <>
           <Field label="Radius" value={vectorizer.radius ?? 2} onChange={(value) => setVectorizer((v) => ({ ...v, radius: value }))} kind="number" />
           <Field label="Distance" value={vectorizer.distance ?? 3} onChange={(value) => setVectorizer((v) => ({ ...v, distance: value }))} kind="number" />

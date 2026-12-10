@@ -96,8 +96,10 @@ again. Files selected but not yet imported need to be chosen again.
    representation or **NSPPK** graph embedding. Text supports **EmbeddingGemma 2** and
    **TF-IDF**. TF-IDF runs locally without a model download. New TF-IDF
    embeddings use centered PCA with up to 50 dimensions by default. Change
-   **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Previously
-   saved inputs are unchanged. With raw TF-IDF on large corpora, selecting
+   **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Image inputs
+   also use centered PCA with up to 50 dimensions by default, for either pixels
+   or model features. Set **PCA dimensions** to 0 to keep the original image
+   vectors. Previously saved inputs are unchanged. With raw TF-IDF on large corpora, selecting
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
