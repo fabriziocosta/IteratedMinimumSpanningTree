@@ -621,3 +621,29 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .parameters-sidebar .embedding-choice + .intake-hint { margin-top: 8px; }
 
 .parameters-sidebar .tfidf-pca-field { grid-column: 1 / -1; }
+
+
+/* Keep the native disclosure interaction, but put a light chevron at the end. */
+:is(.explorer-shell, .full-graph-page) :is(.settings-disclosure, .server-card) > summary {
+  position: relative;
+  list-style: none;
+  padding-inline-end: 20px;
+}
+:is(.explorer-shell, .full-graph-page) :is(.settings-disclosure, .server-card) > summary::marker { content: ""; }
+:is(.explorer-shell, .full-graph-page) :is(.settings-disclosure, .server-card) > summary::-webkit-details-marker { display: none; }
+:is(.explorer-shell, .full-graph-page) :is(.settings-disclosure, .server-card) > summary::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 3px;
+  inset-block-start: 50%;
+  width: 7px;
+  height: 7px;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  color: var(--muted);
+  transform: translateY(-50%) rotate(-45deg);
+  pointer-events: none;
+}
+:is(.explorer-shell, .full-graph-page) :is(.settings-disclosure, .server-card)[open] > summary::after {
+  transform: translateY(-50%) rotate(45deg);
+}
