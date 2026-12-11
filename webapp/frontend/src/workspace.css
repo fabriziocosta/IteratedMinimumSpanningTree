@@ -764,8 +764,8 @@ main.explorer-shell { --header-offset: var(--header-height); }
   color: var(--blue);
 }
 .explorer-shell .card-caret:is(:hover, :focus-visible) { background: var(--action-hover); }
-.card-caret svg { width: 12px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.card-caret[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.card-caret .card-chevron { width: 12px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.card-caret[aria-expanded="false"] .card-chevron { transform: rotate(-90deg); }
 .explorer-views .panel-heading h2 { margin-inline-end: auto; }
 .explorer-views .panel-heading .card-caret { margin-inline-start: 0; }
 .parameters-sidebar .pipeline-step[data-collapsed="true"] { padding-bottom: 0; }
@@ -783,3 +783,26 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .class-legend-actions button { padding: 4px 2px; border: 0; background: transparent; color: var(--blue); font: inherit; cursor: pointer; }
 .explorer-views .class-legend-actions button:disabled { visibility: hidden; }
 .explorer-views .class-legend-actions button:is(:hover, :focus-visible) { text-decoration: underline; }
+
+/* The collapsed Neighborhood fits in an icon-sized right rail. */
+.explorer-workspace > .explorer-views.has-neighborhood-rail {
+  --neighborhood-rail-size: 40px;
+  grid-template-columns: minmax(0, 1fr) var(--neighborhood-rail-size);
+}
+.explorer-views.has-neighborhood-rail > .neighborhood-panel[data-collapsed="true"] {
+  width: var(--neighborhood-rail-size);
+  height: var(--neighborhood-rail-size);
+}
+.explorer-views.has-neighborhood-rail .neighborhood-panel > .panel-heading {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+.explorer-views.has-neighborhood-rail .neighborhood-panel .panel-heading > h2 { display: none; }
+.explorer-views.has-neighborhood-rail .neighborhood-panel .panel-heading > .card-caret {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.explorer-views.has-neighborhood-rail .neighborhood-panel .card-caret:focus-visible { outline-offset: -3px; }

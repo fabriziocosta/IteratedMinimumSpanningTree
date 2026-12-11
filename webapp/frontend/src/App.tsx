@@ -102,10 +102,12 @@ function hexCellStyle(row: number, col: number, diameter: number): React.CSSProp
 type CardId = 'dataset' | 'embedding' | 'imste' | 'display' | 'map' | 'neighborhood' | 'item' | 'tuning'
 const COLLAPSED_CARDS_KEY = 'imste-explorer-collapsed-cards'
 
-function CardCaret({ title, collapsed, onToggle }: { title: string; collapsed: boolean; onToggle: () => void }) {
+function CardCaret({ title, collapsed, onToggle, compactIcon }: {
+  title: string; collapsed: boolean; onToggle: () => void; compactIcon?: React.ReactNode
+}) {
   const label = `${collapsed ? 'Expand' : 'Collapse'} ${title}`
   return <button className="card-caret" type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={label} title={label}>
-    <svg aria-hidden="true" viewBox="0 0 12 8"><path d="m2 2 4 4 4-4" /></svg>
+    {collapsed && compactIcon ? compactIcon : <svg className="card-chevron" aria-hidden="true" viewBox="0 0 12 8"><path d="m2 2 4 4 4-4" /></svg>}
   </button>
 }
 
@@ -119,7 +121,8 @@ function App() {
   useEffect(() => {
     try { sessionStorage.setItem(COLLAPSED_CARDS_KEY, JSON.stringify([...collapsedCards])) } catch { /* Storage is optional. */ }
   }, [collapsedCards])
-  const cardCaret = (id: CardId, title: string) => <CardCaret title={title} collapsed={collapsedCards.has(id)} onToggle={() => {
+  const cardCaret = (id: CardId, title: string) => <CardCaret title={title} collapsed={collapsedCards.has(id)}
+    compactIcon={id === 'neighborhood' ? <StudioIcon name="grid" /> : undefined} onToggle={() => {
     setCollapsedCards((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
@@ -913,6 +916,12 @@ function App() {
   const busy = !!run && runningStatus(run.status)
   const imageUsesPixels = dataset?.modality === 'image' && vectorizer.method !== 'embeddinggemma'
   const ready = run?.status === 'succeeded'
+  const neighborhoodRail = (!ready || !detailOpen) && collapsedCards.has('neighborhood')
+  useEffect(() => {
+    // Plotly's resize handler needs a notification when only its grid cell changes.
+    const frame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    return () => cancelAnimationFrame(frame)
+  }, [neighborhoodRail])
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
   const pcaInput = String(vectorizer.pca_dimensions ?? 50)
   const invalidPca = (modality === 'image' || modality === 'text' && vectorizer.method === 'tfidf') &&
@@ -1271,7 +1280,7 @@ function App() {
         <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} />
       </aside>
 
-    <section className="panels explorer-views" aria-label="Embedding views">
+    <section className={`panels explorer-views${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
         <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
