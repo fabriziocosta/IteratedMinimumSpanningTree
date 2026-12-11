@@ -127,8 +127,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         otherwise. ``'cpu'`` selects the Numba optimizer; ``'mps'`` and
         ``'cuda'`` select their corresponding PyTorch GPU backends.
     mst_method : {'prim', 'famst'}, default='famst'
-        ``'prim'`` constructs exact trees; CSR inputs avoid an all-pairs
-        distance matrix but still take quadratic time.
+        ``'prim'`` constructs exact trees. CSR inputs and dense inputs with
+        distance matrices above 256 MiB compute rows on demand.
         ``'famst'`` uses a sparse neighbor graph and FAMST-style component
         connection and refinement. Both modes reuse an edge only when required
         to connect a residual bottleneck, incrementing its rank for each reuse.

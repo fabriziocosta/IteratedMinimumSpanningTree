@@ -57,6 +57,10 @@ def _cosine_safe_normalize(X: object) -> np.ndarray | csr_matrix:
     return result / safe_norms
 
 
+# Bound retained dense distance storage. Larger fits recompute rows per tree.
+_PRIM_DISTANCE_BYTES = 256 * 1024**2
+
+
 def iterated_prim_edges(
     X: object,
     n_msts: int,
@@ -67,12 +71,15 @@ def iterated_prim_edges(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return exact trees using dense Prim, reusing bottleneck edges as needed.
 
-    Dense inputs use a retained all-pairs distance matrix. CSR inputs compute
-    one distance row at a time to avoid quadratic distance-matrix storage.
+    CSR and large dense inputs compute one row at a time. Small dense
+    inputs retain distances across trees.
     """
-    if issparse(X):
-        return _iterated_sparse_prim_edges(
-            csr_matrix(X), n_msts, progress_callback, return_ranks=return_ranks,
+    if issparse(X) or len(X) ** 2 * 8 > _PRIM_DISTANCE_BYTES:
+        return _iterated_row_prim_edges(
+            csr_matrix(X) if issparse(X) else np.asarray(X),
+            n_msts,
+            progress_callback,
+            return_ranks=return_ranks,
             metric=metric,
         )
     if metric == "cosine":
@@ -97,7 +104,7 @@ def iterated_prim_edges(
     )
 
 
-def _iterated_sparse_prim_edges(
+def _iterated_row_prim_edges(
     X,
     n_msts: int,
     progress_callback: Callable[[int, int, str], None] | None = None,
@@ -105,7 +112,7 @@ def _iterated_sparse_prim_edges(
     return_ranks: bool = False,
     metric: str = "euclidean",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Exact Prim over CSR rows without forming an all-pairs matrix."""
+    """Exact Prim over individual rows without forming an all-pairs matrix."""
     n_samples = X.shape[0]
     if metric == "cosine":
         X = _cosine_safe_normalize(X)
@@ -115,8 +122,17 @@ def _iterated_sparse_prim_edges(
     weights: list[float] = []
     ranks: list[int] = []
 
-    def squared_distances_from(sample: int) -> np.ndarray:
-        if metric == "euclidean":
+    def distances_from(sample: int) -> np.ndarray:
+        if not issparse(X):
+            row = X[sample : sample + 1]
+            if metric in ("cosine", "euclidean"):
+                values = cdist(row, X, metric=metric).ravel()
+                if metric == "cosine":
+                    # Match the retained matrix for zero vectors.
+                    values[np.isnan(values)] = 1.0
+            else:
+                values = pairwise_distances(row, X, metric=metric).ravel()
+        elif metric == "euclidean":
             values = euclidean_distances(X[sample], X, squared=True).ravel()
         elif metric == "cosine":
             similarities = (X[sample] @ X.T).toarray().ravel()
@@ -143,7 +159,7 @@ def _iterated_sparse_prim_edges(
                 best_left = -1
                 best_right = -1
                 for left in np.flatnonzero(in_tree):
-                    distances = squared_distances_from(int(left))[remaining]
+                    distances = distances_from(int(left))[remaining]
                     offset = int(np.argmin(distances))
                     distance = float(distances[offset])
                     if distance < best_distance:
@@ -173,7 +189,7 @@ def _iterated_sparse_prim_edges(
             connectable = remaining.copy()
             if used_neighbors[node]:
                 connectable[np.fromiter(used_neighbors[node], dtype=np.intp)] = False
-            distances = squared_distances_from(node)
+            distances = distances_from(node)
             improve = connectable & (distances <= best)
             best[improve] = distances[improve]
             parent[improve] = node

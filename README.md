@@ -70,3 +70,24 @@ The public repository contains the installable library, documentation,
 Explorer, tests and the examples above. Paper experiments, benchmark
 notebooks and results, and datasets are kept separately and are not part of
 the public checkout.
+
+## CPU performance checks
+
+From the checkout on Linux or macOS, run the benchmark before and after a
+change on the same machine with the same dependencies and thread settings.
+
+```sh
+python -m benchmarks.cpu --output /tmp/imste-baseline.json
+python -m benchmarks.cpu --baseline /tmp/imste-baseline.json
+```
+
+The default checks 1,000 samples. Add `--sizes 1000 10000 100000` to both
+commands for a scaling run. Each size runs dense features, CSR features and
+a supplied 40-neighbor distance graph in separate processes. Input generation
+is excluded from fit time. Peak RSS includes imports, inputs and first-fit
+overhead. First-fit time includes any Numba compilation or cache loading.
+Use a fresh `NUMBA_CACHE_DIR` for each run to measure cold startup.
+
+The comparison flags increases above 20% in median warm fit time or peak RSS,
+and drops above 0.02 in trustworthiness on a fixed sample of up to 1,000 rows.
+Repeat noisy measurements before drawing conclusions.

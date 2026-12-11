@@ -172,9 +172,6 @@ def optimize_embedding_torch(
 
     source = np.concatenate((edge_pairs[:, 0], edge_pairs[:, 1]))
     target = np.concatenate((edge_pairs[:, 1], edge_pairs[:, 0]))
-    order = np.lexsort((target, source))
-    source = source[order]
-    target = target[order]
     adjacency_keys_cpu = np.unique(
         source.astype(np.int64, copy=False) * n_samples + target
     )
@@ -194,6 +191,7 @@ def optimize_embedding_torch(
     seed_rng = np.random.RandomState(random_state)
     optimizer_started = perf_counter()
 
+    active_buffer = np.empty(len(edge_pairs), dtype=np.int64)
     for epoch in range(n_epochs):
         shuffle_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
         sampling_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
@@ -204,6 +202,7 @@ def optimize_embedding_torch(
             epoch,
             schedule_by_rank,
             shuffle_seed,
+            active_buffer,
         )
         active_pairs_cpu = edge_pairs[active]
         if negative_ratio > 0 and lambda_rep > 0.0:

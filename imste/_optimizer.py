@@ -49,8 +49,48 @@ def _repulsion_factor(d2: float, margin: float, temperature: float) -> float:
     return 2.0 * sigmoid / temperature
 
 
+_BITSET_BYTES = 64 * 1024**2
+
+
+def _sampling_graph(edges, n_samples):
+    """Build unique undirected neighborhoods without changing attraction edges."""
+    width = (n_samples + 7) // 8
+    left, right = np.asarray(edges, dtype=np.int64).T
+    # Cap both absolute memory and overhead relative to sparse storage.
+    if width * n_samples <= min(_BITSET_BYTES, 64 * len(edges)):
+        bits = np.zeros(n_samples * width, dtype=np.uint8)
+        degree = _fill_bits(bits, width, edges, n_samples)
+        return degree, np.arange(n_samples + 1, dtype=np.int64) * width, bits
+    keys = np.unique(
+        np.concatenate((left * n_samples + right, right * n_samples + left))
+    )
+    source, target = np.divmod(keys, n_samples)
+    keep = source != target
+    degree = np.bincount(source[keep], minlength=n_samples)
+    indptr = np.r_[0, np.cumsum(degree)]
+    dtype = np.int32 if n_samples <= np.iinfo(np.int32).max else np.int64
+    return degree, indptr, target[keep].astype(dtype, copy=False)
+
+
+@njit(cache=True)
+def _fill_bits(bits, width, edges, n_samples):
+    degree = np.zeros(n_samples, dtype=np.int64)
+    for left, right in edges:
+        pos = left * width + (right >> 3)
+        mask = 1 << (right & 7)
+        if left != right and not (bits[pos] & mask):
+            bits[pos] |= mask
+            bits[right * width + (left >> 3)] |= 1 << (left & 7)
+            degree[left] += 1
+            degree[right] += 1
+    return degree
+
+
 @njit(cache=True)
 def _find_neighbor(indices: np.ndarray, start: int, stop: int, target: int) -> bool:
+    # Numba specializes this branch by array element size.
+    if indices.itemsize == 1:
+        return (indices[start + (target >> 3)] & (1 << (target & 7))) != 0
     left = start
     right = stop
     while left < right:
@@ -96,16 +136,14 @@ def _active_edges_for_rank_epoch(
     epoch: int,
     schedule_by_rank: bool,
     shuffle_seed: int,
+    buffer: np.ndarray,
 ) -> np.ndarray:
-    """Gather scheduled edges by rank, avoiding a scan of all edges."""
+    """Fill a reusable edge schedule, returning only the active prefix."""
     if not schedule_by_rank:
-        active = np.arange(len(grouped_edges), dtype=np.int64)
+        active = buffer
+        for i in range(len(buffer)):
+            active[i] = i
     else:
-        active_count = 0
-        for rank in range(1, len(rank_offsets)):
-            if epoch % rank == phases[rank]:
-                active_count += rank_offsets[rank] - rank_offsets[rank - 1]
-        active = np.empty(active_count, dtype=np.int64)
         cursor = 0
         for rank in range(1, len(rank_offsets)):
             if epoch % rank != phases[rank]:
@@ -113,8 +151,9 @@ def _active_edges_for_rank_epoch(
             start = rank_offsets[rank - 1]
             stop = rank_offsets[rank]
             for position in range(start, stop):
-                active[cursor] = grouped_edges[position]
+                buffer[cursor] = grouped_edges[position]
                 cursor += 1
+        active = buffer[:cursor]
 
     np.random.seed(shuffle_seed)
     for idx in range(len(active) - 1, 0, -1):
@@ -133,13 +172,11 @@ def _sample_epoch_negatives(
     indptr: np.ndarray,
     adjacency: np.ndarray,
     n_samples: int,
-    negative_ratio: int,
+    negatives: np.ndarray,
     seed: int,
-) -> tuple[np.ndarray, int]:
-    """Sample all epoch negatives independently of embedding coordinates."""
-    negatives = np.full((len(active), 2, negative_ratio), -1, dtype=np.int64)
-    if negative_ratio == 0:
-        return negatives, 0
+) -> int:
+    """Fill the active prefix and return the number of sampled targets."""
+    negative_ratio = negatives.shape[2]
     np.random.seed(seed)
     eligible_endpoints = 0
     for item in range(len(active)):
@@ -149,13 +186,14 @@ def _sample_epoch_negatives(
         for endpoint_index in range(2):
             source = left if endpoint_index == 0 else right
             if degree[source] >= n_samples - 1:
+                negatives[item, endpoint_index, :] = -1
                 continue
             eligible_endpoints += 1
             for negative_index in range(negative_ratio):
                 negatives[item, endpoint_index, negative_index] = _sample_target(
                     source, n_samples, indptr, adjacency
                 )
-    return negatives, eligible_endpoints * negative_ratio
+    return eligible_endpoints * negative_ratio
 
 
 @njit(cache=True)
@@ -300,17 +338,14 @@ def optimize_embedding(
     rank_counts = np.bincount(ranks, minlength=max_rank + 1)
     rank_offsets = np.cumsum(rank_counts, dtype=np.int64)
     grouped_edges = np.argsort(ranks, kind="stable").astype(np.int64, copy=False)
-    source = np.concatenate((edge_pairs[:, 0], edge_pairs[:, 1]))
-    target = np.concatenate((edge_pairs[:, 1], edge_pairs[:, 0]))
-    order = np.lexsort((target, source))
-    source = source[order]
-    target = target[order]
-    counts = np.bincount(source, minlength=n_samples)
-    indptr = np.empty(n_samples + 1, dtype=np.int64)
-    indptr[0] = 0
-    np.cumsum(counts, out=indptr[1:])
-    adjacency = target.astype(np.int64, copy=False)
-    degree = np.diff(indptr)
+    index_dtype = (
+        np.int32 if max(n_samples, len(edges)) <= np.iinfo(np.int32).max else np.int64
+    )
+    active_buffer = np.empty(len(edges), dtype=index_dtype)
+    ratio = negative_ratio if lambda_rep > 0 else 0
+    negatives = np.empty((0, 2, ratio), dtype=index_dtype)
+    if ratio:
+        degree, indptr, adjacency = _sampling_graph(edge_pairs, n_samples)
     seed_rng = np.random.RandomState(random_state)
     for epoch in range(n_epochs):
         shuffle_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
@@ -322,18 +357,24 @@ def optimize_embedding(
             epoch,
             schedule_by_rank,
             shuffle_seed,
+            active_buffer,
         )
         sampling_started = perf_counter() if timing_callback is not None else 0.0
-        negatives, negative_count = _sample_epoch_negatives(
-            active,
-            edge_pairs,
-            degree,
-            indptr,
-            adjacency,
-            n_samples,
-            negative_ratio,
-            sampling_seed,
-        )
+        negative_count = 0
+        if ratio:
+            if len(active) > len(negatives):
+                capacity = min(len(edges), max(len(active), 2 * len(negatives)))
+                negatives = np.empty((capacity, 2, ratio), dtype=index_dtype)
+            negative_count = _sample_epoch_negatives(
+                active,
+                edge_pairs,
+                degree,
+                indptr,
+                adjacency,
+                n_samples,
+                negatives,
+                sampling_seed,
+            )
         sampling_elapsed = (
             perf_counter() - sampling_started if timing_callback is not None else 0.0
         )

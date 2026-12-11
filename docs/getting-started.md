@@ -79,8 +79,17 @@ requirements, unknown labels, and graph-based fits.
 
 The default `mst_method="famst"` uses approximate nearest neighbors and is
 designed for sparse graph construction. Choose `mst_method="prim"` for exact
-trees. Exact Prim can take quadratic time; for CSR input it computes distance
-rows on demand rather than storing a dense all-pairs matrix.
+trees. Exact Prim can take quadratic time. It computes distance rows on
+demand for CSR inputs and for dense inputs whose full float64 distance
+matrix would exceed 256 MiB. This saves memory at the cost of recomputing
+distances for each tree. The threshold applies to the retained matrix only.
+
+The CPU optimizer uses a packed neighbor lookup when it fits within both
+64 MiB and 64 bytes per attraction edge. Larger lookups use sorted sparse
+neighbors. Repeated edges retain their separate attraction ranks and count
+once toward the number of distinct neighbors. This correction can change
+seeded embeddings when repeated edges previously excluded a node from
+negative sampling.
 
 ```python
 mapper = IteratedMinimumSpanningTreeEmbedder(

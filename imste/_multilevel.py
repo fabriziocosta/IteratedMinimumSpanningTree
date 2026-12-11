@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from numba import njit
 from scipy.sparse import csr_matrix, issparse
 from scipy.sparse.csgraph import connected_components
 
@@ -31,33 +32,73 @@ def select_seeds(
 ) -> np.ndarray:
     """Select deterministic high weighted-degree seeds, preferring an independent set."""
     edges, weights = _canonical_edges(edges, weights)
-    degree = np.zeros(n_nodes, dtype=np.float64)
-    if edges.size:
-        np.add.at(degree, edges[:, 0], weights)
-        np.add.at(degree, edges[:, 1], weights)
-    order = np.lexsort((np.arange(n_nodes), -degree))
-    adjacency = [set() for _ in range(n_nodes)]
-    for left, right in edges:
-        adjacency[left].add(int(right))
-        adjacency[right].add(int(left))
-    selected: list[int] = []
-    selected_set: set[int] = set()
-    for node in order:
-        node = int(node)
-        if all(neighbor not in selected_set for neighbor in adjacency[node]):
-            selected.append(node)
-            selected_set.add(node)
-            if len(selected) == target:
-                break
-    if len(selected) < target:
+    graph, order = _ordered_graph(n_nodes, edges, weights)
+    return _select_seeds(graph.indptr, graph.indices, order, target)
+
+
+def _ordered_graph(n_nodes, edges, weights):
+    rows = np.r_[edges[:, 0], edges[:, 1]]
+    cols = np.r_[edges[:, 1], edges[:, 0]]
+    values = np.tile(weights, 2)
+    graph = csr_matrix((values, (rows, cols)), shape=(n_nodes, n_nodes))
+    degree = np.bincount(rows, weights=values, minlength=n_nodes)
+    return graph, np.argsort(-degree, kind="stable")
+
+
+@njit(cache=True)
+def _select_seeds(indptr, indices, order, target):
+    selected = np.empty(min(target, len(order)), dtype=np.int64)
+    taken = np.zeros(len(order), dtype=np.bool_)
+    count = 0
+    for independent in (True, False):
         for node in order:
-            node = int(node)
-            if node not in selected_set:
-                selected.append(node)
-                selected_set.add(node)
-                if len(selected) == target:
-                    break
-    return np.asarray(selected, dtype=np.int64)
+            if count == len(selected):
+                return selected
+            if taken[node]:
+                continue
+            if independent and _any_taken(indptr, indices, taken, node):
+                continue
+            taken[node] = True
+            selected[count] = node
+            count += 1
+    return selected
+
+
+@njit(cache=True)
+def _any_taken(indptr, indices, taken, node):
+    for i in range(indptr[node], indptr[node + 1]):
+        if taken[indices[i]]:
+            return True
+    return False
+
+
+@njit(cache=True)
+def _propagate_round(indptr, indices, weights, labels, votes, touched):
+    # Read only the previous round, preserving synchronous propagation.
+    result = labels.copy()
+    changed = 0
+    for node in range(len(labels)):
+        if labels[node] >= 0:
+            continue
+        count = 0
+        for i in range(indptr[node], indptr[node + 1]):
+            label = labels[indices[i]]
+            if label >= 0:
+                if votes[label] == 0:
+                    touched[count] = label
+                    count += 1
+                votes[label] += weights[i]
+        best_weight = 0.0
+        for i in range(count):
+            label = touched[i]
+            weight = votes[label]
+            if weight > best_weight or (weight == best_weight and label < result[node]):
+                result[node] = label
+                best_weight = weight
+            votes[label] = 0.0
+        if count:
+            changed += 1
+    return result, changed
 
 
 def propagate_labels(
@@ -70,37 +111,29 @@ def propagate_labels(
 ) -> np.ndarray:
     """Synchronously assign nodes to neighboring seed labels with deterministic ties."""
     edges, weights = _canonical_edges(edges, weights)
+    graph, _ = _ordered_graph(n_nodes, edges, weights)
+    return _propagate(graph, seeds, progress_callback)
+
+
+def _propagate(graph, seeds, progress_callback):
+    n_nodes = graph.shape[0]
     seeds = np.asarray(seeds, dtype=np.int64)
     labels = np.full(n_nodes, -1, dtype=np.int64)
     labels[seeds] = np.arange(len(seeds), dtype=np.int64)
+    assigned = int(np.count_nonzero(labels >= 0))
+    votes = np.zeros(len(seeds), dtype=np.float64)
+    touched = np.empty(len(seeds), dtype=np.int64)
     if progress_callback is not None:
-        progress_callback(int(np.count_nonzero(labels >= 0)), n_nodes, "Label propagation")
-    if edges.size:
-        adjacency = [[] for _ in range(n_nodes)]
-        for (left, right), weight in zip(edges, weights):
-            adjacency[left].append((int(right), float(weight)))
-            adjacency[right].append((int(left), float(weight)))
-        while np.any(labels < 0):
-            next_labels = labels.copy()
-            changed = False
-            for node in np.flatnonzero(labels < 0):
-                votes: dict[int, float] = {}
-                for neighbor, weight in adjacency[node]:
-                    label = int(labels[neighbor])
-                    if label >= 0:
-                        votes[label] = votes.get(label, 0.0) + weight
-                if votes:
-                    next_labels[node] = min(
-                        votes, key=lambda label: (-votes[label], label)
-                    )
-                    changed = True
-            labels = next_labels
-            if progress_callback is not None:
-                progress_callback(
-                    int(np.count_nonzero(labels >= 0)), n_nodes, "Label propagation"
-                )
-            if not changed:
-                raise ValueError("Every connected component must contain a seed.")
+        progress_callback(assigned, n_nodes, "Label propagation")
+    while graph.nnz and assigned < n_nodes:
+        labels, changed = _propagate_round(
+            graph.indptr, graph.indices, graph.data, labels, votes, touched
+        )
+        assigned += changed
+        if progress_callback is not None:
+            progress_callback(assigned, n_nodes, "Label propagation")
+        if not changed:
+            raise ValueError("Every connected component must contain a seed.")
     return labels
 
 
@@ -114,35 +147,25 @@ def coarsen_graph(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return fine-node labels and the weighted quotient graph."""
     edges, weights = _canonical_edges(edges, weights)
+    return _coarsen_canonical(
+        n_nodes, edges, weights, reduction_ratio, progress_callback
+    )
+
+
+def _coarsen_canonical(n_nodes, edges, weights, reduction_ratio, progress_callback):
     if n_nodes <= 1:
         return np.arange(n_nodes), np.empty((0, 2), dtype=np.int64), np.empty(0)
-    rows = np.r_[edges[:, 0], edges[:, 1]]
-    cols = np.r_[edges[:, 1], edges[:, 0]]
-    adjacency = csr_matrix((np.ones(rows.size), (rows, cols)), shape=(n_nodes, n_nodes))
+    adjacency, order = _ordered_graph(n_nodes, edges, weights)
     n_components, components = connected_components(adjacency, directed=False)
     target = max(n_components, int(np.ceil(n_nodes / reduction_ratio)))
-    seeds = select_seeds(n_nodes, edges, weights, target)
-    # Guarantee each component has a seed, preserving component separation.
-    seeded_components = set(components[seeds].tolist())
-    missing = [
-        component
-        for component in range(n_components)
-        if component not in seeded_components
-    ]
-    if missing:
-        degree = np.zeros(n_nodes)
-        if edges.size:
-            np.add.at(degree, edges[:, 0], weights)
-            np.add.at(degree, edges[:, 1], weights)
-        for component in missing:
-            candidates = np.flatnonzero(components == component)
-            seeds = np.r_[
-                seeds, candidates[np.lexsort((candidates, -degree[candidates]))[0]]
-            ]
-    seeds = np.sort(seeds)
-    labels = propagate_labels(
-        n_nodes, edges, weights, seeds, progress_callback=progress_callback
-    )
+    seeds = _select_seeds(adjacency.indptr, adjacency.indices, order, target)
+    # The first ordered node in each missing component has highest degree.
+    seeded = np.zeros(n_components, dtype=bool)
+    seeded[components[seeds]] = True
+    if not seeded.all():
+        _, first = np.unique(components[order], return_index=True)
+        seeds = np.r_[seeds, order[first[~seeded]]]
+    labels = _propagate(adjacency, np.sort(seeds), progress_callback)
     # Label ids follow sorted seeds, so all ties are stable across runs.
     if edges.size:
         left, right = labels[edges[:, 0]], labels[edges[:, 1]]
@@ -194,7 +217,7 @@ def build_multilevel_hierarchy(
                 current_nodes,
                 f"Coarsening level {level_number} ({current_nodes:,} nodes)",
             )
-        labels, next_edges, next_weights = coarsen_graph(
+        labels, next_edges, next_weights = _coarsen_canonical(
             current_nodes,
             current_edges,
             current_weights,
@@ -241,18 +264,14 @@ def expand_coordinates(
     labels = np.asarray(labels, dtype=np.int64)
     coarse = np.asarray(coarse_coordinates, dtype=np.float64)
     n_components = coarse.shape[1]
-    expanded = coarse[labels].copy()
+    expanded = coarse[labels]
     sums = np.zeros_like(expanded)
     totals = np.zeros(labels.size, dtype=np.float64)
-    for (left, right), weight in zip(np.asarray(edges), np.asarray(weights)):
-        left, right = int(left), int(right)
-        gl, gr = labels[left], labels[right]
-        if gl == gr:
-            continue
-        sums[left] += weight * coarse[gr]
-        totals[left] += weight
-        sums[right] += weight * coarse[gl]
-        totals[right] += weight
+    edges = np.asarray(edges, dtype=np.int64).reshape(-1, 2)
+    weights = np.asarray(weights, dtype=np.float64).reshape(-1)
+    if len(edges) != len(weights):
+        raise ValueError("edges and weights must contain the same number of entries.")
+    _accumulate_neighbors(labels, edges, weights, coarse, sums, totals)
     has_neighbors = totals > 0
     expanded[has_neighbors] = sums[has_neighbors] / totals[has_neighbors, None]
     if np.any(~has_neighbors):
@@ -263,3 +282,18 @@ def expand_coordinates(
             scale=jitter_scale, size=(np.count_nonzero(~has_neighbors), n_components)
         )
     return expanded.astype(np.float32)
+
+
+@njit(cache=True)
+def _accumulate_neighbors(labels, edges, weights, coarse, sums, totals):
+    for i in range(len(edges)):
+        left, right = edges[i]
+        gl, gr = labels[left], labels[right]
+        if gl == gr:
+            continue
+        weight = weights[i]
+        for j in range(coarse.shape[1]):
+            sums[left, j] += weight * coarse[gr, j]
+            sums[right, j] += weight * coarse[gl, j]
+        totals[left] += weight
+        totals[right] += weight

@@ -17,6 +17,8 @@ import numpy as np
 from scipy.sparse import csr_matrix, issparse
 from numba import njit
 
+from ._kruskal import _extract_ranked_msts
+
 
 ProgressCallback = Callable[[int, int, str], None]
 CandidateEdgesCallback = Callable[[np.ndarray], None]
@@ -596,91 +598,6 @@ def _connect_components(
         edges.setdefault(edge, _distance(X, *edge))
         bridge_result.append((left, right, int(left_component), int(right_component)))
     return bridge_result, labels
-
-
-@njit(cache=True)
-def _find_root(parent: np.ndarray, item: int) -> int:
-    root = item
-    while parent[root] != root:
-        root = parent[root]
-    while parent[item] != item:
-        next_item = parent[item]
-        parent[item] = root
-        item = next_item
-    return root
-
-
-@njit(cache=True)
-def _union_roots(parent: np.ndarray, sizes: np.ndarray, left: int, right: int) -> bool:
-    left_root = _find_root(parent, left)
-    right_root = _find_root(parent, right)
-    if left_root == right_root:
-        return False
-    if sizes[left_root] < sizes[right_root]:
-        left_root, right_root = right_root, left_root
-    parent[right_root] = left_root
-    sizes[left_root] += sizes[right_root]
-    return True
-
-
-@njit(cache=True)
-def _extract_ranked_msts(
-    src: np.ndarray,
-    dst: np.ndarray,
-    order: np.ndarray,
-    n_samples: int,
-    n_msts: int,
-) -> tuple[np.ndarray, np.ndarray, int]:
-    active = np.ones(len(src), dtype=np.uint8)
-    edge_last_rank = np.zeros(len(src), dtype=np.int32)
-    result_edges = np.empty((n_msts * max(0, n_samples - 1), 2), dtype=np.int64)
-    result_ranks = np.empty(n_msts * max(0, n_samples - 1), dtype=np.int32)
-    output = 0
-    completed = 0
-    for rank in range(1, n_msts + 1):
-        parent = np.arange(n_samples, dtype=np.int64)
-        sizes = np.ones(n_samples, dtype=np.int64)
-        count = 0
-        for order_position in range(len(order)):
-            edge_index = order[order_position]
-            if active[edge_index] == 0:
-                continue
-            left = src[edge_index]
-            right = dst[edge_index]
-            if _union_roots(parent, sizes, left, right):
-                result_edges[output, 0] = left
-                result_edges[output, 1] = right
-                result_ranks[output] = rank
-                edge_last_rank[edge_index] = rank
-                output += 1
-                count += 1
-                active[edge_index] = 0
-                if count == n_samples - 1:
-                    break
-        if count != n_samples - 1:
-            # Preserve the requested tree count when a sparse candidate graph
-            # has a local edge bottleneck. Reuse only edges needed to connect
-            # the residual forest, incrementing that edge's rank each time so
-            # repeated use is progressively penalized.
-            for order_position in range(len(order)):
-                edge_index = order[order_position]
-                if active[edge_index] != 0:
-                    continue
-                left = src[edge_index]
-                right = dst[edge_index]
-                if _union_roots(parent, sizes, left, right):
-                    result_edges[output, 0] = left
-                    result_edges[output, 1] = right
-                    edge_last_rank[edge_index] += 1
-                    result_ranks[output] = edge_last_rank[edge_index]
-                    output += 1
-                    count += 1
-                    if count == n_samples - 1:
-                        break
-        if count != n_samples - 1:
-            return result_edges[:output], result_ranks[:output], completed
-        completed += 1
-    return result_edges[:output], result_ranks[:output], completed
 
 
 def _kruskal_ranked_trees(

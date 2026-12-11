@@ -8,6 +8,8 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 
+from ._kruskal import _extract_ranked_msts
+
 
 def iterated_graph_edges(
     distance_graph: sparse.spmatrix,
@@ -65,77 +67,29 @@ def iterated_graph_edges(
 
     # Collapse duplicate and reciprocal entries into one undirected edge with
     # the minimum observed distance. Ignore self loops for tree construction.
-    distances: dict[tuple[int, int], float] = {}
-    for row, col, distance in zip(graph.row, graph.col, values):
-        left, right = sorted((int(row), int(col)))
-        if left == right:
-            continue
-        edge = (left, right)
-        distances[edge] = min(float(distance), distances.get(edge, np.inf))
-
     n_samples = graph.shape[0]
-    if not distances:
+    keep = graph.row != graph.col
+    if not keep.any():
         raise ValueError("distance_graph must contain at least one off-diagonal edge.")
-
-    edges = np.asarray(list(distances), dtype=np.intp).reshape(-1, 2)
-    costs = np.asarray([distances[tuple(edge)] for edge in edges], dtype=np.float64)
-    # Distance is the primary sort key; endpoint IDs break ties deterministically.
-    edges = edges[np.lexsort((edges[:, 1], edges[:, 0], costs))]
-
-    # Connectivity is based on edge presence, including explicitly stored
-    # zero-distance edges.
-    rows = np.concatenate((edges[:, 0], edges[:, 1]))
-    cols = np.concatenate((edges[:, 1], edges[:, 0]))
+    left = np.minimum(graph.row, graph.col)[keep].astype(np.intp, copy=False)
+    right = np.maximum(graph.row, graph.col)[keep].astype(np.intp, copy=False)
+    costs = values[keep]
+    by_pair = np.lexsort((costs, right, left))
+    left, right = left[by_pair], right[by_pair]
+    first = np.r_[True, (left[1:] != left[:-1]) | (right[1:] != right[:-1])]
+    left, right, costs = left[first], right[first], costs[by_pair[first]]
+    # Stable distance sort retains endpoint order for ties.
+    order = np.argsort(costs, kind="stable")
     topology = sparse.csr_matrix(
-        (np.ones(rows.size, dtype=np.uint8), (rows, cols)),
+        (np.ones(left.size, dtype=np.uint8), (left, right)),
         shape=(n_samples, n_samples),
     )
-    n_components, labels = connected_components(topology, directed=False)
-
-    edge_ranks: dict[tuple[int, int], int] = {}
-    result_edges: list[tuple[int, int]] = []
-    result_ranks: list[int] = []
-
-    for tree_index in range(1, n_msts + 1):
-        # Kruskal's disjoint-set state is reset for every spanning forest.
-        parent = np.arange(n_samples, dtype=np.intp)
-
-        def find(node: int) -> int:
-            while parent[node] != node:
-                parent[node] = parent[parent[node]]
-                node = int(parent[node])
-            return node
-
-        selected = 0
-        # First prefer never-used edges. If they cannot span this component,
-        # the second pass reuses the shortest previously selected edges.
-        for reused_pass in (False, True):
-            for edge in edges:
-                left, right = int(edge[0]), int(edge[1])
-                edge_key = (left, right)
-                was_used = edge_key in edge_ranks
-                if was_used != reused_pass or labels[left] != labels[right]:
-                    continue
-                left_root, right_root = find(left), find(right)
-                if left_root == right_root:
-                    continue
-                parent[right_root] = left_root
-                # A new edge gets the current forest rank; reuse increments its
-                # previous rank, lowering its downstream attraction weight.
-                rank = edge_ranks[edge_key] + 1 if was_used else tree_index
-                edge_ranks[edge_key] = rank
-                result_edges.append((left, right))
-                result_ranks.append(rank)
-                selected += 1
-
-        expected = n_samples - n_components
-        if selected != expected:
-            raise ValueError("Could not construct a spanning forest from distance_graph.")
-        if progress_callback is not None:
-            progress_callback(tree_index, n_msts, f"Graph forest ({n_components} components)")
-
-    edge_array = np.asarray(result_edges, dtype=np.intp).reshape(-1, 2)
-    rank_array = np.asarray(result_ranks, dtype=np.int32)
+    n_components = connected_components(topology, directed=False, return_labels=False)
+    edge_array, rank_array, completed = _extract_ranked_msts(
+        left, right, order, n_samples, n_msts, n_components, progress_callback
+    )
+    if completed != n_msts:
+        raise ValueError("Could not construct a spanning forest from distance_graph.")
     if return_ranks:
         return edge_array, rank_array
     return edge_array, 1.0 / rank_array.astype(np.float64)
