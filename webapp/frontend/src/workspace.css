@@ -745,3 +745,35 @@ main.explorer-shell { --header-offset: var(--header-height); }
   line-height: 1.2;
   pointer-events: none;
 }
+
+/* Collapse without unmounting inputs or the Plotly canvas. */
+.explorer-shell .card-caret,
+.explorer-shell .parameters-sidebar .studio-section-heading > .card-caret,
+.explorer-shell .parameters-sidebar .tuning-results-heading > .card-caret {
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--blue);
+}
+.explorer-shell .card-caret:is(:hover, :focus-visible) { background: var(--action-hover); }
+.card-caret svg { width: 12px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.card-caret[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.explorer-views .panel-heading h2 { margin-inline-end: auto; }
+.explorer-views .panel-heading .card-caret { margin-inline-start: 0; }
+.parameters-sidebar .pipeline-step[data-collapsed="true"] { padding-bottom: 0; }
+.parameters-sidebar .pipeline-step[data-collapsed="true"] > .studio-section-heading { margin-bottom: 0; border-radius: 3px; }
+.parameters-sidebar .pipeline-step[data-collapsed="true"] > :not(.studio-section-heading),
+.parameters-sidebar .tuning-results[data-collapsed="true"] > :not(.tuning-results-heading),
+.explorer-views > .panel[data-collapsed="true"] > :not(.panel-heading),
+.explorer-views > .panel[data-collapsed="true"] .panel-heading > :not(h2, .card-caret) { display: none; }
+.explorer-views > .panel[data-collapsed="true"] { height: auto; min-height: 0; align-self: start; }
+.explorer-views > .panel[data-collapsed="true"] .panel-heading { border-bottom: 0; }
+.tuning-results-heading { display: flex; align-items: center; flex-basis: 100%; width: 100%; }

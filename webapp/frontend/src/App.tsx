@@ -99,7 +99,35 @@ function hexCellStyle(row: number, col: number, diameter: number): React.CSSProp
   }
 }
 
+type CardId = 'dataset' | 'embedding' | 'imste' | 'display' | 'map' | 'neighborhood' | 'item' | 'tuning'
+const COLLAPSED_CARDS_KEY = 'imste-explorer-collapsed-cards'
+
+function CardCaret({ title, collapsed, onToggle }: { title: string; collapsed: boolean; onToggle: () => void }) {
+  const label = `${collapsed ? 'Expand' : 'Collapse'} ${title}`
+  return <button className="card-caret" type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={label} title={label}>
+    <svg aria-hidden="true" viewBox="0 0 12 8"><path d="m2 2 4 4 4-4" /></svg>
+  </button>
+}
+
 function App() {
+  const [collapsedCards, setCollapsedCards] = useState<ReadonlySet<CardId>>(() => {
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(COLLAPSED_CARDS_KEY) ?? '[]')
+      return new Set(Array.isArray(saved) ? saved : [])
+    } catch { return new Set() }
+  })
+  useEffect(() => {
+    try { sessionStorage.setItem(COLLAPSED_CARDS_KEY, JSON.stringify([...collapsedCards])) } catch { /* Storage is optional. */ }
+  }, [collapsedCards])
+  const cardCaret = (id: CardId, title: string) => <CardCaret title={title} collapsed={collapsedCards.has(id)} onToggle={() => {
+    setCollapsedCards((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    if (id === 'map') requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+  }} />
   const [initialSession] = useState(loadExplorerSession)
   const [datasetsLoaded, setDatasetsLoaded] = useState(false)
   const [datasets, setDatasets] = useState<Dataset[]>([])
@@ -1006,8 +1034,8 @@ function App() {
 
     <div className="explorer-workspace">
       <aside className="parameters-sidebar" aria-label="Parameters">
-    <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake">
-      <StudioHeading icon="database">1. Dataset</StudioHeading>
+    <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake" data-collapsed={collapsedCards.has('dataset')}>
+      <StudioHeading icon="database" caret={cardCaret('dataset', '1. Dataset')}>1. Dataset</StudioHeading>
       <div className="dataset-fields">
         <label className="field"><span>Data type</span><select value={modality} disabled={workflowBusy} onChange={(e) => {
           chooseDataset(''); setModality(e.target.value as typeof modality); setUpload(null); setTextFolder(null); setTextMetadata(null); setImportNotice('')
@@ -1067,8 +1095,8 @@ function App() {
     </section>
 
     {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
-    <section id="workflow-prepare" tabIndex={-1} className="pipeline-step workflow-preprocess">
-      <StudioHeading icon="layers">2. Embedding</StudioHeading>
+    <section id="workflow-prepare" tabIndex={-1} className="pipeline-step workflow-preprocess" data-collapsed={collapsedCards.has('embedding')}>
+      <StudioHeading icon="layers" caret={cardCaret('embedding', '2. Embedding')}>2. Embedding</StudioHeading>
       {dataset ? <>
         <label className="field embedding-choice"><span>Embedding source</span><select value={embeddingChoice} disabled={workflowBusy || restoringPipelineConfiguration} onChange={(event) => chooseEmbedding(event.target.value)}>
           <option value="new">Generate new input embedding</option>
@@ -1135,8 +1163,8 @@ function App() {
       </fieldset>}
       </> : <p className="intake-hint workflow-requirement">Select a dataset first.</p>}
     </section>
-    <section id="workflow-fit" tabIndex={-1} className="settings-panel pipeline-step workflow-fit">
-      <StudioHeading icon="settings">3. IMSTE parameters</StudioHeading>
+    <section id="workflow-fit" tabIndex={-1} className="settings-panel pipeline-step workflow-fit" data-collapsed={collapsedCards.has('imste')}>
+      <StudioHeading icon="settings" caret={cardCaret('imste', '3. IMSTE parameters')}>3. IMSTE parameters</StudioHeading>
       {showingSavedMap ? <>
         <p className="intake-hint">Choose a saved input embedding or generate a new one to fit another map.</p>
         {run?.settings.preprocess_id && <button type="button" className="secondary-button" disabled={workflowBusy || restoringPipelineConfiguration} onClick={() => {
@@ -1183,10 +1211,10 @@ function App() {
       </div>}
     </section>
 
-    {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results"><strong>Best tuning result</strong><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
+    {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results" data-collapsed={collapsedCards.has('tuning')}><div className="tuning-results-heading"><strong>Best tuning result</strong>{cardCaret('tuning', 'Best tuning result')}</div><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
 
-        {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading">
-          <StudioHeading icon="display" id="display-heading">Display</StudioHeading>
+        {ready && <section className="pipeline-step view-settings" aria-labelledby="display-heading" data-collapsed={collapsedCards.has('display')}>
+          <StudioHeading icon="display" id="display-heading" caret={cardCaret('display', 'Display')}>Display</StudioHeading>
           {dataset?.modality === 'graph' && <div className="display-setting-group">
             <h3>Graph layout</h3>
             <div className="graph-layout-controls">
@@ -1242,8 +1270,8 @@ function App() {
       </aside>
 
     <section className="panels explorer-views" aria-label="Embedding views">
-      <article id="workflow-explore" tabIndex={-1} className="panel global-panel">
-        <PanelHeading icon="scatter" title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
+      <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
+        <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="secondary-button viewport-refit-action"
               disabled={!run?.feature_path || !view || refitStarting}
@@ -1279,8 +1307,8 @@ function App() {
         </div>
       </article>
 
-      {!ready || !detailOpen ? <article className="panel neighborhood-panel">
-        <PanelHeading icon="grid" title="Neighborhood" />
+      {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
+        <PanelHeading icon="grid" title="Neighborhood" caret={cardCaret('neighborhood', 'Neighborhood')} />
         {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? 'Then double-click a neighborhood tile to inspect it.' : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
@@ -1309,8 +1337,8 @@ function App() {
         <div className="panel-footer neighborhood-footer">{selectedId ? `${visibleNeighborhood.length} shown · Double-click a tile to inspect it` : ''}</div>
       </article> :
 
-      <article className="panel detail-panel">
-        <PanelHeading icon="file" title="Selected item" trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
+      <article className="panel detail-panel" data-collapsed={collapsedCards.has('item')}>
+        <PanelHeading icon="file" title="Selected item" caret={cardCaret('item', 'Selected item')} trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
           {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>{selectedId ? "Loading selected item…" : "Choose an item from the map or neighborhood."}</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
         </div>
@@ -1363,8 +1391,8 @@ function StudioIcon({ name }: { name: keyof typeof STUDIO_ICONS }) {
   return <svg className="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={STUDIO_ICONS[name]} /></svg>
 }
 
-function StudioHeading({ icon, children, id }: { icon: keyof typeof STUDIO_ICONS; children: React.ReactNode; id?: string }) {
-  return <h2 className="studio-section-heading" id={id}><StudioIcon name={icon} />{children}</h2>
+function StudioHeading({ icon, children, id, caret }: { icon: keyof typeof STUDIO_ICONS; children: string; id?: string; caret: React.ReactNode }) {
+  return <h2 className="studio-section-heading" id={id} aria-label={children}><StudioIcon name={icon} />{children}{caret}</h2>
 }
 
 function FileIntake({ file, accept, fileLabel, onChange, pending, action, onImport, folderName, onFolder }: { file: File | null; accept: string; fileLabel: string; onChange: (file: File) => void; pending: boolean; action: string; onImport?: () => void; folderName?: string; onFolder?: (files: FileList) => void }) {
@@ -1409,8 +1437,8 @@ function JsonField({ label, value, onChange }: { label: string; value: unknown; 
   }} />{invalid && <small>Enter valid JSON.</small>}</label>
 }
 
-function PanelHeading({ icon, title, trailing }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode }) {
-  return <div className="panel-heading"><h2><StudioIcon name={icon} />{title}</h2>{trailing}</div>
+function PanelHeading({ icon, title, trailing, caret }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode; caret: React.ReactNode }) {
+  return <div className="panel-heading"><h2><StudioIcon name={icon} />{title}</h2>{trailing}{caret}</div>
 }
 
 const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item?: Item; fontSize?: number }) {
