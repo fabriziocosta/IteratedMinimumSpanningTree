@@ -1200,8 +1200,7 @@ function App() {
           </div>}
           <h3>Global view</h3>
           <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}</div>
-          <section className="plot-appearance" aria-labelledby="map-appearance-heading">
-            <h3 id="map-appearance-heading"><StudioIcon name="settings" />Map appearance</h3>
+          <section className="plot-appearance" aria-label="Map appearance">
             <MapAppearanceSlider label="Dot size" min={50} max={300} step={5} unit="%" value={plotAppearance.dotSize}
               valueText={`${plotAppearance.dotSize}%`} onChange={(dotSize) => setPlotAppearance((current) => ({ ...current, dotSize }))} />
             <MapAppearanceSlider label="Size contrast" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast}

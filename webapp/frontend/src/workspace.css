@@ -133,6 +133,7 @@ main.explorer-shell {
 .parameters-sidebar .tuning-controls { padding: 7px; }
 .parameters-sidebar summary { cursor: pointer; color: var(--blue); }
 .parameters-sidebar :is(.field, .dataset-select, .run-select) > :is(select, input:not([type=checkbox]), textarea),
+.parameters-sidebar .global-controls > select,
 .parameters-sidebar :is(.estimator-group, .basic-fit, .advanced-fit) .boolean-control,
 .parameters-sidebar .workspace-bar.setup-step .column-input {
   width: 100%;
@@ -192,7 +193,7 @@ main.explorer-shell {
   overflow: visible;
   gap: 5px;
 }
-.parameters-sidebar .global-controls select { width: 100%; max-width: none; color: var(--ink); border-color: var(--line); }
+.parameters-sidebar .global-controls > select { max-width: none; border-radius: 3px; }
 .parameters-sidebar .shape-toggle { height: auto; background: var(--surface); border-color: var(--line); }
 .parameters-sidebar .shape-toggle button { min-height: 28px; }
 .parameters-sidebar .renderer-toggle button:disabled { opacity: .5; cursor: default; }
@@ -515,7 +516,6 @@ main.explorer-shell { --header-offset: var(--header-height); }
   padding-bottom: 9px;
   border-bottom: 1px solid var(--line);
 }
-.parameters-sidebar .plot-appearance h3 { display: flex; align-items: center; gap: 6px; }
 .parameters-sidebar .plot-dot-size { margin: 3px 0 8px; }
 .appearance-slider-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px; align-items: center; gap: 8px; }
 .parameters-sidebar .plot-dot-size input[type=range] { width: 100%; height: auto; min-height: 20px; margin: 0; padding: 0; accent-color: var(--blue); }
