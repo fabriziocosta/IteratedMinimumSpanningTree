@@ -161,7 +161,7 @@ function App() {
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null)
   const [showDatasetStats, setShowDatasetStats] = useState(initialSession.showDatasetStats)
   const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
-  const [isolatedCategory, setIsolatedCategory] = useState<string | null>(initialSession.isolatedCategory)
+  const [selectedCategories, setSelectedCategories] = useState<string[] | null>(initialSession.selectedCategories)
   const [refitStarting, setRefitStarting] = useState(false)
   const localRefit = run?.settings.viewport_refit
   const globalRefitSource = localRefit?.root_run_id ?? localRefit?.source_run_id
@@ -273,12 +273,12 @@ function App() {
     saveExplorerSession({
       datasetId, runId, startMode, modality,
       preprocessId: preprocess?.dataset_id === datasetId ? preprocess?.id || '' : datasetId === initialSession.datasetId ? pendingPreprocessId : '',
-      estimator, vectorizer, targetColumn, colorColumn, hiddenCategories, isolatedCategory, showTargetLabels, showDatasetStats,
+      estimator, vectorizer, targetColumn, colorColumn, hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats,
       textColumn, idColumn, fitMode, tuningTask, tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight,
       selectedId, selectedPoint, imageNaturalSize, graphLayout, gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen,
     })
   }, [datasetsLoaded, dataset, datasetId, runId, startMode, modality, preprocess, estimator, vectorizer, targetColumn, colorColumn,
-    hiddenCategories, isolatedCategory, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
+    hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
     tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight, selectedId, selectedPoint, imageNaturalSize, graphLayout,
     gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen, initialSession.datasetId, pendingPreprocessId])
 
@@ -420,22 +420,19 @@ function App() {
 
   useEffect(() => {
     const key = JSON.stringify([datasetId, colorColumn])
-    if (previousCategoryKey.current !== key) { setHiddenCategories([]); setIsolatedCategory(null) }
+    if (previousCategoryKey.current !== key) { setHiddenCategories([]); setSelectedCategories(null) }
     previousCategoryKey.current = key
   }, [datasetId, colorColumn])
 
-  const isCategoryVisible = (category: string) => !hiddenCategories.includes(category)
-    && (isolatedCategory === null || isolatedCategory === category)
-  const toggleCategory = (category: string) => {
-    setIsolatedCategory(null)
-    setHiddenCategories((current) => current.includes(category)
-      ? current.filter((item) => item !== category)
-      : [...current, category])
+  const isCategoryVisible = (category: string) => selectedCategories === null
+    ? !hiddenCategories.includes(category) : selectedCategories.includes(category)
+  const toggleCategory = (category: string, shift: boolean) => {
+    const toggle = (categories: string[]) => categories.includes(category)
+      ? categories.filter((item) => item !== category) : [...categories, category]
+    if (shift || selectedCategories !== null) setSelectedCategories((current) => current === null ? [category] : toggle(current))
+    else setHiddenCategories(toggle)
   }
-  const isolateCategory = (category: string) => {
-    setHiddenCategories([])
-    setIsolatedCategory((current) => current === category ? null : category)
-  }
+  const showAllCategories = () => { setSelectedCategories(null); setHiddenCategories([]) }
 
   useEffect(() => {
     if (!run || !['queued', 'running', 'stopping'].includes(run.status)) return
@@ -776,13 +773,18 @@ function App() {
       hoverinfo: 'skip', name: 'Neighborhood items', showlegend: false,
     })
     // Keep the center's larger offset ring separate from the neighbor edges.
-    if (neighborCenter?.id === selectedId) traces.push({
+    const selectionFiltered = selectedCategories !== null || hiddenCategories.length > 0
+    // Do not leave a highlight from a hidden label on an otherwise filtered map.
+    const selectedCategory = grouped && selectionFiltered && neighborCenter?.id === selectedId
+      ? String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
+      : null
+    if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
       marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, colorColumn, hiddenCategories, isolatedCategory,
+  }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, detail, view?.points, colorColumn, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl'
@@ -1303,7 +1305,7 @@ function App() {
         <div className="panel-footer global-legend-footer" aria-label="Class color legend">
           {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length &&
             <ClassLegend categories={categoryValues} palette={mapPalette} isVisible={isCategoryVisible}
-              onToggle={toggleCategory} onIsolate={isolateCategory} />}
+              onToggle={toggleCategory} onShowAll={selectedCategories !== null || hiddenCategories.length ? showAllCategories : undefined} />}
         </div>
       </article>
 

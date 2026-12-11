@@ -777,3 +777,8 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views > .panel[data-collapsed="true"] { height: auto; min-height: 0; align-self: start; }
 .explorer-views > .panel[data-collapsed="true"] .panel-heading { border-bottom: 0; }
 .tuning-results-heading { display: flex; align-items: center; flex-basis: 100%; width: 100%; }
+
+.explorer-views .class-legend-container { width: 100%; min-width: 0; }
+.explorer-views .class-legend-actions { display: flex; justify-content: flex-end; margin-block-end: 2px; }
+.explorer-views .class-legend-actions button { padding: 4px 2px; border: 0; background: transparent; color: var(--blue); font: inherit; cursor: pointer; }
+.explorer-views .class-legend-actions button:is(:hover, :focus-visible) { text-decoration: underline; }

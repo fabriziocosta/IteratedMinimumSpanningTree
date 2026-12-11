@@ -13,7 +13,7 @@ export type ExplorerSession = {
   targetColumn: string
   colorColumn: string
   hiddenCategories: string[]
-  isolatedCategory: string | null
+  selectedCategories: string[] | null
   showTargetLabels: boolean
   showDatasetStats: boolean
   textColumn: string
@@ -73,7 +73,9 @@ export function loadExplorerSession(): ExplorerSession {
     targetColumn: datasetId ? string(stored.targetColumn) : '',
     colorColumn: datasetId ? string(stored.colorColumn) : '',
     hiddenCategories: datasetId && Array.isArray(stored.hiddenCategories) ? stored.hiddenCategories.filter((value): value is string => typeof value === 'string') : [],
-    isolatedCategory: datasetId && typeof stored.isolatedCategory === 'string' ? stored.isolatedCategory : null,
+    selectedCategories: !datasetId ? null
+      : Array.isArray(stored.selectedCategories) ? stored.selectedCategories.filter((value): value is string => typeof value === 'string')
+      : typeof stored.isolatedCategory === 'string' ? [stored.isolatedCategory] : null,
     showTargetLabels: stored.showTargetLabels === true,
     showDatasetStats: stored.showDatasetStats === true,
     textColumn: string(stored.textColumn, 'text'),

@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { paletteColor } from './plotlyAppearance'
 
-export function ClassLegend({ categories, palette, isVisible, onToggle, onIsolate }: {
+export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAll }: {
   categories: string[]
   palette: readonly string[]
   isVisible: (category: string) => boolean
-  onToggle: (category: string) => void
-  onIsolate: (category: string) => void
+  onToggle: (category: string, shift: boolean) => void
+  onShowAll?: () => void
 }) {
   const legend = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
@@ -32,19 +32,23 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onIsolat
     return () => observer.disconnect()
   }, [categories])
 
-  return <div className="class-legend" data-columns={columns}
-    style={{ "--legend-columns": columns } as CSSProperties} ref={legend}>
-    {categories.map((category, index) => {
-      const label = category || '(empty)'
-      return <button type="button" className={`class-legend-item ${isVisible(category) ? '' : 'is-hidden'}`}
-        key={category} title={`Click to show or hide ${label}. Double-click to isolate it.`}
-        aria-pressed={isVisible(category)} onClick={() => onToggle(category)} onDoubleClick={() => onIsolate(category)}>
-        <i aria-hidden="true" style={{ backgroundColor: paletteColor(palette, index) }} /><span>{label}</span>
-      </button>
-    })}
-    <div className="class-legend-measure-clip" aria-hidden="true">
-      <div className="class-legend-measure" ref={measure}>
-        {categories.map((category) => <span key={category} className="class-legend-item"><i /><span>{category || '(empty)'}</span></span>)}
+  return <div className="class-legend-container">
+    {onShowAll && <div className="class-legend-actions"><button type="button" onClick={onShowAll}>Show all labels</button></div>}
+    <div className="class-legend" data-columns={columns}
+      style={{ "--legend-columns": columns } as CSSProperties} ref={legend}>
+      {categories.map((category, index) => {
+        const label = category || '(empty)'
+        const visible = isVisible(category)
+        return <button type="button" className={`class-legend-item ${visible ? '' : 'is-hidden'}`}
+          key={category} title={`Click to show or hide ${label}. Shift-click to start or change a label selection.`}
+          aria-pressed={visible} onClick={(event) => onToggle(category, event.shiftKey)}>
+          <i aria-hidden="true" style={{ backgroundColor: paletteColor(palette, index) }} /><span>{label}</span>
+        </button>
+      })}
+      <div className="class-legend-measure-clip" aria-hidden="true">
+        <div className="class-legend-measure" ref={measure}>
+          {categories.map((category) => <span key={category} className="class-legend-item"><i /><span>{category || '(empty)'}</span></span>)}
+        </div>
       </div>
     </div>
   </div>
