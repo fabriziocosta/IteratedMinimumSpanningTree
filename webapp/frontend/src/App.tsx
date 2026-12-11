@@ -795,14 +795,14 @@ function App() {
     if (!view) return {}
     const b = viewBounds || view.bounds
     return {
-      autosize: true, showlegend: false, dragmode: 'pan',
+      autosize: true, showlegend: false, dragmode: 'pan', uirevision: run?.id,
       margin: { l: 0, r: 0, t: 0, b: 0 },
       paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
       xaxis: { range: [b.xmin, b.xmax], autorange: false, visible: false, showgrid: false, zeroline: false },
       yaxis: { range: [b.ymin, b.ymax], autorange: false, visible: false, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1 },
       shapes: [],
     }
-  }, [view, viewBounds])
+  }, [view, viewBounds, run?.id])
 
   const resetViewport = () => {
     if (refreshTimer.current !== undefined) {

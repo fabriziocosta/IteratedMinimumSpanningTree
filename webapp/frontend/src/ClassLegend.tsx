@@ -33,7 +33,7 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAl
   }, [categories])
 
   return <div className="class-legend-container">
-    {onShowAll && <div className="class-legend-actions"><button type="button" onClick={onShowAll}>Show all labels</button></div>}
+    <div className="class-legend-actions"><button type="button" disabled={!onShowAll} onClick={onShowAll}>Show all labels</button></div>
     <div className="class-legend" data-columns={columns}
       style={{ "--legend-columns": columns } as CSSProperties} ref={legend}>
       {categories.map((category, index) => {
