@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
 import { ServerCard } from './ServerCard'
+import { MapAppearanceSlider } from './MapAppearanceSlider'
 import { ClassLegend } from './ClassLegend'
 import { StudioProgress } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
@@ -1199,27 +1200,22 @@ function App() {
           </div>}
           <h3>Global view</h3>
           <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}</div>
-          <details className="settings-disclosure plot-appearance">
-            <summary><StudioIcon name="settings" />Map appearance</summary>
-            <label className="field plot-dot-size"><span>Dot size <output aria-hidden="true">{plotAppearance.dotSize}%</output></span>
-              <input type="range" min={50} max={300} step={5} value={plotAppearance.dotSize} aria-label="Dot size" aria-valuetext={`${plotAppearance.dotSize}%`} onChange={(e) => setPlotAppearance((current) => ({ ...current, dotSize: Number(e.target.value) }))} />
-            </label>
-            <label className="field plot-dot-size" title={dataset?.modality === 'image'
-              ? 'Size reflects original image width × height in pixels. Zero makes all dots equal.'
-              : dataset?.modality === 'graph'
-                ? 'Size reflects the number of nodes plus edges. Zero makes all dots equal.'
-                : 'Higher values make longer documents stand out. Zero makes all dots equal.'}>
-              <span>Size contrast <output aria-hidden="true">{plotAppearance.sizeContrast === 0 ? 'Equal' : plotAppearance.sizeContrast.toFixed(1)}</output></span>
-              <input type="range" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast} aria-label="Size contrast"
-                aria-valuetext={plotAppearance.sizeContrast === 0 ? 'Equal sizes' : `Exponent ${plotAppearance.sizeContrast.toFixed(1)}`}
-                onChange={(e) => setPlotAppearance((current) => ({ ...current, sizeContrast: Number(e.target.value) }))} />
-            </label>
-            <label className="field plot-dot-size" title="Make individual points fainter so overlapping points show density.">
-              <span>Transparency <output aria-hidden="true">{plotAppearance.transparency}%</output></span>
-              <input type="range" min={0} max={100} step={1} value={plotAppearance.transparency} aria-label="Point transparency"
-                aria-valuetext={`${plotAppearance.transparency}% transparent`}
-                onChange={(e) => setPlotAppearance((current) => ({ ...current, transparency: Number(e.target.value) }))} />
-            </label>
+          <section className="plot-appearance" aria-labelledby="map-appearance-heading">
+            <h3 id="map-appearance-heading"><StudioIcon name="settings" />Map appearance</h3>
+            <MapAppearanceSlider label="Dot size" min={50} max={300} step={5} unit="%" value={plotAppearance.dotSize}
+              valueText={`${plotAppearance.dotSize}%`} onChange={(dotSize) => setPlotAppearance((current) => ({ ...current, dotSize }))} />
+            <MapAppearanceSlider label="Size contrast" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast}
+              title={dataset?.modality === 'image'
+                ? 'Size reflects original image width × height in pixels. Zero makes all dots equal.'
+                : dataset?.modality === 'graph'
+                  ? 'Size reflects the number of nodes plus edges. Zero makes all dots equal.'
+                  : 'Higher values make longer documents stand out. Zero makes all dots equal.'}
+              valueText={plotAppearance.sizeContrast === 0 ? 'Equal sizes' : `Exponent ${plotAppearance.sizeContrast.toFixed(1)}`}
+              onChange={(sizeContrast) => setPlotAppearance((current) => ({ ...current, sizeContrast }))} />
+            <MapAppearanceSlider label="Transparency" name="Point transparency" min={0} max={100} step={1} unit="%" value={plotAppearance.transparency}
+              title="Make individual points fainter so overlapping points show density."
+              valueText={`${plotAppearance.transparency}% transparent`}
+              onChange={(transparency) => setPlotAppearance((current) => ({ ...current, transparency }))} />
             <div className="plot-appearance-fields">
               <label className="field"><span>Marker outline</span><select value={plotAppearance.outline} onChange={(e) => setPlotAppearance((current) => ({ ...current, outline: e.target.value as Outline }))}>
                 <option value="none">None</option><option value="white">White</option><option value="black">Black</option>
@@ -1228,7 +1224,7 @@ function App() {
                 {Object.entries(PALETTES).map(([key, palette]) => <option key={key} value={key}>{palette.label}</option>)}
               </select></label>
             </div>
-          </details>
+          </section>
           <h3>Neighborhood</h3>
           <div className="grid-controls">
             <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
