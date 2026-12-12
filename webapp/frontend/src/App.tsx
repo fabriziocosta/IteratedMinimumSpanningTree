@@ -429,11 +429,15 @@ function App() {
 
   const isCategoryVisible = (category: string) => selectedCategories === null
     ? !hiddenCategories.includes(category) : selectedCategories.includes(category)
-  const toggleCategory = (category: string, shift: boolean) => {
+  const toggleCategory = (category: string) => {
     const toggle = (categories: string[]) => categories.includes(category)
       ? categories.filter((item) => item !== category) : [...categories, category]
-    if (shift || selectedCategories !== null) setSelectedCategories((current) => current === null ? [category] : toggle(current))
-    else setHiddenCategories(toggle)
+    if (selectedCategories === null) {
+      setHiddenCategories([])
+      setSelectedCategories([category])
+    } else {
+      setSelectedCategories(toggle(selectedCategories))
+    }
   }
   const showAllCategories = () => { setSelectedCategories(null); setHiddenCategories([]) }
 
@@ -801,6 +805,7 @@ function App() {
       autosize: true, showlegend: false, dragmode: 'pan', uirevision: run?.id,
       margin: { l: 0, r: 0, t: 0, b: 0 },
       paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+      // Keep the current viewport fixed as legend selections change the visible traces.
       xaxis: { range: [b.xmin, b.xmax], autorange: false, visible: false, showgrid: false, zeroline: false },
       yaxis: { range: [b.ymin, b.ymax], autorange: false, visible: false, showgrid: false, zeroline: false, scaleanchor: 'x', scaleratio: 1 },
       shapes: [],

@@ -242,7 +242,7 @@ through its launcher.
 ### Refit a viewport
 
 Zoom or pan the **Global view**, then choose **Refit viewport** to fit IMSTE
-on all visible items, excluding labels hidden in the legend. There is no
+on all items with visible labels. There is no
 point-count cap. If only one item is visible, Explorer opens it on its own
 without running IMSTE.
 The refit uses the source map’s input features and fit parameters, not its

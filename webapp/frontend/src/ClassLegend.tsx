@@ -5,7 +5,7 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAl
   categories: string[]
   palette: readonly string[]
   isVisible: (category: string) => boolean
-  onToggle: (category: string, shift: boolean) => void
+  onToggle: (category: string) => void
   onShowAll?: () => void
 }) {
   const legend = useRef<HTMLDivElement>(null)
@@ -40,8 +40,8 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAl
         const label = category || '(empty)'
         const visible = isVisible(category)
         return <button type="button" className={`class-legend-item ${visible ? '' : 'is-hidden'}`}
-          key={category} title={`Click to show or hide ${label}. Shift-click to start or change a label selection.`}
-          aria-pressed={visible} onClick={(event) => onToggle(category, event.shiftKey)}>
+          key={category} title={`Click to add or remove ${label} from the visible labels.`}
+          aria-pressed={visible} onClick={() => onToggle(category)}>
           <i aria-hidden="true" style={{ backgroundColor: paletteColor(palette, index) }} /><span>{label}</span>
         </button>
       })}
