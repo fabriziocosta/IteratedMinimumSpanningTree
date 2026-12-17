@@ -57,8 +57,6 @@ class _EstimatorGraphMethods:
         for name in ("feature_neighbor_graph_", "feature_neighbor_graph_reused_"):
             if hasattr(self, name):
                 delattr(self, name)
-        if options["ranked_neighbors"]:
-            raise ValueError("ranked_neighbors requires feature-based fit(X), not fit_graph().")
         if options["include_knn_attraction"]:
             raise ValueError(
                 "include_knn_attraction is available for feature-based fit(X), "

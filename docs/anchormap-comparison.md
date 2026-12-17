@@ -48,19 +48,12 @@ python -m benchmarks.anchormap_compare /path/to/prepared-store \
 The output records the epoch count. This is an IMSTE sensitivity check,
 not a new default-settings leaderboard or a matched compute-budget test.
 
-## Add inverse-rank neighbor edges
-
-The optional feature-space experiment keeps the MST edges and adds missing
-neighbor edges with strength proportional to `1 / rank`. Two directed
-neighbor entries collapse to the better rank. If the pair already has an
-MST edge, the default adds the two attractions without duplicating the
-edge. Use `--ranked-neighbor-merge max` to keep only the stronger attraction. FAMST's existing sorted lists are reused where
-available, so there is normally no second nearest-neighbor search. The
-estimator default stays `ranked_neighbors=0`.
+To compare 30 trees against the 15-tree baseline, keep epochs and inputs fixed:
 
 ```sh
 python -m benchmarks.anchormap_compare /path/to/prepared-store \
-  --imste-epochs 2000 --ranked-neighbors 10 --output /tmp/imste-ranked10.json
+  --imste-epochs 2000 --imste-msts 30 --output /tmp/imste-anchormap-30-msts.json
 ```
 
-Use `--ranked-neighbor-search exact` for a separate exact-neighbor comparison.
+The report records the tree count. This option changes only the benchmark
+fit, not the library or Explorer defaults.

@@ -293,39 +293,6 @@ def _append_candidate_attraction_edges(
         np.concatenate((ranks, np.ones(len(additional_edges), dtype=np.int32))),
     )
 
-def _merge_ranked_neighbor_edges(
-    edges: np.ndarray, ranks: np.ndarray, neighbors: np.ndarray, *, merge: str = "max"
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Keep one edge per pair; combine rank attractions with max or sum."""
-    n, k = neighbors.shape
-    src = np.repeat(np.arange(n, dtype=np.int64), k)
-    dst = np.asarray(neighbors, dtype=np.int64).ravel()
-    keys = np.minimum(src, dst) * n + np.maximum(src, dst)
-    directed = np.tile(np.arange(1, k + 1, dtype=np.int32), n)
-    unique, inverse = np.unique(keys, return_inverse=True)
-    best = np.full(len(unique), k + 1, dtype=np.int32)
-    np.minimum.at(best, inverse, directed)
-    tree = np.sort(edges, axis=1)
-    tree_keys = tree[:, 0] * n + tree[:, 1]
-    neighbor_indices = np.searchsorted(unique, tree_keys)
-    comparable = np.flatnonzero(neighbor_indices < len(unique))
-    matched = comparable[unique[neighbor_indices[comparable]] == tree_keys[comparable]]
-    merged_ranks = ranks.copy()
-    multipliers = np.ones(len(edges), dtype=np.float64)
-    if merge == "sum":
-        multipliers[matched] += ranks[matched] / best[neighbor_indices[matched]]
-    else:
-        merged_ranks[matched] = np.minimum(ranks[matched], best[neighbor_indices[matched]])
-    used = np.isin(unique, tree_keys)
-    keep = ~used & (unique // n != unique % n)
-    additional = unique[keep]
-    return (
-        np.vstack((edges, np.column_stack((additional // n, additional % n)))),
-        np.concatenate((merged_ranks, best[keep])),
-        np.concatenate((multipliers, np.ones(len(additional)))),
-    )
-
-
 def _sample_negative_targets(
     rng: np.random.RandomState,
     packed_adjacency: np.ndarray,
