@@ -67,5 +67,6 @@ default, exact Prim is available, and CPU optimization works without PyTorch.
 
    api
    whitepaper
+   anchormap-comparison
 
 Source code: `GitHub <https://github.com/fabriziocosta/IteratedMinimumSpanningTree>`_.

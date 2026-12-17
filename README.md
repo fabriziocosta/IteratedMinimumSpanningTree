@@ -71,6 +71,13 @@ Explorer, tests and the examples above. Paper experiments, benchmark
 notebooks and results, and datasets are kept separately and are not part of
 the public checkout.
 
+## AnchorMap comparison
+
+See [the paired comparison protocol](docs/anchormap-comparison.md) for a small,
+checksum-verified subset of the [published AnchorMap suite](https://jacobgil.github.io/anchormap/).
+The runner compares IMSTE, AnchorMap, and PCA on identical inputs. It reports
+local and global scores separately rather than claiming a rank on the full suite.
+
 ## CPU performance checks
 
 From the checkout on Linux or macOS, run the benchmark before and after a
