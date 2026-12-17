@@ -14,6 +14,7 @@ from sklearn.utils.validation import check_array
 from ._estimator_graph import _EstimatorGraphMethods
 from ._estimator_utils import (
     _append_candidate_attraction_edges,
+    _merge_ranked_neighbor_edges,
     _finite_nonnegative,
     _label_edge_multipliers,
     _normalized_edge_weights,
@@ -144,6 +145,19 @@ class IteratedMinimumSpanningTreeEmbedder(
         Minimum initial approximate-neighbor count for ``mst_method='famst'``.
         FAMST targets the larger of this value and ``2 * n_msts``, subject to
         ``mst_max_neighbors``.
+    ranked_neighbors : int, default=0
+        Add this many feature-space neighbors per row to the MST graph.
+        Neighbor edges have inverse-rank attraction; the closer directional
+        rank supplies the neighbor strength for a shared edge.
+    ranked_neighbor_merge : {'sum', 'max'}, default='sum'
+        For pairs already in a tree, sum the inverse tree and neighbor ranks,
+        or keep their stronger attraction with max. Neither mode duplicates
+        an edge. Has no effect when ranked_neighbors=0.
+        Zero keeps the original objective. Requires feature-based fitting.
+    ranked_neighbor_search : {'reuse', 'exact'}, default='reuse'
+        Use FAMST's distance-sorted neighbor graph when available, or fall
+        back to an exact feature-space search. The exact mode forces that
+        search for controlled comparisons.
     include_knn_attraction : bool, default=False
         Include FAMST's approximate candidate-neighbor edges as additional
         rank-one attractive edges alongside the ranked spanning trees. This
@@ -250,6 +264,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         metric: str = "euclidean",
         mst_neighbor_backend: str = "auto",
         include_knn_attraction: bool = False,
+        ranked_neighbors: int = 0,
+        ranked_neighbor_search: str = "reuse",
+        ranked_neighbor_merge: str = "sum",
         gravity_neighbors: int = 15,
         gravity_resolution: float = 1.0,
         gravity_strength: float = 0.2,
@@ -310,6 +327,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.metric = metric
         self.mst_neighbor_backend = mst_neighbor_backend
         self.include_knn_attraction = include_knn_attraction
+        self.ranked_neighbors = ranked_neighbors
+        self.ranked_neighbor_search = ranked_neighbor_search
+        self.ranked_neighbor_merge = ranked_neighbor_merge
         self.gravity_neighbors = gravity_neighbors
         self.gravity_community_sample_size = gravity_community_sample_size
         self.gravity_min_dist_iterations = gravity_min_dist_iterations
@@ -386,6 +406,13 @@ class IteratedMinimumSpanningTreeEmbedder(
             raise ValueError("include_knn_attraction requires mst_method='famst'.")
         if self.include_knn_attraction and self.metric != "euclidean":
             raise ValueError("include_knn_attraction requires metric='euclidean'.")
+        ranked_neighbors = _positive_integer("ranked_neighbors", self.ranked_neighbors, allow_zero=True)
+        if self.ranked_neighbor_search not in {"reuse", "exact"}:
+            raise ValueError("ranked_neighbor_search must be 'reuse' or 'exact'.")
+        if self.ranked_neighbor_merge not in {"sum", "max"}:
+            raise ValueError("ranked_neighbor_merge must be 'sum' or 'max'.")
+        if ranked_neighbors and self.include_knn_attraction:
+            raise ValueError("Choose ranked_neighbors or include_knn_attraction, not both.")
         gravity_strength = _finite_nonnegative(
             "gravity_strength", self.gravity_strength
         )
@@ -526,6 +553,9 @@ class IteratedMinimumSpanningTreeEmbedder(
             "max_neighbors": max_neighbors,
             "mst_neighbor_backend": self.mst_neighbor_backend,
             "include_knn_attraction": bool(self.include_knn_attraction),
+            "ranked_neighbors": ranked_neighbors,
+            "ranked_neighbor_search": self.ranked_neighbor_search,
+            "ranked_neighbor_merge": self.ranked_neighbor_merge,
             "learning_rate": learning_rate,
             "lambda_rep": lambda_rep,
             "label_strength": label_strength,
@@ -602,6 +632,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         labels: object | None = None,
         initialization_features: object | None = None,
         initial_coordinates: object | None = None,
+        attraction_multipliers: np.ndarray | None = None,
         **options,
     ) -> "IteratedMinimumSpanningTreeEmbedder":
         """Optimize coordinates from a graph and attach fitted diagnostics.
@@ -626,6 +657,8 @@ class IteratedMinimumSpanningTreeEmbedder(
                 options["label_strength"],
                 n_samples,
             )
+        if attraction_multipliers is not None:
+            label_multipliers = label_multipliers * attraction_multipliers
         effective_edge_weights = (
             1.0 / np.asarray(tree_ranks, dtype=np.float64) * label_multipliers
         )
@@ -718,7 +751,8 @@ class IteratedMinimumSpanningTreeEmbedder(
             progress_callback=self._active_progress_callback,
             timing_callback=record_optimizer_timing,
         )
-        if options["label_strength"] > 0.0 or options["target_strength"] > 0.0:
+        if (attraction_multipliers is not None or options["label_strength"] > 0.0
+                or options["target_strength"] > 0.0):
             optimizer_kwargs["edge_weights"] = (
                 label_multipliers
                 if schedule_by_rank
@@ -756,7 +790,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.embedding_ = coordinates.copy()
         self.graph_edges_ = edges.copy()
         self.graph_ranks_ = tree_ranks.copy()
-        self.graph_weights_ = 1.0 / tree_ranks.astype(np.float64)
+        base_multipliers = 1.0 if attraction_multipliers is None else attraction_multipliers
+        self.graph_weights_ = base_multipliers / tree_ranks.astype(np.float64)
         if X_checked is not None:
             if hasattr(self, "n_samples_fit_"):
                 del self.n_samples_fit_
@@ -1146,6 +1181,13 @@ class IteratedMinimumSpanningTreeEmbedder(
 
         refinements_need_graph = options["gravity_enabled"]
         feature_graph_width = options["gravity_neighbors"]
+        request_ranked_graph = (
+            options["ranked_neighbors"] > 0
+            and options["ranked_neighbor_search"] == "reuse"
+            and not self.stepwise_refinement
+        )
+        if request_ranked_graph:
+            feature_graph_width = max(feature_graph_width, options["ranked_neighbors"] + 1)
         reuse_graph_for_refinements = (
             self.mst_method == "famst"
             and options["metric"] == "euclidean"
@@ -1190,6 +1232,43 @@ class IteratedMinimumSpanningTreeEmbedder(
                 candidate_neighbor_edges[-1],
                 n_samples,
             )
+        self.ranked_neighbor_graph_reused_ = False
+        self.ranked_neighbor_edges_added_ = 0
+        self.ranked_neighbor_edges_strengthened_ = 0
+        attraction_multipliers = None
+        if options["ranked_neighbors"]:
+            k = min(options["ranked_neighbors"], n_samples - 1)
+            near = None
+            if request_ranked_graph and gravity_neighbor_graphs:
+                indices, distances = gravity_neighbor_graphs[-1]
+                valid = ((indices >= 0) & (indices < n_samples)
+                         & (indices != np.arange(n_samples)[:, None])
+                         & np.isfinite(distances))
+                if np.all(valid.sum(axis=1) >= k):
+                    order = np.argsort(~valid, axis=1, kind="stable")[:, :k]
+                    near = np.take_along_axis(indices, order, axis=1)
+                    self.ranked_neighbor_graph_reused_ = True
+            if near is None:
+                from sklearn.neighbors import NearestNeighbors
+
+                # Final stepwise fits add links from the original features,
+                # not from the intermediate map's geometry.
+                neighbor_features = original_features if self.stepwise_refinement else metric_features
+                if self.stepwise_refinement and options["metric"] == "cosine":
+                    neighbor_features = _cosine_safe_normalize(neighbor_features)
+                index = NearestNeighbors(
+                    n_neighbors=k, metric=options["metric"], algorithm="brute", n_jobs=1,
+                ).fit(neighbor_features)
+                near = index.kneighbors(return_distance=False)
+            before = tree_ranks
+            edges, tree_ranks, multipliers = _merge_ranked_neighbor_edges(
+                edges, tree_ranks, near, merge=options["ranked_neighbor_merge"])
+            if np.any(multipliers != 1):
+                attraction_multipliers = multipliers
+            self.ranked_neighbor_edges_added_ = len(edges) - len(before)
+            self.ranked_neighbor_edges_strengthened_ = int(np.count_nonzero(
+                (tree_ranks[:len(before)] < before) | (multipliers[:len(before)] > 1)
+            ))
         self.graph_construction_time_ = time.perf_counter() - graph_started
         if self._progress_reporter is not None:
             self._progress_reporter.phase_finished(
@@ -1208,6 +1287,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             labels=y,
             initialization_features=metric_features,
             initial_coordinates=self.init_coordinates,
+            attraction_multipliers=attraction_multipliers,
             **{
                 name: value
                 for name, value in options.items()

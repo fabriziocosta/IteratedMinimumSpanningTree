@@ -113,7 +113,7 @@ def positive_epochs(value):
     return epochs
 
 
-def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS):
+def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS, ranked_neighbors=0, ranked_neighbor_search="reuse", ranked_neighbor_merge="sum"):
     from anchormap import AnchorMap
     from imste import IteratedMinimumSpanningTreeEmbedder
     from numba import set_num_threads
@@ -128,7 +128,9 @@ def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS):
     source_revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[1],
                                      capture_output=True, text=True, check=False).stdout.strip() or "unknown"
     report={"imste_source_revision":source_revision,"upstream_input_revision":manifest["upstream_commit"],"seed":SEED,"thread_budget":1,
-        "imste_epochs":imste_epochs,"rank_rows_cap":RANK_ROWS,"pair_count":PAIR_COUNT,"geodesic_sources_cap":GEODESIC_SOURCES,
+        "imste_epochs":imste_epochs,"imste_ranked_neighbors":ranked_neighbors,
+        "imste_ranked_neighbor_search":ranked_neighbor_search,
+        "imste_ranked_neighbor_merge":ranked_neighbor_merge,"rank_rows_cap":RANK_ROWS,"pair_count":PAIR_COUNT,"geodesic_sources_cap":GEODESIC_SOURCES,
         "platform":platform.platform(),"versions":{p:metadata.version(p) for p in
             ("numpy","scipy","scikit-learn","numba","anchormap","imste")},"datasets":{}}
     with threadpool_limits(limits=1):
@@ -138,7 +140,9 @@ def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS):
             row={"n":len(X),"dimensions":X.shape[1],"npz_sha256":manifest["datasets"][name]["sha256"],
                  "methods":{}}
             for key,est in (
-                ("imste",IteratedMinimumSpanningTreeEmbedder(device="cpu", random_state=SEED, n_epochs=imste_epochs)),
+                ("imste",IteratedMinimumSpanningTreeEmbedder(device="cpu", random_state=SEED, n_epochs=imste_epochs,
+                                                            ranked_neighbors=ranked_neighbors, ranked_neighbor_search=ranked_neighbor_search,
+                                                            ranked_neighbor_merge=ranked_neighbor_merge)),
                 ("anchormap",AnchorMap(device="cpu",n_jobs=1,random_state=SEED)),
                 ("pca",PCA(n_components=2,random_state=SEED)),
             ):
@@ -148,6 +152,11 @@ def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS):
                 if Y.shape!=(len(X),2) or not np.isfinite(Y).all():
                     raise ValueError(f"Invalid embedding: {name}, {key}")
                 row["methods"][key]=metrics(X,Y,ref)|{"fit_seconds":seconds}
+                if key=="imste":
+                    row["methods"][key].update(
+                        ranked_neighbor_graph_reused=est.ranked_neighbor_graph_reused_,
+                        ranked_neighbor_edges_added=est.ranked_neighbor_edges_added_,
+                        ranked_neighbor_edges_strengthened=est.ranked_neighbor_edges_strengthened_)
                 print(name,key,seconds,flush=True)
             report["datasets"][name]=row
             output.parent.mkdir(parents=True,exist_ok=True)
@@ -161,5 +170,9 @@ if __name__=="__main__":
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--imste-epochs", type=positive_epochs, default=DEFAULT_IMSTE_EPOCHS,
                         help="IMSTE optimization epochs (default: %(default)s).")
+    parser.add_argument("--ranked-neighbors", type=int, default=0)
+    parser.add_argument("--ranked-neighbor-search", choices=("reuse","exact"), default="reuse")
+    parser.add_argument("--ranked-neighbor-merge", choices=("sum","max"), default="sum")
     options=parser.parse_args()
-    run(options.prepared_store, options.output, imste_epochs=options.imste_epochs)
+    run(options.prepared_store, options.output, imste_epochs=options.imste_epochs, ranked_neighbors=options.ranked_neighbors, ranked_neighbor_search=options.ranked_neighbor_search,
+        ranked_neighbor_merge=options.ranked_neighbor_merge)
