@@ -34,3 +34,16 @@ use a fixed sample of up to 2,500 rows; DEMaP uses up to 256 source vertices
 and reports reachable-pair coverage. These are paired local estimates, not
 bit-identical upstream scores. Keep the per-dataset rows and don't aggregate
 undefined class scores as zeros.
+
+## IMSTE epoch sensitivity
+
+The paired default comparison uses 200 IMSTE epochs. Keep that output and
+run the same seed, scoring and baseline defaults at another budget:
+
+```sh
+python -m benchmarks.anchormap_compare /path/to/prepared-store \
+  --imste-epochs 2000 --output /tmp/imste-anchormap-2000.json
+```
+
+The output records the epoch count. This is an IMSTE sensitivity check,
+not a new default-settings leaderboard or a matched compute-budget test.

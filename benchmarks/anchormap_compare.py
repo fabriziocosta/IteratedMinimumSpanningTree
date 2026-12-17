@@ -25,6 +25,7 @@ K = 10
 RANK_ROWS = 2500
 PAIR_COUNT = 100_000
 GEODESIC_SOURCES = 256
+DEFAULT_IMSTE_EPOCHS = 200
 
 
 def load_verified(store, manifest, name):
@@ -101,7 +102,18 @@ def metrics(X,Y,ref):
     return {k:(v if v is None or np.isfinite(v) else None) for k,v in result.items()}
 
 
-def run(store,output):
+def positive_epochs(value):
+    """Parse a positive epoch count with no arbitrary upper ceiling."""
+    try:
+        epochs = int(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError("IMSTE epochs must be a positive whole number") from exc
+    if epochs < 1:
+        raise argparse.ArgumentTypeError("IMSTE epochs must be a positive whole number")
+    return epochs
+
+
+def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS):
     from anchormap import AnchorMap
     from imste import IteratedMinimumSpanningTreeEmbedder
     from numba import set_num_threads
@@ -116,7 +128,7 @@ def run(store,output):
     source_revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[1],
                                      capture_output=True, text=True, check=False).stdout.strip() or "unknown"
     report={"imste_source_revision":source_revision,"upstream_input_revision":manifest["upstream_commit"],"seed":SEED,"thread_budget":1,
-        "rank_rows_cap":RANK_ROWS,"pair_count":PAIR_COUNT,"geodesic_sources_cap":GEODESIC_SOURCES,
+        "imste_epochs":imste_epochs,"rank_rows_cap":RANK_ROWS,"pair_count":PAIR_COUNT,"geodesic_sources_cap":GEODESIC_SOURCES,
         "platform":platform.platform(),"versions":{p:metadata.version(p) for p in
             ("numpy","scipy","scikit-learn","numba","anchormap","imste")},"datasets":{}}
     with threadpool_limits(limits=1):
@@ -126,7 +138,7 @@ def run(store,output):
             row={"n":len(X),"dimensions":X.shape[1],"npz_sha256":manifest["datasets"][name]["sha256"],
                  "methods":{}}
             for key,est in (
-                ("imste",IteratedMinimumSpanningTreeEmbedder(device="cpu",random_state=SEED)),
+                ("imste",IteratedMinimumSpanningTreeEmbedder(device="cpu", random_state=SEED, n_epochs=imste_epochs)),
                 ("anchormap",AnchorMap(device="cpu",n_jobs=1,random_state=SEED)),
                 ("pca",PCA(n_components=2,random_state=SEED)),
             ):
@@ -147,5 +159,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prepared_store",type=Path)
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--imste-epochs", type=positive_epochs, default=DEFAULT_IMSTE_EPOCHS,
+                        help="IMSTE optimization epochs (default: %(default)s).")
     options=parser.parse_args()
-    run(options.prepared_store,options.output)
+    run(options.prepared_store, options.output, imste_epochs=options.imste_epochs)

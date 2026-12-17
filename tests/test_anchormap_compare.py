@@ -1,9 +1,10 @@
+import argparse
 import hashlib
 
 import numpy as np
 import pytest
 
-from benchmarks.anchormap_compare import load_verified, metrics, reference
+from benchmarks.anchormap_compare import load_verified, metrics, positive_epochs, reference
 
 
 def test_prepared_array_and_checksum(tmp_path):
@@ -30,3 +31,11 @@ def test_identical_embedding_preserves_neighbors_and_ambient_distances():
     assert result["trustworthiness"] == pytest.approx(1)
     assert result["continuity"] == pytest.approx(1)
     assert result["centroid_spearman"] is None
+
+
+def test_epoch_override_accepts_larger_runs_without_cap():
+    assert positive_epochs("2000") == 2000
+    assert positive_epochs("100000") == 100000
+    for invalid in ("0", "-1", "1.5", "nonnumeric"):
+        with pytest.raises(argparse.ArgumentTypeError, match="positive whole number"):
+            positive_epochs(invalid)
