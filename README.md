@@ -56,6 +56,16 @@ From a checkout, install plotting and JupyterLab with
 These examples use generated data or scikit-learn's bundled Digits dataset.
 They do not download data or need a private workspace.
 
+All three examples set `recall_refinement=True`, matching Explorer. After
+fitting a 2D map, IMSTE checks how many of each row’s ten nearest feature
+neighbors remain neighbors in 2D. It keeps the best checkpoint, including
+the original map, and reports both scores in `model.recall_refinement_result_`.
+Use `recall_k=10` to set the neighbor count and `recall_steps=600` to set the
+number of refinement iterations. For graph input, supply the reference
+features with `init_features=X`.
+The estimator defaults to `False` outside these examples. Set it to `False`
+to skip the extra search on large datasets.
+
 1. [Embed and plot Digits](notebooks/01_quickstart_digits.ipynb)
 2. [Embed a supplied sparse distance graph](notebooks/02_sparse_distance_graph.ipynb)
 3. [Rank outliers on a small synthetic example](notebooks/03_outlier_detection.ipynb)

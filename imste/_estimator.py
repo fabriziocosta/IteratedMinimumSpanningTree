@@ -62,6 +62,16 @@ class IteratedMinimumSpanningTreeEmbedder(
         be reused, with their rank incremented each time.
     n_components : int, default=2
         Number of embedding coordinates per sample.
+    recall_refinement : bool, default=False
+        Refine the final 2D layout to preserve feature-space neighbors.
+        Graph fits require reference features. Exact neighbor search can
+        be expensive on large datasets.
+    recall_k : int, default=10
+        Number of nearest neighbors to preserve. Refinement is skipped
+        when there are fewer than ``recall_k + 2`` samples.
+    recall_steps : int, default=600
+        Number of optimization steps. Keep the best layout among step zero,
+        every 25th step and the final step. Zero scores the initial map only.
     stepwise_refinement : bool, default=False
         Fit once in intermediate dimensions, then fit again using the
         intermediate embedding as input features. Applies to feature-based fits.
@@ -281,11 +291,17 @@ class IteratedMinimumSpanningTreeEmbedder(
         gravity_min_dist_iterations: int = 32,
         stepwise_refinement: bool = False,
         intermediate_dimensions: int = 4,
+        recall_refinement: bool = False,
+        recall_k: int = 10,
+        recall_steps: int = 600,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
         self.stepwise_refinement = stepwise_refinement
         self.intermediate_dimensions = intermediate_dimensions
+        self.recall_refinement = recall_refinement
+        self.recall_k = recall_k
+        self.recall_steps = recall_steps
         self.n_epochs = n_epochs
         self.use_mst_sampling = use_mst_sampling
         self.mst_sampling_threshold = mst_sampling_threshold
@@ -397,6 +413,10 @@ class IteratedMinimumSpanningTreeEmbedder(
             raise ValueError(
                 "mst_neighbor_backend applies only when mst_method='famst'."
             )
+        if not isinstance(self.recall_refinement, (bool, np.bool_)):
+            raise ValueError("recall_refinement must be a boolean.")
+        _positive_integer("recall_k", self.recall_k)
+        _positive_integer("recall_steps", self.recall_steps, allow_zero=True)
         if not isinstance(self.include_knn_attraction, (bool, np.bool_)):
             raise ValueError("include_knn_attraction must be a boolean.")
         if self.include_knn_attraction and self.mst_method != "famst":
@@ -968,6 +988,24 @@ class IteratedMinimumSpanningTreeEmbedder(
         distances, indices = index.kneighbors(return_distance=True)
         return indices.astype(np.int64, copy=False), distances
 
+    def _apply_recall_refinement(self, features):
+        """Update the fitted layout and retain the selected checkpoint diagnostics."""
+        self.recall_refinement_result_ = None
+        self.recall_refinement_time_ = 0.0
+        if not self.recall_refinement or features is None:
+            return
+        from ._recall_refinement import refine_recall
+
+        started = time.perf_counter()
+        result = refine_recall(
+            features, self.embedding_, metric=self.metric,
+            k=int(self.recall_k), steps=int(self.recall_steps),
+        )
+        self.recall_refinement_time_ = time.perf_counter() - started
+        if result is not None:
+            self.recall_refinement_result_ = result
+            self.embedding_ = result.coordinates.copy()
+
     def _apply_mean_shift(
         self,
         options: dict[str, object],
@@ -1118,6 +1156,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             params.update(
                 n_components=dimensions,
                 stepwise_refinement=False,
+                recall_refinement=False,
                 input_preprocessor=None,
                 init_coordinates=None,
                 # These refinements change only the first two axes; apply them only
@@ -1348,6 +1387,7 @@ class IteratedMinimumSpanningTreeEmbedder(
                 del self.gravity_skipped_reason_
         self._apply_mean_shift(options)
         self._apply_gravity_min_dist_floor(options, feature_neighbor_graph)
+        self._apply_recall_refinement(original_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()
@@ -1533,7 +1573,7 @@ class IteratedMinimumSpanningTreeEmbedder(
 
         When ``return_intermediate=True``, return a pair containing the
         optimized IMSTE coordinates before refinement and the final coordinates
-        after gravity and mean shift. Disabled refinements leave the corresponding
+        after gravity, mean shift and recall refinement. Disabled steps leave the corresponding
         stage unchanged.
         """
         if not isinstance(return_intermediate, (bool, np.bool_)):

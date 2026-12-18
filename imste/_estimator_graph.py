@@ -37,7 +37,8 @@ class _EstimatorGraphMethods:
         when ``target_strength`` is positive, it supplies numeric targets.
         ``None`` and NaN entries are treated as unknown in either mode.
         ``init_features`` optionally supplies the sample-by-feature matrix used
-        for standardized PCA initialization. ``init_coordinates`` can instead
+        for standardized PCA initialization and optional top-k recall refinement.
+        Without features, recall refinement is skipped. ``init_coordinates`` can instead
         supply a complete initial embedding with one row per graph node and one
         column per output dimension; it takes precedence over PCA and the
         estimator's ``init_coordinates`` parameter. All rows must follow the
@@ -213,6 +214,7 @@ class _EstimatorGraphMethods:
                     delattr(self, name)
         self._apply_mean_shift(options)
         self._apply_gravity_min_dist_floor(options, feature_neighbor_graph)
+        self._apply_recall_refinement(initialization_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()
@@ -254,9 +256,12 @@ class _EstimatorGraphMethods:
         )
         if X_checked.shape[0] != distance_graph.shape[0]:
             raise ValueError("X must have one row per distance_graph node.")
-        feature_estimator = clone(self)
+        feature_estimator = clone(self).set_params(recall_refinement=False)
         initialization = feature_estimator.fit_transform(X_checked, y=y)
         self.fit_graph(distance_graph, y=y, init_coordinates=initialization)
+        if self.recall_refinement:
+            self._apply_recall_refinement(X_checked)
+            self.fit_time_ += self.recall_refinement_time_
         return self.embedding_.copy()
 
     def transform(self, X: object) -> np.ndarray:

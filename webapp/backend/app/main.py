@@ -61,8 +61,12 @@ _tree_lock = threading.Lock()
 _run_controls: dict[str, "RunControl"] = {}
 _run_controls_lock = threading.Lock()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
-_excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
-_EXPLORER_FIT_DEFAULTS = {"n_msts": 3, "negative_ratio": 2, "n_epochs": 50}
+# Explorer runs its own fixed top-10 pass with pause and cancel support.
+_excluded_params = {
+    "progress_callback", "mst_progress_callback", "input_preprocessor",
+    "recall_k", "recall_steps",
+}
+_EXPLORER_FIT_DEFAULTS = {"n_msts": 3, "negative_ratio": 2, "n_epochs": 50, "recall_refinement": True}
 
 
 class RunControl:
@@ -655,7 +659,6 @@ def estimator_parameters() -> list[dict[str, Any]]:
             "default": _json_value(default),
             "kind": "json" if name == "init_coordinates" else type(default).__name__,
         })
-    output.append({"name": "recall_refinement", "default": True, "kind": "bool"})
     return output
 
 

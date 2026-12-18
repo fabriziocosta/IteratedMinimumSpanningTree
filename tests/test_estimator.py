@@ -845,3 +845,82 @@ def test_gravity_and_mean_shift_are_off_by_default():
     assert fitted.gravity_time_ == 0.0
     assert fitted.mean_shift_iterations_ == 0
     np.testing.assert_array_equal(fitted.embedding_, fitted.embedding_before_gravity_)
+
+
+def test_recall_refinement_updates_the_fitted_layout_and_resets_on_refit():
+    X = np.random.default_rng(42).normal(size=(45, 6))
+    model = IteratedMinimumSpanningTreeEmbedder(n_msts=2, n_epochs=3, device="cpu")
+    assert model.recall_refinement is False
+    baseline = model.fit_transform(X)
+    assert model.recall_refinement_result_ is None
+    model.set_params(recall_refinement=True)
+    original, refined = model.fit_transform(X, return_intermediate=True)
+    result = model.recall_refinement_result_
+    np.testing.assert_array_equal(original, baseline)
+    assert result.recall >= result.initial_recall
+    assert 0 < model.recall_refinement_time_ <= model.fit_time_
+    np.testing.assert_array_equal(result.coordinates, refined)
+    np.testing.assert_array_equal(model.transform(X), refined)
+    np.testing.assert_array_equal(model.outliers(k=15).embedding, refined)
+
+    model.set_params(recall_refinement=False).fit(X)
+    assert model.recall_refinement_result_ is None
+    assert model.recall_refinement_time_ == 0
+    with pytest.raises(ValueError, match="recall_refinement"):
+        model.set_params(recall_refinement="yes").fit(X)
+
+
+@pytest.mark.parametrize("reference", ["init_features", "X", None])
+def test_graph_recall_refinement_uses_supplied_features(reference):
+    from imste._recall_refinement import refine_recall
+
+    X = np.random.default_rng(13).normal(size=(30, 5))
+    graph = sparse.csr_matrix(cdist(X, X))
+    model = IteratedMinimumSpanningTreeEmbedder(
+        n_msts=2, n_epochs=3, recall_refinement=True, device="cpu"
+    )
+    kwargs = {reference: X} if reference else {}
+    refined = model.fit_graph_transform(graph, **kwargs)
+    if reference:
+        expected = refine_recall(X, model.embedding_before_gravity_)
+        np.testing.assert_array_equal(refined, expected.coordinates)
+        assert model.recall_refinement_result_.checkpoint == expected.checkpoint
+    else:
+        assert model.recall_refinement_result_ is None
+        np.testing.assert_array_equal(refined, model.embedding_before_gravity_)
+
+
+@pytest.mark.parametrize("k, steps", [(1, 7), (5, 33), (32, 9), (4, 0)])
+def test_configurable_recall_matches_independent_neighbor_counts(k, steps):
+    X = np.random.default_rng(32).normal(size=(54, 7))
+    model = IteratedMinimumSpanningTreeEmbedder(
+        n_msts=2, n_epochs=5, device="cpu",
+        recall_refinement=True, recall_k=k, recall_steps=steps,
+    )
+    base, refined = clone(model).fit_transform(X, return_intermediate=True)
+    model.fit(X)
+    result = model.recall_refinement_result_
+
+    def neighbors(values):
+        distances = cdist(values, values)
+        np.fill_diagonal(distances, np.inf)
+        return np.argsort(distances, axis=1)[:, :k]
+
+    target = neighbors(X)
+
+    def score(values):
+        hits = sum(len(set(a) & set(b)) for a, b in zip(target, neighbors(values)))
+        return hits / target.size
+
+    assert result.initial_recall == score(base.astype(np.float32))
+    assert result.recall == score(refined)
+    assert result.recall >= result.initial_recall
+    assert result.checkpoint in {*range(0, steps, 25), steps}
+
+
+@pytest.mark.parametrize("name, value", [
+    ("recall_k", 0), ("recall_k", 2.5), ("recall_steps", -1), ("recall_steps", True),
+])
+def test_invalid_recall_parameters(name, value):
+    with pytest.raises(ValueError, match=name):
+        IteratedMinimumSpanningTreeEmbedder(**{name: value}).fit(small_data())
