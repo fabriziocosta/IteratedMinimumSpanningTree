@@ -99,6 +99,12 @@ class IteratedMinimumSpanningTreeEmbedder(
     mst_sampling_mode : {"edges", "trees"}, default="edges"
         Sample individual later-tree edges by default; "trees" uses the
         previous whole-tree sampler. The first tree remains active in either mode.
+    density_compaction : float or None, default=None
+        Optional 2D move fraction in (0, 1]. None skips density estimation
+        and leaves the optimized map unchanged.
+    density_compaction_sparse_fraction : float, default=0.25
+        Fraction of least-dense input rows considered for compaction, in [0, 1].
+        A row only moves toward a denser direct spanning-tree neighbour.
     mst_later_edge_budget : float, default=1.0
         Later-edge budget per epoch as a multiple of the first tree's edge count.
     sampled_msts_per_epoch : int, default=5
@@ -227,6 +233,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         sampled_msts_per_epoch: int = 5,
         mst_sampling_mode: str = "edges",
         mst_later_edge_budget: float = 1.0,
+        density_compaction: float | None = None,
+        density_compaction_sparse_fraction: float = .25,
         stepwise_refinement: bool = False,
         intermediate_dimensions: int = 4,
     ) -> None:
@@ -240,6 +248,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.sampled_msts_per_epoch = sampled_msts_per_epoch
         self.mst_sampling_mode = mst_sampling_mode
         self.mst_later_edge_budget = mst_later_edge_budget
+        self.density_compaction = density_compaction
+        self.density_compaction_sparse_fraction = density_compaction_sparse_fraction
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.negative_ratio = negative_ratio
@@ -279,6 +289,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         if not isinstance(self.verbose, (bool, np.bool_)):
             raise ValueError("verbose must be a boolean.")
         n_msts = _positive_integer("n_msts", self.n_msts)
+        n_components = _positive_integer("n_components", self.n_components)
         if not isinstance(self.use_mst_sampling, (bool, np.bool_)):
             raise ValueError("use_mst_sampling must be a boolean.")
         _positive_integer("mst_sampling_threshold", self.mst_sampling_threshold, allow_zero=True)
@@ -286,7 +297,23 @@ class IteratedMinimumSpanningTreeEmbedder(
         if self.mst_sampling_mode not in ("edges", "trees"):
             raise ValueError("mst_sampling_mode must be 'edges' or 'trees'.")
         _finite_nonnegative("mst_later_edge_budget", self.mst_later_edge_budget)
-        n_components = _positive_integer("n_components", self.n_components)
+        if isinstance(self.density_compaction_sparse_fraction, (bool, np.bool_)):
+            raise ValueError("density_compaction_sparse_fraction must be in [0, 1].")
+        sparse_fraction = _finite_nonnegative(
+            "density_compaction_sparse_fraction", self.density_compaction_sparse_fraction
+        )
+        if sparse_fraction > 1:
+            raise ValueError("density_compaction_sparse_fraction must be in [0, 1].")
+        if self.density_compaction is not None:
+            if isinstance(self.density_compaction, (bool, np.bool_)):
+                raise ValueError("density_compaction must be None or a number in (0, 1].")
+            strength = _finite_nonnegative(
+                "density_compaction", self.density_compaction, strictly_positive=True
+            )
+            if strength > 1:
+                raise ValueError("density_compaction must be None or a number in (0, 1].")
+            if n_components != 2:
+                raise ValueError("Density compaction requires n_components=2.")
         n_epochs = _positive_integer("n_epochs", self.n_epochs, allow_zero=True)
         batch_size = _positive_integer("batch_size", self.batch_size)
         negative_ratio = _positive_integer(
@@ -819,6 +846,26 @@ class IteratedMinimumSpanningTreeEmbedder(
                     )
         return coordinates
 
+    def _apply_density_compaction(self, features, edges):
+        self.density_compaction_time_ = 0.0
+        self.density_compaction_candidates_ = 0
+        self.density_compaction_moved_ = 0
+        if self.density_compaction is None or not self.density_compaction_sparse_fraction:
+            return
+        from ._density_compaction import compact_layout
+
+        started = time.perf_counter()
+        if self._active_mst_progress_callback is not None:
+            self._active_mst_progress_callback(0, 1, "Density compaction")
+        self.embedding_, self.density_compaction_candidates_, self.density_compaction_moved_ = compact_layout(
+            features, self.embedding_, edges, float(self.density_compaction),
+            float(self.density_compaction_sparse_fraction), metric=self.metric,
+            random_state=self.random_state,
+        )
+        self.density_compaction_time_ = time.perf_counter() - started
+        if self._active_mst_progress_callback is not None:
+            self._active_mst_progress_callback(1, 1, "Density compaction")
+
     def fit(self, X: object, y: object = None) -> "IteratedMinimumSpanningTreeEmbedder":
         """Fit the embedding and store coordinates for the input rows.
 
@@ -883,6 +930,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             params.update(
                 n_components=dimensions,
                 stepwise_refinement=False,
+                density_compaction=None,
                 input_preprocessor=None,
                 init_coordinates=None,
             )
@@ -943,6 +991,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             metric=options["metric"],
             candidate_edges_callback=candidate_edges_callback,
         )
+        mst_edges = edges
         tree_ranks = np.asarray(tree_ranks, dtype=np.int32)
         if options["include_knn_attraction"]:
             if not candidate_neighbor_edges:
@@ -983,6 +1032,7 @@ class IteratedMinimumSpanningTreeEmbedder(
                 }
             },
         )
+        self._apply_density_compaction(original_features, mst_edges)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()

@@ -479,6 +479,11 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
 
         def report_mst(done: int, total: int, detail: str) -> None:
             nonlocal fit_pass
+            if detail == "Density compaction":
+                progress = max(.99, float(store.run(run_id)["progress"]))
+                _operation_checkpoint(run_id, control, "density compaction", progress)
+                store.update_run(run_id, status="running", stage="density compaction", progress=progress)
+                return
             if stepwise:
                 if detail in {"stepwise intermediate", "stepwise final"}:
                     fit_pass = 1 if detail == "stepwise intermediate" else 2
@@ -637,7 +642,10 @@ def estimator_parameters() -> list[dict[str, Any]]:
         output.append({
             "name": name,
             "default": _json_value(default),
-            "kind": "json" if name == "init_coordinates" else type(default).__name__,
+            "kind": (
+                "json" if name == "init_coordinates" else
+                "float" if name == "density_compaction" else type(default).__name__
+            ),
         })
     return output
 

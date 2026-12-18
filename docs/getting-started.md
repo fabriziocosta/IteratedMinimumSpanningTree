@@ -107,6 +107,13 @@ non-negative stored distances. Implicit zeros mean absent edges; explicitly
 stored zero-distance edges are retained. See the [estimator API](api) for
 details.
 
+## Layout settings
+
+New fits return the optimized map directly. For ranked MST fits above ten
+trees, later edges are sampled while the first tree stays active every epoch.
+Density compaction is off by default. To try moving only the least-dense
+points toward denser direct MST neighbours, see [Layout controls](layout-controls.md).
+
 ## Training rows and new rows
 
 `IteratedMinimumSpanningTreeEmbedder` is transductive: its `transform` method

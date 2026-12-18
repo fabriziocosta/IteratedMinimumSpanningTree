@@ -37,11 +37,13 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'negative_ratio', 'stepwise_refinement', 'intermediate_dimensions',
+  'n_msts', 'n_epochs', 'negative_ratio', 'density_compaction', 'density_compaction_sparse_fraction', 'stepwise_refinement', 'intermediate_dimensions',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
   stepwise_refinement: 'Stepwise refinement',
+  density_compaction: 'Compaction strength (blank = off)',
+  density_compaction_sparse_fraction: 'Sparse fraction for compaction',
   use_mst_sampling: 'Sample later tree edges',
   mst_sampling_mode: 'Sampling unit (edges or trees)',
   mst_later_edge_budget: 'Later-edge budget (first-tree equivalents)',

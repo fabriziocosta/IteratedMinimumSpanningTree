@@ -64,7 +64,11 @@ edge and budgets one first-tree equivalent of later edges per epoch by
 default. The later batches favour early ranks. Use `mst_later_edge_budget`
 to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
-Fitting ends when the MST layout is complete. Older maps are unchanged.
+By default, fitting ends when the MST layout is complete. To try density
+compaction, set `density_compaction=0.90` and
+`density_compaction_sparse_fraction=0.25`. Use `None` to skip it entirely.
+See [Layout controls](docs/layout-controls.md) for the algorithm and Explorer
+settings. Older saved maps are unchanged.
 
 ## Documentation and Explorer
 

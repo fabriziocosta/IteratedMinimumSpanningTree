@@ -60,3 +60,14 @@ python -m benchmarks.anchormap_compare /path/to/prepared-store \
 
 The report records the tree count. This option changes only the benchmark
 fit, not the library or Explorer defaults.
+
+
+## Interpreting older results on the current version
+
+Older post-fit recall numbers reflect historical settings, not the current
+default. On the archived 4,096-point MNIST test, at 100 trees and 2,000
+epochs, edge sampling versus five whole trees lowered layout time from
+10.67 to 5.12 seconds, and **before any post-fit pass**, recall at ten rose
+from 19.0% to 22.6%. This was one paired run on the same graph, not evidence
+that building 100 trees is faster or generally preferable. The current
+[layout controls](layout-controls.md) document what runs in a new fit.
