@@ -33,6 +33,38 @@ def expected_active_edge_count(tree_ranks: np.ndarray) -> float:
     return float(np.sum(1.0 / tree_ranks)) if tree_ranks.size else 1.0
 
 
+def _make_rank_sampler(rank_counts, budget, schedule_by_rank, random_state):
+    """Return a reproducible scheduler shared by the CPU and GPU optimizers."""
+    if budget is None:
+        empty = np.empty(0, dtype=np.bool_)
+        return lambda: empty
+    if not schedule_by_rank:
+        raise ValueError("MST sampling requires rank scheduling.")
+    if (
+        isinstance(budget, (bool, np.bool_))
+        or not isinstance(budget, (int, np.integer))
+        or budget < 1
+    ):
+        raise ValueError("sampled_msts_per_epoch must be a positive integer.")
+    secondary = np.flatnonzero(rank_counts[2:]) + 2
+    weights = 1.0 / secondary
+    if len(weights):
+        weights /= weights.sum()
+    take = min(budget - 1, len(secondary))
+    selected = np.zeros(len(rank_counts), dtype=np.bool_)
+    sampler = np.random.RandomState(random_state)
+
+    def draw():
+        selected.fill(False)
+        if len(selected) > 1:
+            selected[1] = True
+        if take:
+            selected[sampler.choice(secondary, size=take, replace=False, p=weights)] = True
+        return selected
+
+    return draw
+
+
 @njit(cache=True)
 def _attraction_factor(d2: float, epsilon: float) -> float:
     return 2.0 / (1.0 + d2 + epsilon)
@@ -137,6 +169,7 @@ def _active_edges_for_rank_epoch(
     schedule_by_rank: bool,
     shuffle_seed: int,
     buffer: np.ndarray,
+    selected_ranks: np.ndarray,
 ) -> np.ndarray:
     """Fill a reusable edge schedule, returning only the active prefix."""
     if not schedule_by_rank:
@@ -146,7 +179,10 @@ def _active_edges_for_rank_epoch(
     else:
         cursor = 0
         for rank in range(1, len(rank_offsets)):
-            if epoch % rank != phases[rank]:
+            if selected_ranks.size:
+                if not selected_ranks[rank]:
+                    continue
+            elif epoch % rank != phases[rank]:
                 continue
             start = rank_offsets[rank - 1]
             stop = rank_offsets[rank]
@@ -301,11 +337,14 @@ def optimize_embedding(
     edge_weights: np.ndarray | None = None,
     progress_callback=None,
     timing_callback: Callable[[float, float], None] | None = None,
+    sampled_msts_per_epoch: int | None = None,
 ) -> None:
     """Optimize in place using rank scheduling or explicit edge weights.
 
     With rank scheduling, optional edge weights are rank-independent
     multipliers. Without scheduling, they are absolute attraction weights.
+    A sampled schedule always uses rank one and draws later ranks without
+    replacement, with probabilities proportional to inverse rank per draw.
     """
     n_samples = embedding.shape[0]
     edge_pairs = np.asarray(edges, dtype=np.int64)
@@ -341,6 +380,9 @@ def optimize_embedding(
     index_dtype = (
         np.int32 if max(n_samples, len(edges)) <= np.iinfo(np.int32).max else np.int64
     )
+    select_ranks = _make_rank_sampler(
+        rank_counts, sampled_msts_per_epoch, schedule_by_rank, random_state
+    )
     active_buffer = np.empty(len(edges), dtype=index_dtype)
     ratio = negative_ratio if lambda_rep > 0 else 0
     negatives = np.empty((0, 2, ratio), dtype=index_dtype)
@@ -350,6 +392,7 @@ def optimize_embedding(
     for epoch in range(n_epochs):
         shuffle_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
         sampling_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
+        selected = select_ranks()
         active = _active_edges_for_rank_epoch(
             grouped_edges,
             rank_offsets,
@@ -358,7 +401,14 @@ def optimize_embedding(
             schedule_by_rank,
             shuffle_seed,
             active_buffer,
+            selected,
         )
+        if selected.size:
+            expected_active_edges = (
+                float(direct_weights[active].sum())
+                if use_edge_weights and len(active)
+                else max(1, len(active))
+            )
         sampling_started = perf_counter() if timing_callback is not None else 0.0
         negative_count = 0
         if ratio:

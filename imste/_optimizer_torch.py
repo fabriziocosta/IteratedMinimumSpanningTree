@@ -15,6 +15,7 @@ import torch
 
 from ._optimizer import (
     _active_edges_for_rank_epoch,
+    _make_rank_sampler,
     expected_active_edge_count,
     rank_phases,
 )
@@ -130,6 +131,7 @@ def optimize_embedding_torch(
     edge_weights: np.ndarray | None = None,
     progress_callback=None,
     timing_callback: Callable[[float, float], None] | None = None,
+    sampled_msts_per_epoch: int | None = None,
 ) -> None:
     """Optimize coordinates on a GPU with batched, simultaneous edge updates."""
     if device_type == "mps":
@@ -192,9 +194,13 @@ def optimize_embedding_torch(
     optimizer_started = perf_counter()
 
     active_buffer = np.empty(len(edge_pairs), dtype=np.int64)
+    select_ranks = _make_rank_sampler(
+        rank_counts, sampled_msts_per_epoch, schedule_by_rank, random_state
+    )
     for epoch in range(n_epochs):
         shuffle_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
         sampling_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
+        selected_ranks = select_ranks()
         active = _active_edges_for_rank_epoch(
             grouped_edges,
             rank_offsets,
@@ -203,7 +209,14 @@ def optimize_embedding_torch(
             schedule_by_rank,
             shuffle_seed,
             active_buffer,
+            selected_ranks,
         )
+        if selected_ranks.size:
+            expected_active_edges = (
+                float(direct_weights[active].sum())
+                if use_edge_weights and len(active)
+                else max(1, len(active))
+            )
         active_pairs_cpu = edge_pairs[active]
         if negative_ratio > 0 and lambda_rep > 0.0:
             eligible_endpoints = int(
