@@ -15,6 +15,8 @@ import torch
 
 from ._optimizer import (
     _active_edges_for_rank_epoch,
+    _active_edges_for_edge_plan,
+    _make_edge_plan,
     _make_rank_sampler,
     expected_active_edge_count,
     rank_phases,
@@ -132,6 +134,7 @@ def optimize_embedding_torch(
     progress_callback=None,
     timing_callback: Callable[[float, float], None] | None = None,
     sampled_msts_per_epoch: int | None = None,
+    sampled_later_edges: int | None = None,
 ) -> None:
     """Optimize coordinates on a GPU with batched, simultaneous edge updates."""
     if device_type == "mps":
@@ -193,25 +196,38 @@ def optimize_embedding_torch(
     seed_rng = np.random.RandomState(random_state)
     optimizer_started = perf_counter()
 
-    active_buffer = np.empty(len(edge_pairs), dtype=np.int64)
+    edge_plan = None
+    if sampled_later_edges is not None:
+        if not schedule_by_rank or sampled_msts_per_epoch is not None:
+            raise ValueError("Edge sampling requires rank scheduling without tree sampling.")
+        edge_plan = _make_edge_plan(grouped_edges, rank_offsets, n_epochs,
+                                    sampled_later_edges, random_state)
+    capacity = len(edges) if edge_plan is None else int(rank_counts[1]) + edge_plan[3]
+    active_buffer = np.empty(capacity, dtype=np.int64)
     select_ranks = _make_rank_sampler(
         rank_counts, sampled_msts_per_epoch, schedule_by_rank, random_state
     )
     for epoch in range(n_epochs):
         shuffle_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
         sampling_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
-        selected_ranks = select_ranks()
-        active = _active_edges_for_rank_epoch(
-            grouped_edges,
-            rank_offsets,
-            phases,
-            epoch,
-            schedule_by_rank,
-            shuffle_seed,
-            active_buffer,
-            selected_ranks,
-        )
-        if selected_ranks.size:
+        if edge_plan is not None:
+            pools, quotas, ring, _ = edge_plan
+            active = _active_edges_for_edge_plan(
+                pools, rank_offsets, quotas[epoch], ring, shuffle_seed, active_buffer
+            )
+        else:
+            selected_ranks = select_ranks()
+            active = _active_edges_for_rank_epoch(
+                grouped_edges,
+                rank_offsets,
+                phases,
+                epoch,
+                schedule_by_rank,
+                shuffle_seed,
+                active_buffer,
+                selected_ranks,
+            )
+        if edge_plan is not None or selected_ranks.size:
             expected_active_edges = (
                 float(direct_weights[active].sum())
                 if use_edge_weights and len(active)

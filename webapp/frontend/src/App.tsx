@@ -43,9 +43,11 @@ const PRIMARY_IMSTE_PARAMETERS = [
 const PARAMETER_LABELS: Record<string, string> = {
   stepwise_refinement: 'Stepwise refinement',
   recall_refinement: 'Refine neighbour recall',
-  use_mst_sampling: 'Sample spanning trees',
+  use_mst_sampling: 'Sample later tree edges',
+  mst_sampling_mode: 'Sampling unit (edges or trees)',
+  mst_later_edge_budget: 'Later-edge budget (first-tree equivalents)',
   mst_sampling_threshold: 'Sample above this tree count',
-  sampled_msts_per_epoch: 'Trees per epoch when sampling',
+  sampled_msts_per_epoch: 'Trees per epoch (tree mode only)',
   intermediate_dimensions: 'Intermediate dimensions',
   label_strength: 'classification_target_strength',
   target_strength: 'regression_target_strength',

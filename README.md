@@ -69,6 +69,14 @@ to skip the extra search on large datasets.
 1. [Embed and plot Digits](notebooks/01_quickstart_digits.ipynb)
 2. [Embed a supplied sparse distance graph](notebooks/02_sparse_distance_graph.ipynb)
 3. [Rank outliers on a small synthetic example](notebooks/03_outlier_detection.ipynb)
+4. [Compare MST sampling schedules on MNIST](notebooks/04_mnist_mst_sampling.ipynb)
+
+On ranked MST fits with more than ten trees, IMSTE keeps every first-tree
+edge and budgets one first-tree equivalent of later edges per epoch by
+default. The later batches favour early ranks. Use `mst_later_edge_budget`
+to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
+or `use_mst_sampling=False` for the original non-budgeted schedule.
+Gravity and mean shift default to zero.
 
 ## Documentation and Explorer
 
@@ -78,7 +86,7 @@ to skip the extra search on large datasets.
 - [IMSTE Explorer](webapp/README.md): the standalone local browser app
 
 The public repository contains the installable library, documentation,
-Explorer, tests and the examples above. Paper experiments, benchmark
+Explorer, tests and the examples above. Paper experiments, their full benchmark
 notebooks and results, and datasets are kept separately and are not part of
 the public checkout.
 

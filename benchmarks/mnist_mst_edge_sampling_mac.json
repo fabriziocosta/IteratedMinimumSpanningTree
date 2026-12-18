@@ -1,0 +1,38 @@
+[
+  {
+    "points": 4096,
+    "epochs": 2000,
+    "seed": 0,
+    "trees": 100,
+    "schedule": "trees",
+    "budget": 5,
+    "later_edges": null,
+    "edges": 409500,
+    "graph_s": 1.0761743751354516,
+    "layout_s": 10.673047333955765,
+    "negative_s": 4.71530074859038,
+    "updates_s": 5.5946835316717625,
+    "refine_s": 2.700787375215441,
+    "recall": 0.190478515625,
+    "refined_recall": 0.416650390625,
+    "checkpoint": 600
+  },
+  {
+    "points": 4096,
+    "epochs": 2000,
+    "seed": 0,
+    "trees": 100,
+    "schedule": "edges",
+    "budget": null,
+    "later_edges": 4095,
+    "edges": 409500,
+    "graph_s": 1.0761743751354516,
+    "layout_s": 5.122947874944657,
+    "negative_s": 2.60179851250723,
+    "updates_s": 2.354455846361816,
+    "refine_s": 2.7366507090628147,
+    "recall": 0.225537109375,
+    "refined_recall": 0.4274658203125,
+    "checkpoint": 550
+  }
+]

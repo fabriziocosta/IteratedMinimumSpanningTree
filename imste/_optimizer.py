@@ -65,6 +65,58 @@ def _make_rank_sampler(rank_counts, budget, schedule_by_rank, random_state):
     return draw
 
 
+def _make_edge_plan(grouped, offsets, n_epochs, budget, seed):
+    """Prebuild rank-balanced quotas and reusable, shuffled edge rings."""
+    rng = np.random.RandomState(seed)
+    pools = grouped.copy()
+    counts = np.diff(offsets)[1:]
+    budget = min(budget, int(counts.sum()))
+    targets = np.zeros(len(counts), dtype=np.float64)
+    ranks = np.arange(2, len(counts) + 2)
+    remaining = budget
+    pending = counts > 0
+    while remaining and pending.any():
+        w = counts[pending] / ranks[pending]
+        q = (remaining * w) / w.sum()
+        capped = q >= counts[pending]
+        ix = np.flatnonzero(pending)
+        if not capped.any():
+            targets[ix] = q
+            break
+        ix = ix[capped]
+        targets[ix] = counts[ix]
+        remaining -= int(counts[ix].sum())
+        pending[ix] = False
+    cdf = np.r_[0.0, np.cumsum(targets)]
+    cdf[-1] = budget
+    phase = rng.random_sample((n_epochs, 1))
+    quotas = np.diff(np.floor(cdf[None, :] + phase), axis=1).astype(np.int32)
+    for rank in range(2, len(offsets)):
+        rng.shuffle(pools[offsets[rank - 1]:offsets[rank]])
+    return pools, quotas, np.zeros(len(offsets), dtype=np.int64), budget
+
+
+@njit(cache=True)
+def _active_edges_for_edge_plan(pools, offsets, quotas, offsets_in_ring, seed, buffer):
+    cursor = offsets[1]
+    buffer[:cursor] = pools[:cursor]
+    for i in range(len(quotas)):
+        take = quotas[i]
+        if take == 0:
+            continue
+        rank = i + 2
+        start, end = offsets[rank - 1], offsets[rank]
+        begin = offsets_in_ring[rank]
+        first = min(take, end - start - begin)
+        buffer[cursor:cursor + first] = pools[start + begin:start + begin + first]
+        buffer[cursor + first:cursor + take] = pools[start:start + take - first]
+        cursor += take
+        offsets_in_ring[rank] = (begin + take) % (end - start)
+    active = buffer[:cursor]
+    _shuffle_active(active, seed)
+    return active
+
+
 @njit(cache=True)
 def _attraction_factor(d2: float, epsilon: float) -> float:
     return 2.0 / (1.0 + d2 + epsilon)
@@ -191,14 +243,18 @@ def _active_edges_for_rank_epoch(
                 cursor += 1
         active = buffer[:cursor]
 
+    _shuffle_active(active, shuffle_seed)
+    return active
+
+
+@njit(cache=True)
+def _shuffle_active(active, shuffle_seed):
     np.random.seed(shuffle_seed)
     for idx in range(len(active) - 1, 0, -1):
         swap = np.random.randint(0, idx + 1)
         value = active[idx]
         active[idx] = active[swap]
         active[swap] = value
-    return active
-
 
 @njit(cache=True)
 def _sample_epoch_negatives(
@@ -338,6 +394,7 @@ def optimize_embedding(
     progress_callback=None,
     timing_callback: Callable[[float, float], None] | None = None,
     sampled_msts_per_epoch: int | None = None,
+    sampled_later_edges: int | None = None,
 ) -> None:
     """Optimize in place using rank scheduling or explicit edge weights.
 
@@ -383,7 +440,14 @@ def optimize_embedding(
     select_ranks = _make_rank_sampler(
         rank_counts, sampled_msts_per_epoch, schedule_by_rank, random_state
     )
-    active_buffer = np.empty(len(edges), dtype=index_dtype)
+    edge_plan = None
+    if sampled_later_edges is not None:
+        if not schedule_by_rank or sampled_msts_per_epoch is not None:
+            raise ValueError("Edge sampling requires rank scheduling without tree sampling.")
+        edge_plan = _make_edge_plan(grouped_edges, rank_offsets, n_epochs,
+                                    sampled_later_edges, random_state)
+    capacity = len(edges) if edge_plan is None else int(rank_counts[1]) + edge_plan[3]
+    active_buffer = np.empty(capacity, dtype=index_dtype)
     ratio = negative_ratio if lambda_rep > 0 else 0
     negatives = np.empty((0, 2, ratio), dtype=index_dtype)
     if ratio:
@@ -392,18 +456,24 @@ def optimize_embedding(
     for epoch in range(n_epochs):
         shuffle_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
         sampling_seed = int(seed_rng.randint(0, np.iinfo(np.int32).max))
-        selected = select_ranks()
-        active = _active_edges_for_rank_epoch(
-            grouped_edges,
-            rank_offsets,
-            phases,
-            epoch,
-            schedule_by_rank,
-            shuffle_seed,
-            active_buffer,
-            selected,
-        )
-        if selected.size:
+        if edge_plan is not None:
+            pools, quotas, ring, _ = edge_plan
+            active = _active_edges_for_edge_plan(
+                pools, rank_offsets, quotas[epoch], ring, shuffle_seed, active_buffer
+            )
+        else:
+            selected = select_ranks()
+            active = _active_edges_for_rank_epoch(
+                grouped_edges,
+                rank_offsets,
+                phases,
+                epoch,
+                schedule_by_rank,
+                shuffle_seed,
+                active_buffer,
+                selected,
+            )
+        if edge_plan is not None or selected.size:
             expected_active_edges = (
                 float(direct_weights[active].sum())
                 if use_edge_weights and len(active)
@@ -413,7 +483,7 @@ def optimize_embedding(
         negative_count = 0
         if ratio:
             if len(active) > len(negatives):
-                capacity = min(len(edges), max(len(active), 2 * len(negatives)))
+                capacity = min(len(active_buffer), max(len(active), 2 * len(negatives)))
                 negatives = np.empty((capacity, 2, ratio), dtype=index_dtype)
             negative_count = _sample_epoch_negatives(
                 active,

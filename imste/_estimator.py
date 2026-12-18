@@ -106,8 +106,13 @@ class IteratedMinimumSpanningTreeEmbedder(
         Use a per-epoch tree budget for sufficiently large ranked MST fits.
     mst_sampling_threshold : int, default=10
         Activate sampling only when the requested tree count exceeds this value.
+    mst_sampling_mode : {"edges", "trees"}, default="edges"
+        Sample individual later-tree edges by default; "trees" uses the
+        previous whole-tree sampler. The first tree remains active in either mode.
+    mst_later_edge_budget : float, default=1.0
+        Later-edge budget per epoch as a multiple of the first tree's edge count.
     sampled_msts_per_epoch : int, default=5
-        Maximum rank groups used per sampled epoch. Includes the first rank,
+        In "trees" mode, maximum rank groups used per epoch. Includes the first rank,
         which is always active; later ranks are drawn with inverse-rank preference.
     n_epochs : int, default=200
         Number of optimization epochs.
@@ -288,6 +293,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         use_mst_sampling: bool = True,
         mst_sampling_threshold: int = 10,
         sampled_msts_per_epoch: int = 5,
+        mst_sampling_mode: str = "edges",
+        mst_later_edge_budget: float = 1.0,
         gravity_min_dist_iterations: int = 32,
         stepwise_refinement: bool = False,
         intermediate_dimensions: int = 4,
@@ -306,6 +313,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.use_mst_sampling = use_mst_sampling
         self.mst_sampling_threshold = mst_sampling_threshold
         self.sampled_msts_per_epoch = sampled_msts_per_epoch
+        self.mst_sampling_mode = mst_sampling_mode
+        self.mst_later_edge_budget = mst_later_edge_budget
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.negative_ratio = negative_ratio
@@ -364,6 +373,9 @@ class IteratedMinimumSpanningTreeEmbedder(
             raise ValueError("use_mst_sampling must be a boolean.")
         _positive_integer("mst_sampling_threshold", self.mst_sampling_threshold, allow_zero=True)
         _positive_integer("sampled_msts_per_epoch", self.sampled_msts_per_epoch)
+        if self.mst_sampling_mode not in ("edges", "trees"):
+            raise ValueError("mst_sampling_mode must be 'edges' or 'trees'.")
+        _finite_nonnegative("mst_later_edge_budget", self.mst_later_edge_budget)
         n_components = _positive_integer("n_components", self.n_components)
         n_epochs = _positive_integer("n_epochs", self.n_epochs, allow_zero=True)
         batch_size = _positive_integer("batch_size", self.batch_size)
@@ -766,9 +778,18 @@ class IteratedMinimumSpanningTreeEmbedder(
                 if schedule_by_rank
                 else effective_edge_weights
             )
-        self.effective_mst_sampling_budget_ = self._mst_sampling_budget(schedule_by_rank)
-        if self.effective_mst_sampling_budget_ is not None:
-            optimizer_kwargs["sampled_msts_per_epoch"] = self.effective_mst_sampling_budget_
+        budget = self._mst_sampling_budget(schedule_by_rank)
+        self.effective_mst_sampling_budget_ = None
+        self.effective_mst_edge_budget_ = None
+        if budget is not None and self.mst_sampling_mode == "edges":
+            first_count = int(np.count_nonzero(tree_ranks == 1))
+            self.effective_mst_edge_budget_ = int(
+                min(len(tree_ranks) - first_count, self.mst_later_edge_budget * first_count)
+            )
+            optimizer_kwargs["sampled_later_edges"] = self.effective_mst_edge_budget_
+        elif budget is not None:
+            self.effective_mst_sampling_budget_ = budget
+            optimizer_kwargs["sampled_msts_per_epoch"] = budget
         if optimizer_batch_size is not None:
             optimizer_kwargs["batch_size"] = optimizer_batch_size
         if self._active_mst_progress_callback is not None:

@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--trees", nargs="+", type=int, default=[5, 10, 100])
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--compare-edge-mode", action="store_true")
     args = parser.parse_args()
     raw = np.load(args.mnist)["x_train"]
     indices = np.random.default_rng(args.seed).choice(len(raw), args.points, replace=False)
@@ -41,25 +42,39 @@ def main():
         print(f"Building {trees} trees", flush=True)
         model = IteratedMinimumSpanningTreeEmbedder(
             n_msts=trees, n_epochs=0, device="cpu", random_state=args.seed,
+            mst_sampling_mode="edges" if args.compare_edge_mode else "trees",
         ).fit(X)
         edges, ranks = model.graph_edges_, model.graph_ranks_
         count = np.unique(ranks).size
         assert count == trees, (count, trees)
         auto_budget = model.effective_mst_sampling_budget_
-        schedules = [("automatic", auto_budget)]
-        if auto_budget is not None:
-            schedules.insert(0, ("disabled", None))
-        for schedule, budget in schedules:
+        later = model.effective_mst_edge_budget_
+        if args.compare_edge_mode and later is not None:
+            schedules = [("trees", model.sampled_msts_per_epoch, None), ("edges", None, later)]
+            tiny_edges = np.array([[0, 1], [1, 2], [2, 3], [0, 2]])
+            optimize_embedding(tiny.copy(), tiny_edges, np.array([1, 1, 1, 2]),
+                               n_epochs=2, sampled_later_edges=1, **optimizer_args)
+        else:
+            schedules = [("automatic", auto_budget, None)]
+            if auto_budget is not None:
+                schedules.insert(0, ("disabled", None, None))
+        for schedule, budget, later_edges in schedules:
             coords = model.embedding_.copy()
             start = perf_counter()
+            phases = [0.0, 0.0]
+            def record(negatives, updates):
+                phases[0] += negatives
+                phases[1] += updates
             optimize_embedding(coords, edges, ranks, n_epochs=args.epochs,
-                               sampled_msts_per_epoch=budget, **optimizer_args)
+                               sampled_msts_per_epoch=budget, sampled_later_edges=later_edges,
+                               timing_callback=record, **optimizer_args)
             layout = perf_counter() - start
             start = perf_counter()
             refined = refine_recall(X, coords)
             row = dict(points=args.points, epochs=args.epochs, seed=args.seed, trees=trees,
-                       schedule=schedule, budget=budget, edges=len(edges), graph_s=model.graph_construction_time_,
-                       layout_s=layout, refine_s=perf_counter()-start,
+                       schedule=schedule, budget=budget, later_edges=later_edges, edges=len(edges), graph_s=model.graph_construction_time_,
+                       layout_s=layout, negative_s=phases[0], updates_s=phases[1],
+                       refine_s=perf_counter()-start,
                        recall=refined.initial_recall, refined_recall=refined.recall,
                        checkpoint=refined.checkpoint)
             rows.append(row)

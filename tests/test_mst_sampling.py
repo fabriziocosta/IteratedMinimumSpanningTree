@@ -53,3 +53,37 @@ def test_autosampling_defaults_and_opt_out():
     assert Embedder(n_msts=100)._mst_sampling_budget(False) is None
     assert Embedder(n_msts=30, mst_sampling_threshold=12,
                     sampled_msts_per_epoch=7)._mst_sampling_budget(True) == 7
+
+
+def test_edge_budget_keeps_backbone_and_draws_distinct_later_edges():
+    from imste._optimizer import _active_edges_for_edge_plan, _make_edge_plan
+
+    counts = np.array([0, 21, 7, 16, 2, 24, 11])
+    offsets = np.cumsum(counts)
+    ranks = np.repeat(np.arange(len(counts)), counts)
+    grouped = np.arange(len(ranks))
+    for budget in [0, 17, 49, len(ranks)]:
+        pools, quotas, offsets_in_ring, budget = _make_edge_plan(grouped, offsets, 150, budget, 3)
+        assert (quotas.sum(axis=1) == budget).all()
+        assert (quotas <= counts[2:]).all()
+        used = set()
+        for epoch, quota in enumerate(quotas):
+            result = _active_edges_for_edge_plan(
+                pools, offsets, quota, offsets_in_ring, epoch,
+                np.empty(counts[1] + budget, dtype=np.int64),
+            )
+            assert len(np.unique(result)) == len(result) == counts[1] + budget
+            assert set(grouped[:counts[1]]) <= set(result)
+            used.update(result)
+        if budget >= 17:
+            assert len(used) == len(ranks)
+
+
+def test_default_ranked_estimator_exposes_edge_budget_not_tree_budget():
+    from imste import IteratedMinimumSpanningTreeEmbedder
+
+    X = np.random.default_rng(7).normal(size=(75, 4)).astype(np.float32)
+    model = IteratedMinimumSpanningTreeEmbedder(n_msts=11, n_epochs=4, device="cpu",
+                                               random_state=7).fit(X)
+    assert model.effective_mst_edge_budget_ == np.count_nonzero(model.graph_ranks_ == 1)
+    assert model.effective_mst_sampling_budget_ is None
