@@ -886,6 +886,7 @@ function App() {
   }, [run?.id, run?.status, view, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => {
+    if (parameter.name === 'density_compaction_sparse_fraction' && estimator.density_compaction == null) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
         value={displayedFitValue(estimator, parameter)} kind={parameter.kind}

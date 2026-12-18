@@ -54,8 +54,8 @@ a row uses its target's pre-compaction coordinates. Compaction is skipped on
 datasets too small for a ten-neighbour radius.
 
 In **Explorer → IMSTE parameters**, leave **Compaction strength** blank to
-disable it and set **Sparse fraction for compaction** independently. Previously
-saved maps do not change. If you refit them, old gravity, mean-shift, and
+disable it. Set a strength to reveal **Sparse fraction for compaction**.
+Previously saved maps do not change. If you refit them, old gravity, mean-shift, and
 recall-refinement options are ignored rather than applied.
 
 For a sparse distance graph, enable compaction only when supplying
