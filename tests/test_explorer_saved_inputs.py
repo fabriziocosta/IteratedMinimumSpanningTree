@@ -24,8 +24,8 @@ class SavedInputsTests(unittest.TestCase):
         })
         self.assertEqual(options["n_epochs"], 50)
         self.assertEqual(options["negative_ratio"], 1)
-        self.assertEqual(options["gravity_strength"], 0)
-        self.assertEqual(options["mean_shift_iterations"], 0)
+        self.assertNotIn("gravity_strength", options)
+        self.assertNotIn("mean_shift_iterations", options)
         self.assertIsNone(options["random_state"])
         self.assertEqual(main._fit_estimator_options({"n_epochs": 0})["n_epochs"], 0)
         for value in (-1, 2.5, "50", True):

@@ -190,8 +190,6 @@ def test_tune_defaults_to_standard_space_and_budget(monkeypatch):
         "n_msts": (3, 30),
         "learning_rate": (0.01, 0.1),
         "negative_ratio": (1, 10),
-        "gravity_strength": (0.0, 1.0),
-        "mean_shift_iterations": (0, 5),
     }
 
 

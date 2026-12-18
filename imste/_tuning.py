@@ -26,8 +26,6 @@ _DEFAULT_SEARCH_SPACE = {
     "n_msts": (3, 30),
     "learning_rate": (0.01, 0.1),
     "negative_ratio": (1, 10),
-    "gravity_strength": (0.0, 1.0),
-    "mean_shift_iterations": (0, 5),
 }
 _DEFAULT_REGRESSION_SEARCH_SPACE = {
     **_DEFAULT_SEARCH_SPACE,

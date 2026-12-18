@@ -55,9 +55,6 @@ class _EstimatorGraphMethods:
         self.stepwise_intermediate_time_ = 0.0
         fit_started = time.perf_counter()
         options = self._validated_fit_options()
-        for name in ("feature_neighbor_graph_", "feature_neighbor_graph_reused_"):
-            if hasattr(self, name):
-                delattr(self, name)
         if options["include_knn_attraction"]:
             raise ValueError(
                 "include_knn_attraction is available for feature-based fit(X), "
@@ -84,9 +81,6 @@ class _EstimatorGraphMethods:
                 raise ValueError(
                     "init_features must have one row per distance_graph node."
                 )
-        if options["gravity_enabled"] and initialization_features is not None:
-            if issparse(initialization_features):
-                raise ValueError("gravity refinement currently requires dense features.")
         graph_initial_coordinates = (
             self.init_coordinates if init_coordinates is None else init_coordinates
         )
@@ -124,97 +118,6 @@ class _EstimatorGraphMethods:
                 }
             },
         )
-        self.embedding_before_gravity_ = self.embedding_.copy()
-        self.imste_fit_time_ = self.fit_time_
-        n_samples = distance_graph.shape[0]
-        feature_graph_width = options["gravity_neighbors"] if options["gravity_enabled"] else 1
-        feature_neighbor_graph = None
-        refinements_need_graph = options["gravity_enabled"]
-        if refinements_need_graph and initialization_features is not None:
-            if issparse(initialization_features) and options["gravity_enabled"]:
-                raise ValueError("gravity refinement currently requires dense features.")
-            feature_neighbor_graph = self._feature_neighbor_graph(
-                initialization_features,
-                feature_graph_width,
-                options["metric"],
-            )
-            self.feature_neighbor_graph_ = feature_neighbor_graph
-            self.feature_neighbor_graph_reused_ = False
-        if options["gravity_enabled"] and initialization_features is not None and n_samples >= 3:
-            from ._gravity import density_gravity_layout
-
-            gravity_started = time.perf_counter()
-            gravity_embedding, diagnostics = density_gravity_layout(
-                initialization_features,
-                self.embedding_before_gravity_[:, :2],
-                neighbors=min(options["gravity_neighbors"], n_samples - 1),
-                community_sample_size=options["gravity_community_sample_size"],
-                resolution=options["gravity_resolution"],
-                random_state=42 if self.random_state is None else self.random_state,
-                core_quantile=options["gravity_core_quantile"],
-                strength=options["gravity_strength"],
-                min_dist=0.0,
-                mass_power=options["gravity_mass_power"],
-                pack_regions=options["gravity_pack_regions"],
-                pack_radius_quantile=options["gravity_pack_radius_quantile"],
-                pack_gap_fraction=options["gravity_pack_gap_fraction"],
-                feature_neighbor_graph=feature_neighbor_graph,
-                feature_neighbor_metric=options["metric"],
-            )
-            self.embedding_ = self.embedding_before_gravity_.copy()
-            self.embedding_[:, :2] = gravity_embedding
-            self.gravity_membership_ = diagnostics["membership"]
-            self.gravity_point_mass_ = diagnostics["point_mass"]
-            self.gravity_region_count_ = int(diagnostics["region_count"])
-            self.gravity_regions_packed_ = bool(diagnostics["regions_packed"])
-            self.gravity_min_dist_used_ = float(diagnostics["min_dist_threshold"])
-            self.gravity_min_dist_reference_ = float(diagnostics["min_dist_reference"])
-            self.gravity_min_dist_pairs_adjusted_ = int(
-                diagnostics["min_dist_pairs_adjusted"]
-            )
-            self.gravity_graph_construction_time_ = float(diagnostics["graph_build_seconds"])
-            self.gravity_leiden_time_ = float(diagnostics["community_detection_seconds"])
-            self.gravity_membership_propagation_time_ = float(
-                diagnostics["membership_propagation_seconds"]
-            )
-            self.gravity_community_sample_size_ = int(diagnostics["community_sample_size"])
-            self.gravity_community_fallback_points_ = int(
-                diagnostics["community_unassigned_fallback"]
-            )
-            self.gravity_neighbor_search_time_ = float(diagnostics["neighbor_search_seconds"])
-            self.gravity_neighbor_graph_reused_ = bool(diagnostics["neighbor_graph_reused"])
-            self.gravity_force_time_ = float(diagnostics["force_seconds"])
-            self.gravity_time_ = time.perf_counter() - gravity_started
-            if hasattr(self, "gravity_skipped_reason_"):
-                del self.gravity_skipped_reason_
-        else:
-            self.gravity_region_count_ = 0
-            self.gravity_regions_packed_ = False
-            self.gravity_min_dist_used_ = 0.0
-            self.gravity_min_dist_reference_ = 0.0
-            self.gravity_min_dist_pairs_adjusted_ = 0
-            self.gravity_min_dist_time_ = 0.0
-            self.gravity_graph_construction_time_ = 0.0
-            self.gravity_leiden_time_ = 0.0
-            self.gravity_membership_propagation_time_ = 0.0
-            self.gravity_community_sample_size_ = 0
-            self.gravity_community_fallback_points_ = 0
-            self.gravity_neighbor_search_time_ = 0.0
-            self.gravity_neighbor_graph_reused_ = False
-            self.gravity_force_time_ = 0.0
-            self.gravity_time_ = 0.0
-            if options["gravity_enabled"]:
-                self.gravity_skipped_reason_ = (
-                    "fit_graph() needs init_features to build the gravity graph."
-                )
-            elif hasattr(self, "gravity_skipped_reason_"):
-                del self.gravity_skipped_reason_
-            for name in ("gravity_membership_", "gravity_point_mass_"):
-                if hasattr(self, name):
-                    delattr(self, name)
-        self._apply_mean_shift(options)
-        self._apply_gravity_min_dist_floor(options, feature_neighbor_graph)
-        self._apply_recall_refinement(initialization_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()
@@ -256,12 +159,9 @@ class _EstimatorGraphMethods:
         )
         if X_checked.shape[0] != distance_graph.shape[0]:
             raise ValueError("X must have one row per distance_graph node.")
-        feature_estimator = clone(self).set_params(recall_refinement=False)
+        feature_estimator = clone(self)
         initialization = feature_estimator.fit_transform(X_checked, y=y)
         self.fit_graph(distance_graph, y=y, init_coordinates=initialization)
-        if self.recall_refinement:
-            self._apply_recall_refinement(X_checked)
-            self.fit_time_ += self.recall_refinement_time_
         return self.embedding_.copy()
 
     def transform(self, X: object) -> np.ndarray:

@@ -127,8 +127,6 @@ choices. By default, `tune()` searches the following parameters and ranges:
 | `n_msts` | `(3, 30)` | Integer |
 | `learning_rate` | `(0.01, 0.1)` | Continuous |
 | `negative_ratio` | `(1, 10)` | Integer |
-| `gravity_strength` | `(0.0, 1.0)` | Continuous |
-| `mean_shift_iterations` | `(0, 5)` | Integer |
 
 To use these defaults, omit `search_space`. A two-number tuple specifies
 inclusive numeric bounds. The estimator's declared default type determines
@@ -217,16 +215,6 @@ so the live image size can be set directly in the notebook call.
 default. It produces no progress output when `trial_callback=None`. Supplying a
 `trial_callback` still invokes it after every trial, regardless of `verbose`;
 set `verbose=True` to also show optimizer and fit progress.
-
-## Refinement performance
-
-Gravity uses a sampled Leiden graph by default, with a maximum of 50,000
-vertices. Set `gravity_community_sample_size=0` to opt into exact full-graph
-community detection. Smaller `gravity_neighbors` values also reduce graph work.
-Mean shift and the optional distance floor use compiled, allocation-light loops.
-For a faster approximate fit, reduce `mean_shift_neighbors`,
-`gravity_min_dist_iterations`, or `gravity_community_sample_size`; lower distance
-floor iterations may leave more neighbor pairs below the requested floor.
 
 ## Data requirements
 

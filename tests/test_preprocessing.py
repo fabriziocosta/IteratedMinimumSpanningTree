@@ -17,8 +17,8 @@ def _mapper():
         mst_method="prim",
         pca_init=False,
         multilevel_init=False,
-        gravity_strength=0,
-        mean_shift_iterations=0,
+
+
     )
 
 

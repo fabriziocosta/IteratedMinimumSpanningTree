@@ -5,8 +5,7 @@
 Iterated Minimum Spanning Tree Embedding (IMSTE) is a scikit-learn compatible
 dimensionality-reduction library. It builds a weighted graph from ranked
 spanning trees and learns low-dimensional coordinates. The default CPU
-workflow does not require PyTorch. Gravity and mean shift are off by default;
-set `gravity_strength` or `mean_shift_iterations` to opt in.
+workflow does not require PyTorch.
 
 ## Install
 
@@ -41,8 +40,7 @@ For an optional two-pass embedding, use
 `IteratedMinimumSpanningTreeEmbedder(stepwise_refinement=True, intermediate_dimensions=4)`.
 IMSTE fits the original features in 4D, then fits a fresh 2D graph using
 the 4D coordinates as features. The first pass is available as
-`model.stepwise_embedding_`; gravity and mean shift run only after the
-final fit. This option is off by default.
+`model.stepwise_embedding_`. This option is off by default.
 
 
 The core embedder learns coordinates for the fitted rows. Use
@@ -56,16 +54,6 @@ From a checkout, install plotting and JupyterLab with
 These examples use generated data or scikit-learn's bundled Digits dataset.
 They do not download data or need a private workspace.
 
-All three examples set `recall_refinement=True`, matching Explorer. After
-fitting a 2D map, IMSTE checks how many of each row’s ten nearest feature
-neighbors remain neighbors in 2D. It keeps the best checkpoint, including
-the original map, and reports both scores in `model.recall_refinement_result_`.
-Use `recall_k=10` to set the neighbor count and `recall_steps=600` to set the
-number of refinement iterations. For graph input, supply the reference
-features with `init_features=X`.
-The estimator defaults to `False` outside these examples. Set it to `False`
-to skip the extra search on large datasets.
-
 1. [Embed and plot Digits](notebooks/01_quickstart_digits.ipynb)
 2. [Embed a supplied sparse distance graph](notebooks/02_sparse_distance_graph.ipynb)
 3. [Rank outliers on a small synthetic example](notebooks/03_outlier_detection.ipynb)
@@ -76,7 +64,7 @@ edge and budgets one first-tree equivalent of later edges per epoch by
 default. The later batches favour early ranks. Use `mst_later_edge_budget`
 to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
-Gravity and mean shift default to zero.
+Fitting ends when the MST layout is complete. Older maps are unchanged.
 
 ## Documentation and Explorer
 

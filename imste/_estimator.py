@@ -62,16 +62,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         be reused, with their rank incremented each time.
     n_components : int, default=2
         Number of embedding coordinates per sample.
-    recall_refinement : bool, default=False
-        Refine the final 2D layout to preserve feature-space neighbors.
-        Graph fits require reference features. Exact neighbor search can
-        be expensive on large datasets.
-    recall_k : int, default=10
-        Number of nearest neighbors to preserve. Refinement is skipped
-        when there are fewer than ``recall_k + 2`` samples.
-    recall_steps : int, default=600
-        Number of optimization steps. Keep the best layout among step zero,
-        every 25th step and the final step. Zero scores the initial map only.
     stepwise_refinement : bool, default=False
         Fit once in intermediate dimensions, then fit again using the
         intermediate embedding as input features. Applies to feature-based fits.
@@ -171,50 +161,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         rank-one attractive edges alongside the ranked spanning trees. This
         makes local neighborhoods denser and is available for Euclidean FAMST
         fits.
-    gravity_strength : float, default=0.0
-        Attraction toward density-weighted region cores after IMSTE. Set to zero
-        to disable gravity. Gravity requires dense Euclidean features and at
-        least two embedding dimensions; it refines the first two. It is skipped
-        automatically when ``metric='cosine'``.
-    gravity_min_dist : float, default=0.0
-        Optional local-distance floor after gravity, expressed as a
-        fraction of the median pre-gravity nearest-neighbor distance among
-        feature-space neighbors. Zero disables repulsion. Values above 1 request
-        stronger expansion.
-    gravity_neighbors : int, default=15
-        Feature-space neighbors used to build gravity regions. Smaller values
-        reduce graph size and Leiden time, at the cost of less stable regions.
-    gravity_community_sample_size : int, default=50000
-        If positive, detect Leiden regions on this many deterministically sampled
-        points and propagate their region ids through the feature-neighbor graph.
-        Zero runs Leiden on every point (exact mode).
-    gravity_min_dist_iterations : int, default=32
-        Maximum compiled relaxation sweeps for the optional gravity distance
-        floor. Lower values are faster and may leave more pairs below the floor.
-    gravity_resolution : float, default=1.0
-        Leiden resolution used to identify gravity regions.
-    gravity_core_quantile : float, default=0.95
-        Within-region density quantile defining the core points.
-    gravity_mass_power : float, default=0.5
-        Exponent controlling how region and point density affect gravity.
-    gravity_pack_regions : bool, default=False
-        After gravity, translate each Leiden region as a rigid group onto a
-        compact ring. This preserves within-region distances but changes
-        distances between regions.
-    gravity_pack_radius_quantile : float, default=0.9
-        Within-region radial quantile used to estimate each region's ring size.
-    gravity_pack_gap_fraction : float, default=0.25
-        Gap between ring regions as a fraction of their median estimated radius.
-    mean_shift_neighbors : int, default=100
-        Number of neighbors from the starting 2D layout used for Gaussian mean shift.
-    mean_shift_bandwidth_factor : float, default=5.0
-        Gaussian bandwidth as a multiple of the median current 2D distance to
-        the selected neighbor count.
-    mean_shift_step_size : float, default=0.5
-        Interpolation from each coordinate toward its kernel-weighted mean, in
-        the interval [0, 1].
-    mean_shift_iterations : int, default=0
-        Mean-shift iterations applied after gravity. Zero disables mean shift.
     mst_inter_component_edges : int, default=5
         FAMST candidate edges retained between each component pair selected by
         the representative MST.
@@ -272,43 +218,22 @@ class IteratedMinimumSpanningTreeEmbedder(
         metric: str = "euclidean",
         mst_neighbor_backend: str = "auto",
         include_knn_attraction: bool = False,
-        gravity_neighbors: int = 15,
-        gravity_resolution: float = 1.0,
-        gravity_strength: float = 0.0,
-        gravity_min_dist: float = 0.0,
-        gravity_core_quantile: float = 0.95,
-        gravity_mass_power: float = 0.5,
-        gravity_pack_regions: bool = False,
-        gravity_pack_radius_quantile: float = 0.9,
-        gravity_pack_gap_fraction: float = 0.25,
-        mean_shift_neighbors: int = 100,
-        mean_shift_bandwidth_factor: float = 5.0,
-        mean_shift_step_size: float = 0.5,
-        mean_shift_iterations: int = 0,
         input_preprocessor: object | str | None = None,
         label_strength: float = 0.0,
         target_strength: float = 0.0,
         target_bandwidth: float = 1.0,
-        gravity_community_sample_size: int = 50000,
         use_mst_sampling: bool = True,
         mst_sampling_threshold: int = 10,
         sampled_msts_per_epoch: int = 5,
         mst_sampling_mode: str = "edges",
         mst_later_edge_budget: float = 1.0,
-        gravity_min_dist_iterations: int = 32,
         stepwise_refinement: bool = False,
         intermediate_dimensions: int = 4,
-        recall_refinement: bool = False,
-        recall_k: int = 10,
-        recall_steps: int = 600,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
         self.stepwise_refinement = stepwise_refinement
         self.intermediate_dimensions = intermediate_dimensions
-        self.recall_refinement = recall_refinement
-        self.recall_k = recall_k
-        self.recall_steps = recall_steps
         self.n_epochs = n_epochs
         self.use_mst_sampling = use_mst_sampling
         self.mst_sampling_threshold = mst_sampling_threshold
@@ -348,21 +273,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.metric = metric
         self.mst_neighbor_backend = mst_neighbor_backend
         self.include_knn_attraction = include_knn_attraction
-        self.gravity_neighbors = gravity_neighbors
-        self.gravity_community_sample_size = gravity_community_sample_size
-        self.gravity_min_dist_iterations = gravity_min_dist_iterations
-        self.gravity_resolution = gravity_resolution
-        self.gravity_strength = gravity_strength
-        self.gravity_min_dist = gravity_min_dist
-        self.gravity_core_quantile = gravity_core_quantile
-        self.gravity_mass_power = gravity_mass_power
-        self.gravity_pack_regions = gravity_pack_regions
-        self.gravity_pack_radius_quantile = gravity_pack_radius_quantile
-        self.gravity_pack_gap_fraction = gravity_pack_gap_fraction
-        self.mean_shift_neighbors = mean_shift_neighbors
-        self.mean_shift_bandwidth_factor = mean_shift_bandwidth_factor
-        self.mean_shift_step_size = mean_shift_step_size
-        self.mean_shift_iterations = mean_shift_iterations
         self.input_preprocessor = input_preprocessor
 
     def _validated_fit_options(self) -> dict[str, object]:
@@ -425,79 +335,12 @@ class IteratedMinimumSpanningTreeEmbedder(
             raise ValueError(
                 "mst_neighbor_backend applies only when mst_method='famst'."
             )
-        if not isinstance(self.recall_refinement, (bool, np.bool_)):
-            raise ValueError("recall_refinement must be a boolean.")
-        _positive_integer("recall_k", self.recall_k)
-        _positive_integer("recall_steps", self.recall_steps, allow_zero=True)
         if not isinstance(self.include_knn_attraction, (bool, np.bool_)):
             raise ValueError("include_knn_attraction must be a boolean.")
         if self.include_knn_attraction and self.mst_method != "famst":
             raise ValueError("include_knn_attraction requires mst_method='famst'.")
         if self.include_knn_attraction and self.metric != "euclidean":
             raise ValueError("include_knn_attraction requires metric='euclidean'.")
-        gravity_strength = _finite_nonnegative(
-            "gravity_strength", self.gravity_strength
-        )
-        gravity_min_dist = _finite_nonnegative(
-            "gravity_min_dist", self.gravity_min_dist
-        )
-        gravity_enabled = (
-            gravity_strength > 0.0 or gravity_min_dist > 0.0
-        ) and self.metric == "euclidean"
-        if not gravity_enabled:
-            gravity_strength = 0.0
-            gravity_min_dist = 0.0
-        if gravity_enabled and n_components < 2:
-            raise ValueError("gravity refinement requires n_components >= 2.")
-        gravity_neighbors = _positive_integer(
-            "gravity_neighbors", self.gravity_neighbors
-        )
-        gravity_community_sample_size = _positive_integer(
-            "gravity_community_sample_size", self.gravity_community_sample_size,
-            allow_zero=True,
-        )
-        gravity_min_dist_iterations = _positive_integer(
-            "gravity_min_dist_iterations", self.gravity_min_dist_iterations,
-            allow_zero=True,
-        )
-        gravity_resolution = _finite_nonnegative(
-            "gravity_resolution", self.gravity_resolution, strictly_positive=True
-        )
-        gravity_core_quantile = _finite_nonnegative(
-            "gravity_core_quantile", self.gravity_core_quantile
-        )
-        if gravity_core_quantile > 1.0:
-            raise ValueError("gravity_core_quantile must be in [0, 1].")
-        gravity_mass_power = _finite_nonnegative(
-            "gravity_mass_power", self.gravity_mass_power
-        )
-        if not isinstance(self.gravity_pack_regions, (bool, np.bool_)):
-            raise ValueError("gravity_pack_regions must be a boolean.")
-        gravity_pack_radius_quantile = _finite_nonnegative(
-            "gravity_pack_radius_quantile", self.gravity_pack_radius_quantile
-        )
-        if not 0.0 < gravity_pack_radius_quantile < 1.0:
-            raise ValueError("gravity_pack_radius_quantile must be between 0 and 1.")
-        gravity_pack_gap_fraction = _finite_nonnegative(
-            "gravity_pack_gap_fraction", self.gravity_pack_gap_fraction
-        )
-        mean_shift_neighbors = _positive_integer(
-            "mean_shift_neighbors", self.mean_shift_neighbors
-        )
-        mean_shift_bandwidth_factor = _finite_nonnegative(
-            "mean_shift_bandwidth_factor", self.mean_shift_bandwidth_factor,
-            strictly_positive=True,
-        )
-        mean_shift_step_size = _finite_nonnegative(
-            "mean_shift_step_size", self.mean_shift_step_size
-        )
-        if mean_shift_step_size > 1.0:
-            raise ValueError("mean_shift_step_size must be in [0, 1].")
-        mean_shift_iterations = _positive_integer(
-            "mean_shift_iterations", self.mean_shift_iterations, allow_zero=True
-        )
-        if mean_shift_iterations and n_components < 2:
-            raise ValueError("mean shift requires n_components >= 2.")
         learning_rate = _finite_nonnegative(
             "learning_rate", self.learning_rate, strictly_positive=True
         )
@@ -591,22 +434,6 @@ class IteratedMinimumSpanningTreeEmbedder(
             "pca_init_scaling": self.pca_init_scaling,
             "resolved_device": resolved_device,
             "metric": self.metric,
-            "gravity_enabled": gravity_enabled,
-            "gravity_neighbors": gravity_neighbors,
-            "gravity_community_sample_size": gravity_community_sample_size,
-            "gravity_min_dist_iterations": gravity_min_dist_iterations,
-            "gravity_resolution": gravity_resolution,
-            "gravity_strength": gravity_strength,
-            "gravity_min_dist": gravity_min_dist,
-            "gravity_core_quantile": gravity_core_quantile,
-            "gravity_mass_power": gravity_mass_power,
-            "gravity_pack_regions": bool(self.gravity_pack_regions),
-            "gravity_pack_radius_quantile": gravity_pack_radius_quantile,
-            "gravity_pack_gap_fraction": gravity_pack_gap_fraction,
-            "mean_shift_neighbors": mean_shift_neighbors,
-            "mean_shift_bandwidth_factor": mean_shift_bandwidth_factor,
-            "mean_shift_step_size": mean_shift_step_size,
-            "mean_shift_iterations": mean_shift_iterations,
         }
 
     def _activate_progress_reporting(self) -> None:
@@ -992,117 +819,6 @@ class IteratedMinimumSpanningTreeEmbedder(
                     )
         return coordinates
 
-    @staticmethod
-    def _feature_neighbor_graph(
-        features: object,
-        neighbors: int,
-        metric: str,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Build the original feature-space KNN graph used by refinements."""
-        from sklearn.neighbors import NearestNeighbors
-
-        n_samples = features.shape[0]
-        k = min(int(neighbors), n_samples - 1)
-        index = NearestNeighbors(
-            n_neighbors=k, metric=metric, n_jobs=-1
-        ).fit(features)
-        distances, indices = index.kneighbors(return_distance=True)
-        return indices.astype(np.int64, copy=False), distances
-
-    def _apply_recall_refinement(self, features):
-        """Update the fitted layout and retain the selected checkpoint diagnostics."""
-        self.recall_refinement_result_ = None
-        self.recall_refinement_time_ = 0.0
-        if not self.recall_refinement or features is None:
-            return
-        from ._recall_refinement import refine_recall
-
-        started = time.perf_counter()
-        result = refine_recall(
-            features, self.embedding_, metric=self.metric,
-            k=int(self.recall_k), steps=int(self.recall_steps),
-        )
-        self.recall_refinement_time_ = time.perf_counter() - started
-        if result is not None:
-            self.recall_refinement_result_ = result
-            self.embedding_ = result.coordinates.copy()
-
-    def _apply_mean_shift(
-        self,
-        options: dict[str, object],
-    ) -> None:
-        """Apply mean shift after gravity using base-layout neighbors."""
-        self.embedding_before_mean_shift_ = self.embedding_.copy()
-        self.mean_shift_neighbor_search_time_ = 0.0
-        self.mean_shift_time_ = 0.0
-        self.mean_shift_total_time_ = 0.0
-        self.mean_shift_iterations_ = 0
-        iterations = int(options["mean_shift_iterations"])
-        step_size = float(options["mean_shift_step_size"])
-        self.mean_shift_neighbor_graph_reused_ = False
-        if iterations == 0 or step_size == 0.0:
-            return
-
-        from ._mean_shift import embedding_neighbor_indices, gaussian_mean_shift_layout
-
-        started = time.perf_counter()
-        base_layout = self.embedding_before_gravity_[:, :2]
-        neighbor_indices = embedding_neighbor_indices(
-            base_layout,
-            min(int(options["mean_shift_neighbors"]), len(self.embedding_) - 1),
-        )
-        self.mean_shift_neighbor_search_time_ = time.perf_counter() - started
-        self.mean_shift_neighbor_graph_reused_ = True
-        refinement_started = time.perf_counter()
-        refined, diagnostics = gaussian_mean_shift_layout(
-            self.embedding_[:, :2],
-            neighbor_indices=neighbor_indices,
-            neighbors=min(int(options["mean_shift_neighbors"]), len(self.embedding_) - 1),
-            bandwidth_factor=float(options["mean_shift_bandwidth_factor"]),
-            step_size=step_size,
-            iterations=iterations,
-        )
-        self.embedding_[:, :2] = refined
-        self.mean_shift_time_ = time.perf_counter() - refinement_started
-        self.mean_shift_total_time_ = (
-            self.mean_shift_neighbor_search_time_ + self.mean_shift_time_
-        )
-        self.mean_shift_iterations_ = int(diagnostics["iterations"])
-
-    def _apply_gravity_min_dist_floor(
-        self,
-        options: dict[str, object],
-        feature_neighbor_graph: tuple[np.ndarray, np.ndarray] | None,
-    ) -> None:
-        """Reapply the local spacing floor after all layout refinements."""
-        fraction = float(options["gravity_min_dist"])
-        self.gravity_min_dist_time_ = 0.0
-        if (
-            not options["gravity_enabled"]
-            or fraction == 0.0
-            or feature_neighbor_graph is None
-        ):
-            return
-
-        from ._gravity import _apply_local_distance_floor
-
-        started = time.perf_counter()
-        refined, diagnostics = _apply_local_distance_floor(
-            self.embedding_[:, :2],
-            feature_neighbor_graph[0],
-            fraction,
-            reference_embedding=self.embedding_before_gravity_[:, :2],
-            iterations=int(options["gravity_min_dist_iterations"]),
-        )
-        self.embedding_[:, :2] = refined
-        self.gravity_min_dist_used_ = float(diagnostics["min_dist_threshold"])
-        self.gravity_min_dist_reference_ = float(diagnostics["min_dist_reference"])
-        self.gravity_min_dist_pairs_adjusted_ = int(
-            diagnostics["min_dist_pairs_adjusted"]
-        )
-        self.gravity_min_dist_time_ = time.perf_counter() - started
-        self.gravity_time_ += self.gravity_min_dist_time_
-
     def fit(self, X: object, y: object = None) -> "IteratedMinimumSpanningTreeEmbedder":
         """Fit the embedding and store coordinates for the input rows.
 
@@ -1127,14 +843,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         Successful fits expose stage timings in seconds: `graph_construction_time_`,
         `multilevel_initialization_time_`, `final_embedding_optimization_time_`,
         `embedding_optimization_time_`, `optimizer_negative_sampling_time_`,
-        `optimizer_coordinate_update_time_`, and total `fit_time_`. Gravity fits
-        expose `gravity_graph_construction_time_`, `gravity_leiden_time_`,
-        `gravity_membership_propagation_time_`, `gravity_min_dist_time_`, and
-        `gravity_neighbor_search_time_`. By default Leiden uses at most 50,000
-        sampled points; set `gravity_community_sample_size=0` for exact fitting.
-        Feature based FAMST gravity fits expose the high-dimensional graph used by
-        gravity as `feature_neighbor_graph_`. Mean shift exposes arithmetic time
-        (`mean_shift_time_`), neighbor-search time, total time, and iteration count.
+        `optimizer_coordinate_update_time_`, and total `fit_time_`.
         GPU backends report negative
         sampling and coordinate updates as one combined duration to avoid
         per-batch device event recording on long fits.
@@ -1154,9 +863,6 @@ class IteratedMinimumSpanningTreeEmbedder(
             self.preprocessor_ = clone(configured)
             X = fit_transform_input(self.preprocessor_, X, y)
         options = self._validated_fit_options()
-        for name in ("feature_neighbor_graph_", "feature_neighbor_graph_reused_"):
-            if hasattr(self, name):
-                delattr(self, name)
         X_checked = check_array(
             X, dtype=np.float64, ensure_2d=True, accept_sparse="csr"
         )
@@ -1177,15 +883,8 @@ class IteratedMinimumSpanningTreeEmbedder(
             params.update(
                 n_components=dimensions,
                 stepwise_refinement=False,
-                recall_refinement=False,
                 input_preprocessor=None,
                 init_coordinates=None,
-                # These refinements change only the first two axes; apply them only
-                # to the final output, not to the geometry used to build its graph.
-                gravity_strength=0.0,
-                gravity_min_dist=0.0,
-                gravity_pack_regions=False,
-                mean_shift_iterations=0,
             )
             first_pass = IteratedMinimumSpanningTreeEmbedder(**params)
             X_checked = first_pass.fit_transform(X_checked, y=y)
@@ -1222,25 +921,11 @@ class IteratedMinimumSpanningTreeEmbedder(
         self._activate_progress_reporting()
         graph_started = time.perf_counter()
         candidate_neighbor_edges: list[np.ndarray] = []
-        gravity_neighbor_graphs: list[tuple[np.ndarray, np.ndarray]] = []
         candidate_edges_callback = (
             candidate_neighbor_edges.append
             if options["include_knn_attraction"]
             else None
         )
-
-        refinements_need_graph = options["gravity_enabled"]
-        feature_graph_width = options["gravity_neighbors"]
-        reuse_graph_for_refinements = (
-            self.mst_method == "famst"
-            and options["metric"] == "euclidean"
-            and not issparse(X_checked)
-        )
-
-        def capture_gravity_neighbor_graph(
-            indices: np.ndarray, distances: np.ndarray
-        ) -> None:
-            gravity_neighbor_graphs.append((indices, distances))
 
         edges, tree_ranks = build_mst_edges(
             metric_features,
@@ -1257,10 +942,6 @@ class IteratedMinimumSpanningTreeEmbedder(
             return_ranks=True,
             metric=options["metric"],
             candidate_edges_callback=candidate_edges_callback,
-            neighbor_graph_callback=capture_gravity_neighbor_graph
-            if reuse_graph_for_refinements else None,
-            neighbor_graph_neighbors=feature_graph_width
-            if reuse_graph_for_refinements else None,
         )
         tree_ranks = np.asarray(tree_ranks, dtype=np.int32)
         if options["include_knn_attraction"]:
@@ -1299,116 +980,9 @@ class IteratedMinimumSpanningTreeEmbedder(
                 if name not in {
                     "n_components", "n_msts", "resolved_device",
                     "mst_neighbor_backend", "include_knn_attraction",
-                    "gravity_neighbors", "gravity_resolution",
-                    "gravity_community_sample_size", "gravity_min_dist_iterations",
-                    "gravity_strength", "gravity_min_dist", "gravity_core_quantile",
-                    "gravity_mass_power",
-                    "gravity_pack_regions", "gravity_pack_radius_quantile",
-                    "gravity_pack_gap_fraction",
-                    "gravity_enabled", "mean_shift_neighbors",
-                    "mean_shift_bandwidth_factor", "mean_shift_step_size",
-                    "mean_shift_iterations",
                 }
             },
         )
-        self.embedding_before_gravity_ = self.embedding_.copy()
-        self.imste_fit_time_ = self.fit_time_
-        feature_neighbor_graph = gravity_neighbor_graphs[-1] if gravity_neighbor_graphs else None
-        if feature_neighbor_graph is not None:
-            self.feature_neighbor_graph_ = feature_neighbor_graph
-            self.feature_neighbor_graph_reused_ = True
-        else:
-            self.feature_neighbor_graph_reused_ = False
-        if refinements_need_graph and feature_neighbor_graph is None:
-            feature_neighbor_graph = self._feature_neighbor_graph(
-                metric_features,
-                feature_graph_width,
-                options["metric"],
-            )
-            self.feature_neighbor_graph_ = feature_neighbor_graph
-        if options["gravity_enabled"] and n_samples >= 3:
-            if issparse(X_checked):
-                raise ValueError("gravity refinement currently requires dense features.")
-            from ._gravity import density_gravity_layout
-
-            gravity_started = time.perf_counter()
-            gravity_embedding, gravity_diagnostics = density_gravity_layout(
-                X_checked,
-                self.embedding_before_gravity_[:, :2],
-                neighbors=min(options["gravity_neighbors"], n_samples - 1),
-                community_sample_size=options["gravity_community_sample_size"],
-                resolution=options["gravity_resolution"],
-                random_state=42 if self.random_state is None else self.random_state,
-                core_quantile=options["gravity_core_quantile"],
-                strength=options["gravity_strength"],
-                min_dist=0.0,
-                mass_power=options["gravity_mass_power"],
-                pack_regions=options["gravity_pack_regions"],
-                pack_radius_quantile=options["gravity_pack_radius_quantile"],
-                pack_gap_fraction=options["gravity_pack_gap_fraction"],
-                feature_neighbor_graph=feature_neighbor_graph,
-                feature_neighbor_metric=(
-                    "euclidean" if feature_neighbor_graph is not None else None
-                ),
-            )
-            self.embedding_ = self.embedding_before_gravity_.copy()
-            self.embedding_[:, :2] = gravity_embedding
-            self.gravity_membership_ = gravity_diagnostics["membership"]
-            self.gravity_point_mass_ = gravity_diagnostics["point_mass"]
-            self.gravity_region_count_ = int(gravity_diagnostics["region_count"])
-            self.gravity_regions_packed_ = bool(gravity_diagnostics["regions_packed"])
-            self.gravity_min_dist_used_ = float(gravity_diagnostics["min_dist_threshold"])
-            self.gravity_min_dist_reference_ = float(gravity_diagnostics["min_dist_reference"])
-            self.gravity_min_dist_pairs_adjusted_ = int(
-                gravity_diagnostics["min_dist_pairs_adjusted"]
-            )
-            self.gravity_graph_construction_time_ = float(
-                gravity_diagnostics["graph_build_seconds"]
-            )
-            self.gravity_leiden_time_ = float(
-                gravity_diagnostics["community_detection_seconds"]
-            )
-            self.gravity_neighbor_search_time_ = float(
-                gravity_diagnostics["neighbor_search_seconds"]
-            )
-            self.gravity_neighbor_graph_reused_ = bool(
-                gravity_diagnostics["neighbor_graph_reused"]
-            )
-            self.gravity_force_time_ = float(gravity_diagnostics["force_seconds"])
-            self.gravity_membership_propagation_time_ = float(
-                gravity_diagnostics["membership_propagation_seconds"]
-            )
-            self.gravity_community_sample_size_ = int(
-                gravity_diagnostics["community_sample_size"]
-            )
-            self.gravity_community_fallback_points_ = int(
-                gravity_diagnostics["community_unassigned_fallback"]
-            )
-            self.gravity_time_ = time.perf_counter() - gravity_started
-        else:
-            self.gravity_region_count_ = 0
-            self.gravity_regions_packed_ = False
-            self.gravity_min_dist_used_ = 0.0
-            self.gravity_min_dist_reference_ = 0.0
-            self.gravity_min_dist_pairs_adjusted_ = 0
-            self.gravity_min_dist_time_ = 0.0
-            self.gravity_graph_construction_time_ = 0.0
-            self.gravity_leiden_time_ = 0.0
-            self.gravity_membership_propagation_time_ = 0.0
-            self.gravity_community_sample_size_ = 0
-            self.gravity_community_fallback_points_ = 0
-            self.gravity_neighbor_search_time_ = 0.0
-            self.gravity_neighbor_graph_reused_ = False
-            self.gravity_force_time_ = 0.0
-            self.gravity_time_ = 0.0
-            for name in ("gravity_membership_", "gravity_point_mass_"):
-                if hasattr(self, name):
-                    delattr(self, name)
-            if hasattr(self, "gravity_skipped_reason_"):
-                del self.gravity_skipped_reason_
-        self._apply_mean_shift(options)
-        self._apply_gravity_min_dist_floor(options, feature_neighbor_graph)
-        self._apply_recall_refinement(original_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()
@@ -1479,8 +1053,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         to try, including categorical choices; tuples are reserved for numeric
         bounds. If ``search_space`` is omitted, the search varies ``n_msts``
         from 3 to 30, ``learning_rate`` from 0.01 to 0.1, ``negative_ratio``
-        from 1 to 10, ``gravity_strength`` from 0.0 to 1.0, and
-        ``mean_shift_iterations`` from 0 to 5. The first
+        from 1 to 10. The first
         ``min(n_initial_points, n_samples)`` trials use
         Latin hypercube sampling; remaining trials use Gaussian-process Bayesian
         optimization.
@@ -1533,8 +1106,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             Estimator parameter names mapped to numeric ``(low, high)`` tuple
             bounds or lists of explicit values to try. ``None`` uses defaults for
             ``n_msts`` (3–30), ``learning_rate`` (0.01–0.1), ``negative_ratio``
-            (1–10), ``gravity_strength`` (0.0–1.0), and
-            ``mean_shift_iterations`` (0–5).
+            (1–10).
         k : int, default=5
             Number of neighbors in the k-NN scoring classifier or regressor.
         n_samples : int, default=40
@@ -1583,25 +1155,9 @@ class IteratedMinimumSpanningTreeEmbedder(
             task=task,
         )
 
-    def fit_transform(
-        self,
-        X: object,
-        y: object = None,
-        *,
-        return_intermediate: bool = False,
-    ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
-        """Fit and return final coordinates, optionally with the base layout.
-
-        When ``return_intermediate=True``, return a pair containing the
-        optimized IMSTE coordinates before refinement and the final coordinates
-        after gravity, mean shift and recall refinement. Disabled steps leave the corresponding
-        stage unchanged.
-        """
-        if not isinstance(return_intermediate, (bool, np.bool_)):
-            raise ValueError("return_intermediate must be a boolean.")
+    def fit_transform(self, X: object, y: object = None) -> np.ndarray:
+        """Fit and return the optimized embedding."""
         self.fit(X, y=y)
-        if return_intermediate:
-            return self.embedding_before_gravity_.copy(), self.embedding_.copy()
         return self.embedding_.copy()
 
     def outliers(

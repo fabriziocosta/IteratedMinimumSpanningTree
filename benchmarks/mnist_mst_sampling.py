@@ -10,7 +10,7 @@ from threadpoolctl import threadpool_limits
 
 from imste import IteratedMinimumSpanningTreeEmbedder
 from imste._optimizer import optimize_embedding
-from webapp.backend.app.recall_refinement import refine_recall
+from sklearn.neighbors import NearestNeighbors
 
 
 def main():
@@ -27,6 +27,7 @@ def main():
     indices = np.random.default_rng(args.seed).choice(len(raw), args.points, replace=False)
     pixels = raw[indices].reshape(args.points, -1).astype(np.float32) / 255
     X = PCA(n_components=50, random_state=args.seed).fit_transform(pixels)
+    reference_knn = NearestNeighbors(n_neighbors=10, algorithm="brute", n_jobs=1).fit(X).kneighbors(return_distance=False)
     optimizer_args = dict(learning_rate=0.05, negative_ratio=5, lambda_rep=0.5,
                           epsilon=1e-4, margin=1.0, temperature=0.5,
                           random_state=args.seed)
@@ -42,12 +43,10 @@ def main():
         print(f"Building {trees} trees", flush=True)
         model = IteratedMinimumSpanningTreeEmbedder(
             n_msts=trees, n_epochs=0, device="cpu", random_state=args.seed,
-            mst_sampling_mode="edges" if args.compare_edge_mode else "trees",
         ).fit(X)
         edges, ranks = model.graph_edges_, model.graph_ranks_
         count = np.unique(ranks).size
         assert count == trees, (count, trees)
-        auto_budget = model.effective_mst_sampling_budget_
         later = model.effective_mst_edge_budget_
         if args.compare_edge_mode and later is not None:
             schedules = [("trees", model.sampled_msts_per_epoch, None), ("edges", None, later)]
@@ -55,8 +54,8 @@ def main():
             optimize_embedding(tiny.copy(), tiny_edges, np.array([1, 1, 1, 2]),
                                n_epochs=2, sampled_later_edges=1, **optimizer_args)
         else:
-            schedules = [("automatic", auto_budget, None)]
-            if auto_budget is not None:
+            schedules = [("automatic", None, later)]
+            if later is not None:
                 schedules.insert(0, ("disabled", None, None))
         for schedule, budget, later_edges in schedules:
             coords = model.embedding_.copy()
@@ -70,13 +69,12 @@ def main():
                                timing_callback=record, **optimizer_args)
             layout = perf_counter() - start
             start = perf_counter()
-            refined = refine_recall(X, coords)
+            mapped = NearestNeighbors(n_neighbors=10, algorithm="kd_tree", n_jobs=1).fit(coords).kneighbors(return_distance=False)
+            recall = float((reference_knn[:, :, None] == mapped[:, None, :]).any(axis=2).mean())
             row = dict(points=args.points, epochs=args.epochs, seed=args.seed, trees=trees,
                        schedule=schedule, budget=budget, later_edges=later_edges, edges=len(edges), graph_s=model.graph_construction_time_,
                        layout_s=layout, negative_s=phases[0], updates_s=phases[1],
-                       refine_s=perf_counter()-start,
-                       recall=refined.initial_recall, refined_recall=refined.recall,
-                       checkpoint=refined.checkpoint)
+                       recall_score_s=perf_counter()-start, recall=recall)
             rows.append(row)
             args.output.write_text(json.dumps(rows, indent=2) + "\n")
             print(json.dumps(row), flush=True)

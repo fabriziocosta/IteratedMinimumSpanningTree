@@ -15,7 +15,7 @@ from webapp.backend.app.store import Store
 
 
 OPTIONS = dict(n_msts=1, n_epochs=2, metric="euclidean", mst_method="prim",
-               gravity_strength=0, mean_shift_iterations=0, device="cpu", random_state=27)
+               device="cpu", random_state=27)
 
 
 class StepwiseTests(unittest.TestCase):
@@ -39,18 +39,17 @@ class StepwiseTests(unittest.TestCase):
         self.assertFalse(hasattr(estimator, "stepwise_embedding_"))
         self.assertEqual(estimator.stepwise_intermediate_time_, 0)
 
-    def test_intermediate_has_no_2d_refinement_and_final_honors_initial_coordinates(self):
+    def test_final_fit_honors_initial_coordinates(self):
         X = np.random.default_rng(8).normal(size=(20, 8))
         init = np.random.default_rng(7).normal(size=(20, 2))
         options = {**OPTIONS, "n_epochs": 0}
         first = IteratedMinimumSpanningTreeEmbedder(**options, n_components=4).fit_transform(X)
         estimator = IteratedMinimumSpanningTreeEmbedder(
-            **{**options, "gravity_strength": 0.2, "mean_shift_iterations": 2},
+            **options,
             stepwise_refinement=True, init_coordinates=init,
         ).fit(X)
         np.testing.assert_array_equal(estimator.stepwise_embedding_, first)
-        np.testing.assert_allclose(estimator.embedding_before_gravity_, init, atol=1e-7)
-        self.assertGreater(estimator.mean_shift_iterations_, 0)
+        np.testing.assert_allclose(estimator.embedding_, init, atol=1e-7)
 
     def test_validates_options_without_changing_ordinary_fits(self):
         X = np.ones((4, 3))

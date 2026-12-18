@@ -190,7 +190,7 @@ def test_default_pca_initialization_globally_scales_standardized_dense_pca():
     X = np.array([[0.0, 3.0, 4.0], [1.0, 1.0, 2.0], [2.0, 0.0, 1.0], [4.0, 2.0, 0.0]])
     estimator = IteratedMinimumSpanningTreeEmbedder(
         n_msts=1, n_epochs=0, mst_method="prim", random_state=12,
-        multilevel_init=False, gravity_strength=0, mean_shift_iterations=0
+        multilevel_init=False,
     ).fit(X)
 
     from sklearn.decomposition import PCA
@@ -204,7 +204,7 @@ def test_default_pca_initialization_globally_scales_standardized_dense_pca():
         estimator.embedding_,
         IteratedMinimumSpanningTreeEmbedder(
             n_msts=1, n_epochs=0, mst_method="prim", random_state=12,
-        multilevel_init=False, gravity_strength=0, mean_shift_iterations=0
+        multilevel_init=False,
         )
         .fit(X)
         .embedding_,
@@ -220,7 +220,7 @@ def test_pca_init_scaling_can_preserve_raw_pca_magnitudes():
         mst_method="prim",
         random_state=6,
         pca_init_scaling="none",
-        multilevel_init=False, gravity_strength=0, mean_shift_iterations=0,
+        multilevel_init=False,
     ).fit(X)
     random_init = IteratedMinimumSpanningTreeEmbedder(
         n_msts=1,
@@ -228,7 +228,7 @@ def test_pca_init_scaling_can_preserve_raw_pca_magnitudes():
         mst_method="prim",
         random_state=6,
         pca_init=False,
-        multilevel_init=False, gravity_strength=0, mean_shift_iterations=0,
+        multilevel_init=False,
     ).fit(X)
 
     np.testing.assert_allclose(raw_pca.embedding_, pca_scores, atol=1e-6)
@@ -279,7 +279,7 @@ def test_pca_init_false_preserves_seeded_random_initialization():
         mst_method="prim",
         random_state=seed,
         pca_init=False,
-        multilevel_init=False, gravity_strength=0, mean_shift_iterations=0,
+        multilevel_init=False,
     ).fit(small_data())
     rng = np.random.RandomState(seed)
     rng.randint(0, np.iinfo(np.int32).max)
@@ -320,7 +320,7 @@ def test_explicit_coordinates_take_precedence_over_multilevel(monkeypatch):
         multilevel_init=True,
         init_coordinates=coordinates,
         mst_method="prim",
-        gravity_strength=0, mean_shift_iterations=0,
+
     ).fit(small_data())
     np.testing.assert_array_equal(estimator.embedding_, coordinates.astype(np.float32))
 
@@ -330,7 +330,7 @@ def test_fit_graph_uses_random_initialization_with_default_pca_option():
     seed = 31
     estimator = IteratedMinimumSpanningTreeEmbedder(
         n_msts=1, n_epochs=0, random_state=seed, multilevel_init=False,
-        gravity_strength=0, mean_shift_iterations=0,
+
     ).fit_graph(graph)
     rng = np.random.RandomState(seed)
     rng.randint(0, np.iinfo(np.int32).max)
@@ -349,8 +349,8 @@ def test_fit_graph_transform_returns_embedding_directly():
         n_msts=1,
         n_epochs=0,
         multilevel_init=False,
-        gravity_strength=0,
-        mean_shift_iterations=0,
+
+
         random_state=3,
     )
     estimator = IteratedMinimumSpanningTreeEmbedder(**params)
@@ -653,22 +653,6 @@ def test_explicit_rinnd_backend_rejects_cosine_metric():
         estimator._validated_fit_options()
 
 
-def test_cosine_metric_skips_gravity_automatically():
-    estimator = IteratedMinimumSpanningTreeEmbedder(
-        n_msts=1,
-        n_epochs=0,
-        metric="cosine",
-        mst_method="prim",
-        multilevel_init=False,
-        mean_shift_iterations=0,
-        device="cpu",
-    ).fit(small_data())
-
-    assert estimator.gravity_time_ == 0.0
-    assert estimator.gravity_region_count_ == 0
-    assert estimator.embedding_.shape == (len(small_data()), 2)
-
-
 @pytest.mark.parametrize("sparse_input", [False, True])
 def test_cosine_prim_avoids_dense_matmul_runtime_warnings(sparse_input):
     X = small_data()
@@ -680,7 +664,7 @@ def test_cosine_prim_avoids_dense_matmul_runtime_warnings(sparse_input):
         metric="cosine",
         mst_method="prim",
         multilevel_init=False,
-        mean_shift_iterations=0,
+
         device="cpu",
     )
 
@@ -836,91 +820,9 @@ def test_fit_graph_accepts_labels_for_supervised_edge_weights():
     assert np.isclose(estimator.optimization_edge_weights_.sum(), 1.0)
 
 
-def test_gravity_and_mean_shift_are_off_by_default():
-    fitted = IteratedMinimumSpanningTreeEmbedder(
-        device="cpu", n_epochs=0, n_msts=1, random_state=0,
-    ).fit(small_data())
-    assert fitted.get_params()["gravity_strength"] == 0.0
-    assert fitted.get_params()["mean_shift_iterations"] == 0
-    assert fitted.gravity_time_ == 0.0
-    assert fitted.mean_shift_iterations_ == 0
-    np.testing.assert_array_equal(fitted.embedding_, fitted.embedding_before_gravity_)
-
-
-def test_recall_refinement_updates_the_fitted_layout_and_resets_on_refit():
-    X = np.random.default_rng(42).normal(size=(45, 6))
-    model = IteratedMinimumSpanningTreeEmbedder(n_msts=2, n_epochs=3, device="cpu")
-    assert model.recall_refinement is False
-    baseline = model.fit_transform(X)
-    assert model.recall_refinement_result_ is None
-    model.set_params(recall_refinement=True)
-    original, refined = model.fit_transform(X, return_intermediate=True)
-    result = model.recall_refinement_result_
-    np.testing.assert_array_equal(original, baseline)
-    assert result.recall >= result.initial_recall
-    assert 0 < model.recall_refinement_time_ <= model.fit_time_
-    np.testing.assert_array_equal(result.coordinates, refined)
-    np.testing.assert_array_equal(model.transform(X), refined)
-    np.testing.assert_array_equal(model.outliers(k=15).embedding, refined)
-
-    model.set_params(recall_refinement=False).fit(X)
-    assert model.recall_refinement_result_ is None
-    assert model.recall_refinement_time_ == 0
-    with pytest.raises(ValueError, match="recall_refinement"):
-        model.set_params(recall_refinement="yes").fit(X)
-
-
-@pytest.mark.parametrize("reference", ["init_features", "X", None])
-def test_graph_recall_refinement_uses_supplied_features(reference):
-    from imste._recall_refinement import refine_recall
-
-    X = np.random.default_rng(13).normal(size=(30, 5))
-    graph = sparse.csr_matrix(cdist(X, X))
-    model = IteratedMinimumSpanningTreeEmbedder(
-        n_msts=2, n_epochs=3, recall_refinement=True, device="cpu"
-    )
-    kwargs = {reference: X} if reference else {}
-    refined = model.fit_graph_transform(graph, **kwargs)
-    if reference:
-        expected = refine_recall(X, model.embedding_before_gravity_)
-        np.testing.assert_array_equal(refined, expected.coordinates)
-        assert model.recall_refinement_result_.checkpoint == expected.checkpoint
-    else:
-        assert model.recall_refinement_result_ is None
-        np.testing.assert_array_equal(refined, model.embedding_before_gravity_)
-
-
-@pytest.mark.parametrize("k, steps", [(1, 7), (5, 33), (32, 9), (4, 0)])
-def test_configurable_recall_matches_independent_neighbor_counts(k, steps):
-    X = np.random.default_rng(32).normal(size=(54, 7))
-    model = IteratedMinimumSpanningTreeEmbedder(
-        n_msts=2, n_epochs=5, device="cpu",
-        recall_refinement=True, recall_k=k, recall_steps=steps,
-    )
-    base, refined = clone(model).fit_transform(X, return_intermediate=True)
-    model.fit(X)
-    result = model.recall_refinement_result_
-
-    def neighbors(values):
-        distances = cdist(values, values)
-        np.fill_diagonal(distances, np.inf)
-        return np.argsort(distances, axis=1)[:, :k]
-
-    target = neighbors(X)
-
-    def score(values):
-        hits = sum(len(set(a) & set(b)) for a, b in zip(target, neighbors(values)))
-        return hits / target.size
-
-    assert result.initial_recall == score(base.astype(np.float32))
-    assert result.recall == score(refined)
-    assert result.recall >= result.initial_recall
-    assert result.checkpoint in {*range(0, steps, 25), steps}
-
-
-@pytest.mark.parametrize("name, value", [
-    ("recall_k", 0), ("recall_k", 2.5), ("recall_steps", -1), ("recall_steps", True),
-])
-def test_invalid_recall_parameters(name, value):
-    with pytest.raises(ValueError, match=name):
-        IteratedMinimumSpanningTreeEmbedder(**{name: value}).fit(small_data())
+def test_active_estimator_has_no_post_fit_layout_passes():
+    model = IteratedMinimumSpanningTreeEmbedder(n_msts=3, n_epochs=1, device="cpu").fit(small_data())
+    retired = {"gravity_strength", "mean_shift_iterations", "recall_refinement"}
+    assert not retired.intersection(model.get_params())
+    assert model.use_mst_sampling
+    assert np.isfinite(model.embedding_).all()

@@ -107,14 +107,12 @@ again. Files selected but not yet imported need to be chosen again.
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
-   The **Parameters** panel contains MSTs, epochs, negative ratio, gravity
-   strength and mean-shift iterations. **Advanced Parameters** contains all
+   The **Parameters** panel contains MSTs, epochs, and negative ratio. **Advanced Parameters** contains all
    settings. The panels open independently and edits in either update both.
    New Explorer fits default to 3 MSTs, a negative ratio of 2 and 50 epochs.
    **Stepwise refinement** is off by default. Enable it to run IMSTE first
    in an intermediate space (4 dimensions by default), then use those
-   coordinates as features for the final fit. The first pass skips gravity
-   and mean shift because those refinements act on the first two axes.
+   coordinates as features for the final fit.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and parameters for a new fit.
 
@@ -252,13 +250,8 @@ neighborhoods. Zoom and refit again at any depth. **Back one level** restores th
 viewport refits are saved separately; their source maps are not changed.
 
 
-### Neighbour recall refinement
+### Sampling later MST edges
 
-New 2D maps default to **Refine neighbour recall** in the IMSTE fit controls.
-After fitting, Explorer scores up to 600 refinement steps and keeps the best
-top-10 recall checkpoint (including the unrefined map). It uses input-feature
-neighbours without labels or extra graph edges. Disable it for a faster draft
-or a very large input: finding exact references takes more work on larger
-datasets. The pass reports its progress and supports pause/cancel. It is not
-used to score tuning trials and does not rewrite saved maps. MST count and
-epoch defaults are unchanged.
+Above ten trees, new fits keep every first-tree edge and use a fixed
+budget of sampled later-tree edges per epoch. Change this under Advanced
+Parameters. Saved maps keep their original coordinates and settings.

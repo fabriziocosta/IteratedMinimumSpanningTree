@@ -31,15 +31,13 @@ static gallery images below were generated from the full dataset.
 
 ## The embedding used throughout
 
-The notebook uses all 60,000 MNIST training images, standardizes their 784 pixel features, and fits one 2D IMSTE layout. The labels are used only for coloring and post-fit evaluation. Its settings are:
+The notebook uses all 60,000 MNIST training images, standardizes their 784 pixel features, and fits one 2D IMSTE layout. The labels are used only for coloring and post-fit evaluation. The current layout can be fit as below. Existing illustrations are from the earlier release.
 
 ```python
 mapper = IteratedMinimumSpanningTreeEmbedder(
     n_msts=64,
     n_epochs=900,
     mst_neighbors=15,
-    gravity_strength=0.2,
-    mean_shift_iterations=3,
     random_state=42,
     device="auto",
 )
