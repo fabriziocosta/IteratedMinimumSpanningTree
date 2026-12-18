@@ -1,0 +1,62 @@
+[
+  {
+    "points": 4096,
+    "epochs": 200,
+    "seed": 0,
+    "trees": 5,
+    "schedule": "automatic",
+    "budget": null,
+    "edges": 20475,
+    "graph_s": 0.5913229156285524,
+    "layout_s": 0.5671493750996888,
+    "refine_s": 2.537335000000894,
+    "recall": 0.24462890625,
+    "refined_recall": 0.4400634765625,
+    "checkpoint": 575
+  },
+  {
+    "points": 4096,
+    "epochs": 200,
+    "seed": 0,
+    "trees": 10,
+    "schedule": "automatic",
+    "budget": null,
+    "edges": 40950,
+    "graph_s": 0.06274950038641691,
+    "layout_s": 0.7246356657706201,
+    "refine_s": 2.4346236246638,
+    "recall": 0.2237060546875,
+    "refined_recall": 0.4240234375,
+    "checkpoint": 475
+  },
+  {
+    "points": 4096,
+    "epochs": 200,
+    "seed": 0,
+    "trees": 100,
+    "schedule": "disabled",
+    "budget": null,
+    "edges": 409500,
+    "graph_s": 1.385187542065978,
+    "layout_s": 1.412320707924664,
+    "refine_s": 2.415103249717504,
+    "recall": 0.17177734375,
+    "refined_recall": 0.400537109375,
+    "checkpoint": 525
+  },
+  {
+    "points": 4096,
+    "epochs": 200,
+    "seed": 0,
+    "trees": 100,
+    "schedule": "automatic",
+    "budget": 5,
+    "edges": 409500,
+    "graph_s": 1.385187542065978,
+    "layout_s": 1.1503645828925073,
+    "refine_s": 2.475671667139977,
+    "recall": 0.1742431640625,
+    "refined_recall": 0.402880859375,
+    "checkpoint": 475
+  }
+]
