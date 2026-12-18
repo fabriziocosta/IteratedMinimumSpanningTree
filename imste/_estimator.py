@@ -149,7 +149,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         rank-one attractive edges alongside the ranked spanning trees. This
         makes local neighborhoods denser and is available for Euclidean FAMST
         fits.
-    gravity_strength : float, default=0.2
+    gravity_strength : float, default=0.0
         Attraction toward density-weighted region cores after IMSTE. Set to zero
         to disable gravity. Gravity requires dense Euclidean features and at
         least two embedding dimensions; it refines the first two. It is skipped
@@ -191,7 +191,7 @@ class IteratedMinimumSpanningTreeEmbedder(
     mean_shift_step_size : float, default=0.5
         Interpolation from each coordinate toward its kernel-weighted mean, in
         the interval [0, 1].
-    mean_shift_iterations : int, default=1
+    mean_shift_iterations : int, default=0
         Mean-shift iterations applied after gravity. Zero disables mean shift.
     mst_inter_component_edges : int, default=5
         FAMST candidate edges retained between each component pair selected by
@@ -252,7 +252,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         include_knn_attraction: bool = False,
         gravity_neighbors: int = 15,
         gravity_resolution: float = 1.0,
-        gravity_strength: float = 0.2,
+        gravity_strength: float = 0.0,
         gravity_min_dist: float = 0.0,
         gravity_core_quantile: float = 0.95,
         gravity_mass_power: float = 0.5,
@@ -262,7 +262,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         mean_shift_neighbors: int = 100,
         mean_shift_bandwidth_factor: float = 5.0,
         mean_shift_step_size: float = 0.5,
-        mean_shift_iterations: int = 1,
+        mean_shift_iterations: int = 0,
         input_preprocessor: object | str | None = None,
         label_strength: float = 0.0,
         target_strength: float = 0.0,

@@ -5,7 +5,8 @@
 Iterated Minimum Spanning Tree Embedding (IMSTE) is a scikit-learn compatible
 dimensionality-reduction library. It builds a weighted graph from ranked
 spanning trees and learns low-dimensional coordinates. The default CPU
-workflow does not require PyTorch.
+workflow does not require PyTorch. Gravity and mean shift are off by default;
+set `gravity_strength` or `mean_shift_iterations` to opt in.
 
 ## Install
 

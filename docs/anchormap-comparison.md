@@ -47,6 +47,9 @@ python -m benchmarks.anchormap_compare /path/to/prepared-store \
 
 The output records the epoch count. This is an IMSTE sensitivity check,
 not a new default-settings leaderboard or a matched compute-budget test.
+IMSTE 0.9.17 disables gravity and mean shift by default. The December 17
+benchmark snapshot predates that change and used gravity 0.2 and one
+mean-shift iteration unless a run explicitly says otherwise.
 
 To compare 30 trees against the 15-tree baseline, keep epochs and inputs fixed:
 

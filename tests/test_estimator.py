@@ -834,3 +834,14 @@ def test_fit_graph_accepts_labels_for_supervised_edge_weights():
     ).fit_graph(graph, y=["a", "a", "b"])
     assert estimator.optimization_edge_weights_.shape == estimator.graph_weights_.shape
     assert np.isclose(estimator.optimization_edge_weights_.sum(), 1.0)
+
+
+def test_gravity_and_mean_shift_are_off_by_default():
+    fitted = IteratedMinimumSpanningTreeEmbedder(
+        device="cpu", n_epochs=0, n_msts=1, random_state=0,
+    ).fit(small_data())
+    assert fitted.get_params()["gravity_strength"] == 0.0
+    assert fitted.get_params()["mean_shift_iterations"] == 0
+    assert fitted.gravity_time_ == 0.0
+    assert fitted.mean_shift_iterations_ == 0
+    np.testing.assert_array_equal(fitted.embedding_, fitted.embedding_before_gravity_)
