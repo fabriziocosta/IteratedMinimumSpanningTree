@@ -250,3 +250,15 @@ projected coordinates. It opens in Plotly with live styling and its own
 neighborhoods. Zoom and refit again at any depth. **Back one level** restores the parent viewport, while
 **Back to global** jumps straight to the original map and zoom. Finished
 viewport refits are saved separately; their source maps are not changed.
+
+
+### Neighbour recall refinement
+
+New 2D maps default to **Refine neighbour recall** in the IMSTE fit controls.
+After fitting, Explorer scores up to 600 refinement steps and keeps the best
+top-10 recall checkpoint (including the unrefined map). It uses input-feature
+neighbours without labels or extra graph edges. Disable it for a faster draft
+or a very large input: finding exact references takes more work on larger
+datasets. The pass reports its progress and supports pause/cancel. It is not
+used to score tuning trials and does not rewrite saved maps. MST count and
+epoch defaults are unchanged.

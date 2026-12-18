@@ -34,6 +34,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
+from .recall_refinement import refine_recall
 from .store import Store
 from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
                           read_files, read_tgz, read_zip, use_folder_labels)
@@ -449,13 +450,16 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             return
 
         estimator_options = dict(settings.get("estimator", {}))
+        refine_neighbors = estimator_options.pop("recall_refinement", False) and not settings.get("tuning")
+        needs_recall = (refine_neighbors and len(items) > 11 and estimator_options.get("n_components", 2) == 2)
+        fit_end = 0.82 if needs_recall else 1.0
         stepwise = estimator_options.get("stepwise_refinement", False)
         fit_pass = 1
         last_stepwise_progress = 0.10
 
         def step_phase(detail: str, fraction: float) -> None:
             nonlocal last_stepwise_progress
-            start, end = (0.10, 0.52) if fit_pass == 1 else (0.52, 0.99)
+            start, end = (0.10, 0.52) if fit_pass == 1 else (0.52, min(fit_end, 0.99))
             dimensions = (estimator_options.get("intermediate_dimensions", 4) if fit_pass == 1
                           else estimator_options.get("n_components", 2))
             stage = f"Pass {fit_pass} of 2 · {dimensions}D · {detail}"
@@ -469,7 +473,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             if stepwise:
                 step_phase("optimizing", 0.2 + 0.8 * done / max(total, 1))
                 return
-            progress = 0.1 + 0.9 * done / max(total, 1)
+            progress = 0.1 + (fit_end - 0.1) * done / max(total, 1)
             _operation_checkpoint(run_id, control, "optimizing", progress)
             store.update_run(run_id, status="running", stage="optimizing", progress=progress)
 
@@ -560,7 +564,23 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 "mst_progress_callback": report_mst,
             })
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
-        _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
+        if needs_recall:
+            def report_recall(stage: str, fraction: float) -> None:
+                progress = min(.99, fit_end + (.99 - fit_end) * fraction)
+                _operation_checkpoint(run_id, control, stage, progress)
+                store.update_run(run_id, status="running", stage=stage, progress=progress)
+
+            refinement = refine_recall(features, coordinates, metric=estimator_options.get("metric", "euclidean"),
+                                       progress=report_recall)
+            if refinement is not None:
+                coordinates = refinement.coordinates
+                settings["recall_refinement_result"] = {
+                    "checkpoint": refinement.checkpoint,
+                    "initial_recall": refinement.initial_recall,
+                    "recall": refinement.recall,
+                }
+                store.update_run_settings(run_id, settings)
+        _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
         store.update_run(
@@ -635,6 +655,7 @@ def estimator_parameters() -> list[dict[str, Any]]:
             "default": _json_value(default),
             "kind": "json" if name == "init_coordinates" else type(default).__name__,
         })
+    output.append({"name": "recall_refinement", "default": True, "kind": "bool"})
     return output
 
 
@@ -1022,8 +1043,13 @@ def _fit_estimator_options(supplied: Any, *, tuning: bool = False) -> dict[str, 
     unknown = set(supplied) - set(defaults)
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
-    options = {**_EXPLORER_FIT_DEFAULTS, **supplied}
+    refine_neighbors = supplied.get("recall_refinement", True)
+    if type(refine_neighbors) is not bool:
+        raise HTTPException(400, "Neighbour recall refinement must be true or false.")
+    options = {**_EXPLORER_FIT_DEFAULTS, **supplied, "recall_refinement": refine_neighbors and not tuning}
     for name, value in supplied.items():
+        if name == "recall_refinement":
+            continue
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):
             options[name] = defaults[name]
@@ -1188,6 +1214,7 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
 
     estimator = dict(base.get("estimator") or {})
     estimator.update(n_components=2, init_coordinates=None)
+    estimator.setdefault("recall_refinement", True)
     estimator["n_msts"] = min(estimator.get("n_msts", 15), max(1, len(rows) // 2))
     if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
         estimator["include_knn_attraction"] = False

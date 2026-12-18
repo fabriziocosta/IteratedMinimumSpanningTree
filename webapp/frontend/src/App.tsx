@@ -37,11 +37,12 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'negative_ratio', 'gravity_strength', 'mean_shift_iterations', 'stepwise_refinement', 'intermediate_dimensions',
+  'n_msts', 'n_epochs', 'negative_ratio', 'gravity_strength', 'mean_shift_iterations', 'recall_refinement', 'stepwise_refinement', 'intermediate_dimensions',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
   stepwise_refinement: 'Stepwise refinement',
+  recall_refinement: 'Refine neighbour recall',
   intermediate_dimensions: 'Intermediate dimensions',
   label_strength: 'classification_target_strength',
   target_strength: 'regression_target_strength',
