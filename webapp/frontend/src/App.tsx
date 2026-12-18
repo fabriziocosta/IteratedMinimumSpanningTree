@@ -37,11 +37,10 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'negative_ratio', 'density_compaction', 'density_compaction_sparse_fraction', 'stepwise_refinement', 'intermediate_dimensions',
+  'n_msts', 'n_epochs', 'negative_ratio', 'density_compaction', 'density_compaction_sparse_fraction',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
-  stepwise_refinement: 'Stepwise refinement',
   density_compaction: 'Compaction strength (blank = off)',
   density_compaction_sparse_fraction: 'Sparse fraction for compaction',
   use_mst_sampling: 'Sample later tree edges',
@@ -49,7 +48,6 @@ const PARAMETER_LABELS: Record<string, string> = {
   mst_later_edge_budget: 'Later-edge budget (first-tree equivalents)',
   mst_sampling_threshold: 'Sample above this tree count',
   sampled_msts_per_epoch: 'Trees per epoch (tree mode only)',
-  intermediate_dimensions: 'Intermediate dimensions',
   label_strength: 'classification_target_strength',
   target_strength: 'regression_target_strength',
 }
@@ -575,7 +573,7 @@ function App() {
   }
 
   const startFit = async () => {
-    if (!dataset || !featuresReady || !preprocess || invalidStepwise) return
+    if (!dataset || !featuresReady || !preprocess) return
     setError(''); setFitting(true)
     const vectorizerOptions = preprocess.settings
     // Submit the same fallback values the two parameter panels display.
@@ -887,25 +885,7 @@ function App() {
     }
   }, [run?.id, run?.status, view, viewBounds])
 
-  const stepwise = estimator.stepwise_refinement === true
-  const finalDimensions = fitMode === 'tune' ? 2 : Number(estimator.n_components ?? 2)
-  const intermediateDimensions = estimator.intermediate_dimensions === undefined ? 4 : estimator.intermediate_dimensions
-  const invalidStepwise = stepwise && (
-    typeof intermediateDimensions !== 'number' || !Number.isInteger(intermediateDimensions)
-    || intermediateDimensions <= finalDimensions
-  )
   const renderEstimatorField = (parameter: Parameter) => {
-    if (parameter.name === 'intermediate_dimensions' && !stepwise) return null
-    if (parameter.name === 'intermediate_dimensions') return (
-      <label className="field" key={parameter.name}>
-        <span>Intermediate dimensions</span>
-        <input type="number" min={finalDimensions + 1} step={1} value={intermediateDimensions == null ? '' : String(intermediateDimensions)}
-          aria-invalid={invalidStepwise} onChange={(event) => {
-            const value = event.target.value === '' ? null : Number(event.target.value)
-            setEstimator((current) => ({ ...current, intermediate_dimensions: value }))
-          }} />
-      </label>
-    )
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
         value={displayedFitValue(estimator, parameter)} kind={parameter.kind}
@@ -1204,9 +1184,6 @@ function App() {
             const parameter = parameters.find((entry) => entry.name === name)
             return parameter ? [renderEstimatorField(parameter)] : []
           })}</div>
-          {stepwise && <small className="vectorizer-note">{invalidStepwise
-            ? `Enter a whole number greater than ${finalDimensions}.`
-            : `Fit in ${intermediateDimensions}D first, then fit in ${finalDimensions}D using those coordinates as features.`}</small>}
         </details>
         <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
           <summary>Advanced Parameters</summary>
@@ -1226,7 +1203,7 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || invalidStepwise || workflowBusy || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
       </> : <div className="workflow-locked">
         <p className="intake-hint workflow-requirement">Select a dataset first.</p>
