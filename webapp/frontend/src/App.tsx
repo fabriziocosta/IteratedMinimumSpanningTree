@@ -918,13 +918,13 @@ function App() {
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
   const pcaInput = String(vectorizer.pca_dimensions ?? 50)
   const invalidPca = (modality === 'image' || modality === 'text' && vectorizer.method === 'tfidf') &&
-    (!pcaInput.trim() || !Number.isInteger(Number(pcaInput)) || Number(pcaInput) < 0 || Number(pcaInput) > 512)
+    (!pcaInput.trim() || !Number.isSafeInteger(Number(pcaInput)) || Number(pcaInput) < 0)
   const pcaField = <label className="field preprocess-pca-field"><span>PCA dimensions</span>
-      <input type="number" min={0} max={512} step={1} value={pcaInput} aria-describedby="preprocess-pca-hint" aria-invalid={invalidPca} onChange={(event) => {
+      <input type="number" min={0} step={1} value={pcaInput} aria-describedby="preprocess-pca-hint" aria-invalid={invalidPca} onChange={(event) => {
         const pca_dimensions = event.target.value
         setVectorizer((current) => ({ ...current, pca_dimensions }))
       }} />
-      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a whole number from 0 to 512.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : 'raw TF-IDF'}. Small datasets may produce fewer dimensions.`}</span>
+      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a non-negative whole number.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : 'raw TF-IDF'}. The number of samples and features determines the actual maximum.`}</span>
     </label>
   const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
   const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'Text documents, ZIP/TGZ, CSV or JSON' : 'Graph JSON'

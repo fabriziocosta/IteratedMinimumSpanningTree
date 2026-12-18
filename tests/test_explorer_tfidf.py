@@ -48,6 +48,15 @@ class TfidfTests(unittest.TestCase):
         self.assertFalse(issparse(reduced))
         self.assertTrue(issparse(raw))
 
+    def test_pca_can_return_more_than_512_text_dimensions(self):
+        dataset = {"modality": "text"}
+        settings = main._validated_vectorizer(
+            dataset, {"method": "tfidf", "pca_dimensions": 1024}
+        )
+        items = [{"text": f"token{i % 513}"} for i in range(514)]
+        features = main._vectorize_dataset(dataset, items, settings, lambda _: None)
+        self.assertEqual(features.shape, (514, 513))
+
     def test_invalid_settings_and_empty_vocabulary(self):
         dataset = {"modality": "text"}
         for settings in (
@@ -56,7 +65,7 @@ class TfidfTests(unittest.TestCase):
             {"method": "tfidf", "max_features": True},
             {"method": "tfidf", "device": "mps"},
             {"method": "tfidf", "pca_dimensions": -1},
-            {"method": "tfidf", "pca_dimensions": 513},
+            {"method": "tfidf", "pca_dimensions": 1.5},
             {"method": "embeddinggemma", "pca_dimensions": 50},
             {"ngram_max": 2},
         ):

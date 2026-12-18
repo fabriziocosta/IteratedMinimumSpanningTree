@@ -103,7 +103,8 @@ again. Files selected but not yet imported need to be chosen again.
    **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Image inputs
    also use centered PCA with up to 50 dimensions by default, for either pixels
    or model features. Set **PCA dimensions** to 0 to keep the original image
-   vectors. Previously saved inputs are unchanged. With raw TF-IDF on large corpora, selecting
+   vectors. Requests are limited only by the available samples and features.
+   Previously saved inputs are unchanged. With raw TF-IDF on large corpora, selecting
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.

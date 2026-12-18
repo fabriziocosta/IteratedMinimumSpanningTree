@@ -4,7 +4,6 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import LinearOperator, svds
 
 DEFAULT_PCA_DIMENSIONS = 50
-MAX_PCA_DIMENSIONS = 512
 
 
 def sparse_pca_scores(features, dimensions: int) -> np.ndarray:
@@ -22,8 +21,8 @@ def sparse_pca_scores(features, dimensions: int) -> np.ndarray:
         return np.zeros((rows, k), dtype=np.float32)
 
     if k == columns:
-        # ARPACK requires k < min(shape). This small all-terms case only
-        # needs a dense term covariance (at most 512 x 512), not dense TF-IDF.
+        # ARPACK requires k < min(shape). When all term components are
+        # requested, use dense term covariance rather than densifying TF-IDF.
         covariance = (matrix.T @ matrix).toarray() - rows * np.outer(mean, mean)
         _, vectors = np.linalg.eigh(covariance)
         vectors = vectors[:, ::-1]

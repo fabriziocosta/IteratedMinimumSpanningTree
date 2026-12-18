@@ -54,10 +54,22 @@ class ImagePcaTests(unittest.TestCase):
                 self.assertEqual(features.shape, (60, 784))
                 self.assertEqual(len({legacy["id"], default["id"], custom["id"], raw["id"]}), 4)
                 self.assertEqual(store.preprocess(legacy["id"])["settings"], opts)
-                for bad in (-1, 513, True, 1.5, "50"):
+                for bad in (-1, True, 1.5, "50"):
                     with self.subTest(bad=bad), self.assertRaises(HTTPException) as error:
                         main.start_preprocess(dataset_id, BackgroundTasks(), {"vectorizer": {**opts, "pca_dimensions": bad}})
                     self.assertEqual(error.exception.status_code, 400)
+
+    def test_pca_can_return_more_than_512_image_dimensions(self):
+        dataset = {"modality": "image"}
+        settings = main._validated_vectorizer(
+            dataset, {"method": "none", "pca_dimensions": 1024}
+        )
+        pixels = np.eye(514, 513, dtype=np.float32)
+        with patch.object(main, "_raw_inputs", return_value=list(range(514))), patch.object(
+            main, "_raw_image_pixels", return_value=pixels
+        ):
+            features = main._vectorize_dataset(dataset, [], settings, lambda _: None)
+        self.assertEqual(features.shape, (514, 513))
 
     def test_image_model_features_are_centered_and_small_input_is_capped(self):
         features = np.array([[1., 1., 3., 5.], [2., 3., 1., 7.], [3., 1., 2., 2.]], dtype=np.float32)

@@ -38,7 +38,7 @@ from .store import Store
 from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
                           read_files, read_tgz, read_zip, use_folder_labels)
 from .server_control import RestartGuard, ServerControl
-from .text_features import DEFAULT_PCA_DIMENSIONS, MAX_PCA_DIMENSIONS, sparse_pca_scores
+from .text_features import DEFAULT_PCA_DIMENSIONS, sparse_pca_scores
 
 
 app = FastAPI(title="IMSTE Explorer", version="0.1.0")
@@ -856,7 +856,6 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
             for key, default, low, high in (
                 ("ngram_max", 2, 1, 2),
                 ("max_features", 60_000, 1, 200_000),
-                ("pca_dimensions", DEFAULT_PCA_DIMENSIONS, 0, MAX_PCA_DIMENSIONS),
             ):
                 option = value.get(key, default)
                 if type(option) is not int or not low <= option <= high:
@@ -865,9 +864,6 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
             allowed = {"method", "model_name", "batch_size", "device", "max_seq_length"}
     elif dataset["modality"] == "image":
         allowed = {"method", "pixel_size", "pixel_color", "model_name", "batch_size", "device", "pca_dimensions"}
-        dimensions = value.get("pca_dimensions", DEFAULT_PCA_DIMENSIONS)
-        if type(dimensions) is not int or not 0 <= dimensions <= MAX_PCA_DIMENSIONS:
-            raise HTTPException(400, f"Image PCA dimensions must be an integer from 0 to {MAX_PCA_DIMENSIONS}.")
         if value.get("method") not in {None, "none", "pixels", "embeddinggemma"}:
             raise HTTPException(400, "Image method must be 'embeddinggemma' or 'none'.")
     else:
@@ -884,6 +880,10 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
     unknown = set(value) - allowed
     if unknown:
         raise HTTPException(400, f"Unknown vectorizer settings: {sorted(unknown)}")
+    if "pca_dimensions" in value:
+        dimensions = value["pca_dimensions"]
+        if type(dimensions) is not int or dimensions < 0:
+            raise HTTPException(400, "PCA dimensions must be a non-negative integer.")
     if dataset["modality"] == "text" and "max_seq_length" in value:
         limit = value["max_seq_length"]
         if isinstance(limit, bool) or not isinstance(limit, int) or not 32 <= limit <= 8192:
