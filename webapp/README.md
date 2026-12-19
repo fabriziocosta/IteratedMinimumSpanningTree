@@ -237,6 +237,14 @@ progress controls. A reload-mode or externally hosted server must be restarted
 through its launcher.
 
 
+**Clear cache**, next to **Restart server**, removes unused cached inputs and
+derived Explorer caches across datasets. By default it keeps saved embeddings
+and the inputs those maps need. To permanently remove the saved embeddings as
+well, select **Also delete all saved embeddings** before confirming. Source
+datasets, model downloads and paused input jobs are kept. Finish or stop running
+jobs before cleanup, and paused fits before deleting saved embeddings.
+
+
 ### Refit a viewport
 
 Zoom or pan the **Global view**, then choose **Refit viewport** to fit IMSTE

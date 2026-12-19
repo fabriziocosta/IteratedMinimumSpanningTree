@@ -12,3 +12,11 @@
 .server-stats dd { margin: 2px 0 0; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .server-card > p { margin: 8px 0; }
 .parameters-sidebar .server-card .secondary-button { display: flex; gap: 7px; width: max-content; max-width: 100%; margin-inline-start: auto; align-items: center; }
+
+.server-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.parameters-sidebar .server-card .server-actions .secondary-button { margin-inline-start: 0; }
+.server-cleanup { min-width: 0; margin: 10px 0 0; padding: 8px; border: 1px solid var(--line, #cad9e9); border-radius: 6px; font-size: 11px; }
+.server-cleanup legend { font-weight: 700; }
+.server-cleanup p { margin: 4px 0 8px; line-height: 1.45; }
+.server-cleanup label { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.server-cleanup [role="note"], .server-cleanup .cleanup-delete { color: #a62335; }

@@ -588,6 +588,24 @@ def restart_server(request: Request, body: dict[str, Any]):
     return server_control.restart(request, body, _server_summary)
 
 
+def _clear_explorer_cache(remove_embeddings):
+    try:
+        result = store.clear_embedding_cache(remove_embeddings=remove_embeddings)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    with _tree_lock:
+        _trees.clear()
+    _cached_graph_preview.cache_clear()
+    _cached_graph_detail.cache_clear()
+    _cached_graphviz_svg.cache_clear()
+    return result
+
+
+@app.post("/api/server/cache")
+def clear_server_cache(request: Request, body: dict[str, Any]):
+    return server_control.cleanup(request, body, _server_summary, _clear_explorer_cache)
+
+
 @app.get("/api/health")
 def health() -> dict[str, str]:
     try:

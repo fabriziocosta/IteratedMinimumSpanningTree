@@ -12,17 +12,24 @@ type ServerStatus = {
   restart_allowed: boolean
   restart_blocker: string | null
   restart_token: string | null
+  cleanup_allowed: boolean
+  cleanup_blocker: string | null
+  cleanup_token: string | null
 }
 
 class HttpError extends Error {}
 
-async function request<T>(action: 'status' | 'restart', options?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/server/${action}`, { ...options, cache: 'no-store', signal: AbortSignal.timeout(3000) })
+async function request<T>(action: 'status' | 'restart' | 'cache', options?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/server/${action}`, { ...options, cache: 'no-store', signal: AbortSignal.timeout(action === 'cache' ? 120000 : 3000) })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     throw new HttpError(typeof data?.detail === 'string' ? data.detail : 'Server controls are unavailable.')
   }
   return response.json()
+}
+
+function counted(value: number, singular: string) {
+  return `${value.toLocaleString()} ${singular}${value === 1 ? '' : 's'}`
 }
 
 function uptime(seconds: number) {
@@ -34,15 +41,22 @@ function uptime(seconds: number) {
   }).filter(Boolean).slice(0, 2).join(' ') || '0s'
 }
 
-export function ServerCard({ icon, restartIcon }: { icon: ReactNode; restartIcon: ReactNode }) {
+type CleanupResult = { embeddings_removed: number; inputs_removed: number; folders_removed: number; folder_failures: number }
+
+export function ServerCard({ icon, restartIcon, onCleanup }: {
+  icon: ReactNode; restartIcon: ReactNode; onCleanup: (removedEmbeddings: boolean) => void
+}) {
   const [open, setOpen] = useState(false)
   const [snapshot, setSnapshot] = useState<ServerStatus | null>(null)
   const [restarting, setRestarting] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+  const [showCleanup, setShowCleanup] = useState(false)
+  const [removeEmbeddings, setRemoveEmbeddings] = useState(false)
   const [message, setMessage] = useState('Checking server…')
   const [result, setResult] = useState('')
 
   useEffect(() => {
-    if (!open || restarting) return
+    if (!open || restarting || cleaning) return
     let live = true
     let timer: ReturnType<typeof setTimeout>
     const refresh = async () => {
@@ -56,10 +70,10 @@ export function ServerCard({ icon, restartIcon }: { icon: ReactNode; restartIcon
     }
     void refresh()
     return () => { live = false; clearTimeout(timer) }
-  }, [open, restarting])
+  }, [open, restarting, cleaning])
 
   async function restart() {
-    if (restarting || !snapshot?.restart_allowed || !snapshot.restart_token) return
+    if (restarting || cleaning || !snapshot?.restart_allowed || !snapshot.restart_token) return
     setRestarting(true)
     setResult('')
     setMessage('Requesting restart…')
@@ -94,6 +108,28 @@ export function ServerCard({ icon, restartIcon }: { icon: ReactNode; restartIcon
     }
   }
 
+  async function cleanup() {
+    if (cleaning || restarting || !snapshot?.cleanup_allowed || !snapshot.cleanup_token) return
+    setCleaning(true)
+    setResult('')
+    setMessage('Clearing Explorer cache…')
+    try {
+      const data = await request<CleanupResult>('cache', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: snapshot.cleanup_token, remove_embeddings: removeEmbeddings }),
+      })
+      onCleanup(removeEmbeddings)
+      setShowCleanup(false)
+      setRemoveEmbeddings(false)
+      setResult(`Removed ${counted(data.inputs_removed, 'cached input')}${removeEmbeddings ? ` and ${counted(data.embeddings_removed, 'saved embedding')}` : ''}. Datasets kept.${data.folder_failures ? ` Could not clear ${counted(data.folder_failures, 'folder')}; try again after checking permissions.` : ''}`)
+    } catch (error) {
+      setSnapshot(null)
+      setResult(error instanceof HttpError ? error.message : 'Could not verify cleanup. Check the counts before trying again.')
+    } finally {
+      setCleaning(false)
+    }
+  }
+
   return <details className="pipeline-step server-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{icon}Server</summary>
     <dl className="server-stats">
@@ -103,9 +139,29 @@ export function ServerCard({ icon, restartIcon }: { icon: ReactNode; restartIcon
       <div><dt>Saved embeddings</dt><dd>{snapshot?.saved_runs.toLocaleString() ?? '—'}</dd></div>
       <div><dt>Datasets</dt><dd>{snapshot?.datasets.toLocaleString() ?? '—'}</dd></div>
     </dl>
-    <p role="status">{restarting ? message : snapshot?.restart_blocker || result || message}</p>
-    <button type="button" className="secondary-button" disabled={restarting || !snapshot?.restart_allowed} onClick={() => void restart()}>
-      {restartIcon}{restarting ? 'Restarting…' : 'Restart server'}
-    </button>
+    <p role="status">{restarting || cleaning ? message : result || snapshot?.restart_blocker || message}</p>
+    <div className="server-actions">
+      <button type="button" className="secondary-button" disabled={restarting || cleaning || !snapshot?.restart_allowed} onClick={() => void restart()}>
+        {restartIcon}{restarting ? 'Restarting…' : 'Restart server'}
+      </button>
+      <button type="button" className="secondary-button" aria-expanded={showCleanup} aria-controls="server-cleanup"
+        disabled={restarting || cleaning || !snapshot?.cleanup_allowed} title={snapshot?.cleanup_blocker ?? undefined}
+        onClick={() => { setShowCleanup(!showCleanup); setRemoveEmbeddings(false) }}>Clear cache</button>
+    </div>
+    {showCleanup && <fieldset id="server-cleanup" disabled={cleaning || restarting} className="server-cleanup">
+      <legend>Clear Explorer cache</legend>
+      <p>Remove cached inputs not needed by saved maps. Source datasets and model downloads are kept.</p>
+      <label><input type="checkbox" checked={removeEmbeddings} onChange={(event) => setRemoveEmbeddings(event.target.checked)} />
+        Also delete all saved embeddings</label>
+      {removeEmbeddings && <p role="note">Permanently deletes all saved maps and completed cached inputs across all datasets. Paused input jobs are kept. This cannot be undone.</p>}
+      {snapshot?.cleanup_blocker && <p>{snapshot.cleanup_blocker}</p>}
+      <div className="server-actions">
+        <button type="button" className="secondary-button" onClick={() => setShowCleanup(false)}>Cancel</button>
+        <button type="button" className={removeEmbeddings ? 'secondary-button cleanup-delete' : 'secondary-button'}
+          disabled={cleaning || !snapshot?.cleanup_allowed} onClick={() => void cleanup()}>
+          {cleaning ? 'Clearing…' : removeEmbeddings ? 'Delete embeddings and cache' : 'Confirm clear cache'}
+        </button>
+      </div>
+    </fieldset>}
   </details>
 }

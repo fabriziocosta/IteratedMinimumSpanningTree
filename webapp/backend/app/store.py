@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import sqlite3
 from threading import Lock
 import uuid
@@ -344,6 +346,77 @@ class Store:
         with self.connect() as db:
             db.execute("DELETE FROM runs WHERE id=?", (run_id,))
         return record
+
+    def clear_embedding_cache(self, *, remove_embeddings: bool) -> dict[str, int]:
+        """Clear local derived artifacts without removing any source datasets."""
+        prep_root = self.runs_dir / "preprocessed"
+        root_abs, prep_abs = map(lambda p: Path(os.path.abspath(p)), (self.runs_dir, prep_root))
+        if self.runs_dir.is_symlink() or prep_root.is_symlink():
+            raise ValueError("Cannot clean embedding folders redirected by symbolic links.")
+
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            runs = db.execute("SELECT id,status,settings,feature_path,coordinate_path FROM runs").fetchall()
+            prep = db.execute("SELECT id,status FROM preprocesses").fetchall()
+            active = {"queued", "running", "stopping"}
+            if any(row["status"] in active for row in (*runs, *prep)):
+                raise ValueError("Stop or finish active jobs before clearing the cache.")
+            if remove_embeddings and any(row["status"] == "paused" for row in runs):
+                raise ValueError("Stop or finish paused fits before deleting saved embeddings.")
+
+            keep_runs = set()
+            keep_prep = {row["id"] for row in prep if row["status"] == "paused"}
+            if not remove_embeddings:
+                for row in runs:
+                    keep_runs.add(row["id"])
+                    prep_id = json.loads(row["settings"]).get("preprocess_id")
+                    if isinstance(prep_id, str):
+                        keep_prep.add(prep_id)
+                    for key in ("feature_path", "coordinate_path"):
+                        if row[key]:
+                            path = Path(os.path.abspath(row[key]))
+                            if path.is_relative_to(prep_abs):
+                                keep_prep.update(path.relative_to(prep_abs).parts[:1])
+                            elif path.is_relative_to(root_abs):
+                                keep_runs.update(path.relative_to(root_abs).parts[:1])
+            doomed_prep = [row["id"] for row in prep if row["id"] not in keep_prep]
+            db.executemany("DELETE FROM preprocesses WHERE id=?", ((i,) for i in doomed_prep))
+            removed_embeddings = sum(row["status"] == "succeeded" for row in runs) if remove_embeddings else 0
+            if remove_embeddings:
+                db.execute("DELETE FROM runs")
+            db.execute("DELETE FROM visual_sizes")
+
+        self._summary_cache.clear()
+        with self._visual_size_lock:
+            self._visual_size_cache.clear()
+
+        failures, folders = 0, 0
+        for root, keep in ((self.runs_dir, keep_runs), (prep_root, keep_prep)):
+            if not root.is_dir():
+                continue
+            try:
+                entries = list(root.iterdir())
+            except OSError:
+                failures += 1
+                continue
+            for path in entries:
+                # Only generated UUID slots, never arbitrary files or linked contents.
+                if path.name in keep or not re.fullmatch(r"[0-9a-f]{32}", path.name):
+                    continue
+                try:
+                    if path.is_symlink():
+                        path.unlink()
+                    elif path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        continue
+                    folders += 1
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    failures += 1
+        return {"embeddings_removed": removed_embeddings, "inputs_removed": len(doomed_prep),
+                "folders_removed": folders, "folder_failures": failures}
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any] | None:
         if not self.dataset(dataset_id):

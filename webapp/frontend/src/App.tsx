@@ -149,6 +149,7 @@ function App() {
   const [runs, setRuns] = useState<Run[]>([])
   const [runId, setRunId] = useState(initialSession.runId)
   const [startMode, setStartMode] = useState<'pipeline' | 'existing'>(initialSession.startMode)
+  const [workspaceRevision, refreshWorkspace] = useState(0)
   const [savedInputs, setSavedInputs] = useState<{ datasetId: string; entries: Preprocess[] } | null>(null)
   const [preprocess, setPreprocess] = useState<Preprocess | null>(null)
   const [pendingPreprocessId, setPendingPreprocessId] = useState(initialSession.preprocessId)
@@ -391,16 +392,20 @@ function App() {
 
   useEffect(() => {
     if (datasetsLoaded && (!datasetId || dataset)) void loadRuns(datasetId)
-  }, [datasetsLoaded, dataset, datasetId, loadRuns])
+  }, [datasetsLoaded, dataset, datasetId, loadRuns, workspaceRevision])
 
   useEffect(() => {
     if (!dataset) return
     let current = true
     api<Preprocess[]>(`/api/datasets/${dataset.id}/preprocesses`)
-      .then((entries) => { if (current) setSavedInputs({ datasetId: dataset.id, entries }) })
+      .then((entries) => {
+        if (!current) return
+        setSavedInputs({ datasetId: dataset.id, entries })
+        if (workspaceRevision > 0) setPreprocess((existing) => existing?.status === 'succeeded' && !entries.some((entry) => entry.id === existing.id) ? null : existing)
+      })
       .catch((e) => { if (current) { setSavedInputs({ datasetId: dataset.id, entries: [] }); setError((e as Error).message) } })
     return () => { current = false }
-  }, [dataset?.id, preprocess?.id, preprocess?.status])
+  }, [dataset?.id, preprocess?.id, preprocess?.status, workspaceRevision])
 
   useEffect(() => {
     setLargestClass(null)
@@ -1273,7 +1278,18 @@ function App() {
             {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
           </div>
         </section>}
-        <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} />
+        <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} onCleanup={(removedEmbeddings) => {
+          configurationRestoreSequence.current += 1
+          setRestoringPipelineConfiguration(false); setPendingPreprocessId('')
+          previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
+          if (removedEmbeddings) {
+            runLoadSequence.current += 1
+            setStartMode('pipeline'); setRuns([]); setRunId(''); setPreprocess(null)
+            setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null); setViewBounds(null)
+            setDetailOpen(false)
+          }
+          refreshWorkspace((revision) => revision + 1)
+        }} />
       </aside>
 
     <section className={`panels explorer-views${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
