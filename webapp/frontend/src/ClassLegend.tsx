@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { paletteColor } from './plotlyAppearance'
 
-export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAll }: {
+export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAll, itemName = "labels" }: {
   categories: string[]
   palette: readonly string[]
   isVisible: (category: string) => boolean
   onToggle: (category: string) => void
   onShowAll?: () => void
+  itemName?: string
 }) {
   const legend = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
@@ -33,14 +34,14 @@ export function ClassLegend({ categories, palette, isVisible, onToggle, onShowAl
   }, [categories])
 
   return <div className="class-legend-container">
-    <div className="class-legend-actions"><button type="button" disabled={!onShowAll} onClick={onShowAll}>Show all labels</button></div>
+    <div className="class-legend-actions"><button type="button" disabled={!onShowAll} onClick={onShowAll}>Show all {itemName}</button></div>
     <div className="class-legend" data-columns={columns}
       style={{ "--legend-columns": columns } as CSSProperties} ref={legend}>
       {categories.map((category, index) => {
         const label = category || '(empty)'
         const visible = isVisible(category)
         return <button type="button" className={`class-legend-item ${visible ? '' : 'is-hidden'}`}
-          key={category} title={`Click to add or remove ${label} from the visible labels.`}
+          key={category} title={`Click to add or remove ${label} from the visible ${itemName}.`}
           aria-pressed={visible} onClick={() => onToggle(category)}>
           <i aria-hidden="true" style={{ backgroundColor: paletteColor(palette, index) }} /><span>{label}</span>
         </button>

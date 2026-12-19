@@ -35,6 +35,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
+from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters, save_run_clusters
 from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
                           read_files, read_tgz, read_zip, use_folder_labels)
 from .server_control import RestartGuard, ServerControl
@@ -547,6 +548,13 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
+        clusters = getattr(estimator, "bridge_clusters_", None)
+        if isinstance(clusters, np.ndarray):
+            if clusters.shape != (len(coordinates),):
+                raise ValueError("Cluster assignments do not match the map rows.")
+            save_run_clusters(coordinates_path, clusters)
+            settings["bridge_cluster_count"] = int(clusters.max()) + 1
+            store.update_run_settings(run_id, settings)
         store.update_run(
             run_id,
             status="succeeded",
@@ -614,7 +622,7 @@ def health() -> dict[str, str]:
         tuning_available = "true"
     except ImportError:
         tuning_available = "false"
-    return {"status": "ok", "imste_version": imste_version, "tuning_available": tuning_available}
+    return {"status": "ok", "imste_version": imste_version, "tuning_available": tuning_available, "cluster_colors_available": "true"}
 
 
 @app.get("/api/graph-layouts")
@@ -1199,15 +1207,22 @@ def _viewport_refit_rows(source, body, xy):
         raise HTTPException(400, "Choose a map viewport with a positive width and height.")
     rows = np.flatnonzero((xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1))
     color_column, hidden = body.get("color_column"), body.get("hidden_categories", [])
-    if not isinstance(hidden, list) or len(hidden) > 100 or any(not isinstance(label, str) for label in hidden):
+    max_hidden = max(100, source.get("settings", {}).get("bridge_cluster_count", 0)) if color_column == CLUSTER_COLUMN else 100
+    if not isinstance(hidden, list) or len(hidden) > max_hidden or any(not isinstance(label, str) for label in hidden):
         raise HTTPException(400, "Invalid legend filter.")
     if hidden:
-        dataset = store.dataset(source["dataset_id"])
-        if not isinstance(color_column, str) or color_column not in dataset["metadata_columns"]:
-            raise HTTPException(400, "Invalid legend column.")
-        items = _run_rows(source, store.summaries(source["dataset_id"]))
         excluded = set(hidden)
-        rows = [index for index in rows if str(items[index]["metadata"].get(color_column, "")) not in excluded]
+        if color_column == CLUSTER_COLUMN:
+            clusters = load_run_clusters(source, len(xy))
+            if clusters is None:
+                raise HTTPException(400, "This map does not have cluster assignments.")
+            rows = [index for index in rows if f"Cluster {int(clusters[index]) + 1}" not in excluded]
+        else:
+            dataset = store.dataset(source["dataset_id"])
+            if not isinstance(color_column, str) or color_column not in dataset["metadata_columns"]:
+                raise HTTPException(400, "Invalid legend column.")
+            items = _run_rows(source, store.summaries(source["dataset_id"]))
+            rows = [index for index in rows if str(items[index]["metadata"].get(color_column, "")) not in excluded]
     if not len(rows):
         raise HTTPException(400, "This viewport has no visible points. Pan or zoom out to include at least one.")
     return {name: bounds[name] for name in names}, [int(index) for index in rows]
@@ -1232,6 +1247,11 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
     estimator = _without_retired_passes(base.get("estimator") or {})
     estimator.update(n_components=2, init_coordinates=None)
     estimator["n_msts"] = min(estimator.get("n_msts", _EXPLORER_FIT_DEFAULTS["n_msts"]), max(1, len(rows) // 2))
+    if estimator.get("use_n_clusters") is not None and len(rows) < max(
+        estimator["use_n_clusters"], 4 * estimator["n_msts"] + 2,
+    ):
+        # A small viewport cannot preserve the parent map's bridge budget.
+        estimator["use_n_clusters"] = None
     if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
         estimator["include_knn_attraction"] = False
     local = store.create_run(source["dataset_id"], {
@@ -1389,13 +1409,14 @@ def view_points(
     indexes = np.flatnonzero(mask)
     result: dict[str, Any] = {"visible_count": int(len(indexes)), "bounds": bounds}
     if len(indexes) <= limit:
+        clusters = load_run_clusters(run, len(xy))
         sizes = store.visual_sizes(dataset["id"], dataset["modality"])
         if sizes:
             sizes = _run_rows(run, sizes)
         result["points"] = [
             {"id": items[index]["id"], "x": float(xy[index, 0]), "y": float(xy[index, 1]),
              "metadata": items[index].get("metadata", {}),
-             **_map_size_fields(items[index], sizes, index)}
+             **_map_size_fields(items[index], sizes, index), **cluster_field(clusters, index)}
             for index in indexes
         ]
     return result
@@ -1431,6 +1452,7 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
         raise HTTPException(404, "Item not found.")
     coords = _coordinates(run)
     xy = _xy(coords)
+    clusters = load_run_clusters(run, len(xy))
     index = index_by_id[item_id]
     distances, indexes = _tree(run_id, coords).query(xy[index], k=min(count + 1, len(items)))
     sizes = store.visual_sizes(dataset["id"], dataset["modality"])
@@ -1445,9 +1467,11 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
             "x": float(xy[int(neighbor_index), 0]), "y": float(xy[int(neighbor_index), 1]),
             "distance": float(distance), "metadata": items[int(neighbor_index)].get("metadata", {}),
             **_map_size_fields(items[int(neighbor_index)], sizes, int(neighbor_index)),
+            **cluster_field(clusters, int(neighbor_index)),
         })
     center = {"id": item_id, "x": float(xy[index, 0]), "y": float(xy[index, 1])}
     center.update(_map_size_fields(items[index], sizes, index))
+    center.update(cluster_field(clusters, index))
     return {"center": center, "neighbors": result}
 
 

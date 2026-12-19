@@ -278,3 +278,7 @@ By default it considers the least dense 99% of rows, estimating density from
 the 10th feature-space neighbour. Each eligible point jumps once, all the way
 to the original position of its densest strictly denser direct tree neighbour.
 Saved maps are not modified. See [Layout controls](../docs/layout-controls.md).
+
+In the map's **Display** controls, choose **Color: cluster** to see the groups
+assigned when Cluster bridges was used. This is independent of the dataset's
+class labels. The cluster legend can hide groups, including for viewport refits.

@@ -16,15 +16,15 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
-type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; distance?: number; word_count?: number; item_size?: number }
+type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
 type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
-type NeighborResponse = { center: { id: string; x: number; y: number; word_count?: number; item_size?: number }; neighbors: Point[] }
+type NeighborResponse = { center: { id: string; x: number; y: number; cluster?: number; word_count?: number; item_size?: number }; neighbors: Point[] }
 
 const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(url, init)
@@ -34,6 +34,14 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
     throw new Error(message)
   }
   return response.json() as Promise<T>
+}
+
+const CLUSTER_COLUMN = '@imste/cluster'
+function clusterLabel(cluster?: number) {
+  return cluster === undefined ? '' : `Cluster ${cluster}`
+}
+function pointCategory(point: Point, colorColumn: string) {
+  return colorColumn === CLUSTER_COLUMN ? clusterLabel(point.cluster) : String(point.metadata?.[colorColumn] ?? '')
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
@@ -163,8 +171,17 @@ function App() {
   const [vectorizer, setVectorizer] = useState<Record<string, unknown>>(initialSession.vectorizer)
   const [targetColumn, setTargetColumn] = useState(initialSession.targetColumn)
   const [showTargetLabels, setShowTargetLabels] = useState(initialSession.showTargetLabels)
-  const [colorColumn, setColorColumn] = useState(initialSession.colorColumn)
-  const [categoryValues, setCategoryValues] = useState<string[]>([])
+  const [savedColorColumn, setColorColumn] = useState(initialSession.colorColumn)
+  const [clusterColorsAvailable, setClusterColorsAvailable] = useState(false)
+  const clusterCount = clusterColorsAvailable && run?.status === 'succeeded' ? run.settings.bridge_cluster_count ?? 0 : 0
+  const colorColumn = savedColorColumn === CLUSTER_COLUMN && !clusterCount ? '' : savedColorColumn
+  const coloringClusters = colorColumn === CLUSTER_COLUMN
+  const [metadataCategories, setCategoryValues] = useState<string[]>([])
+  const categoryValues = useMemo(() => coloringClusters
+    ? Array.from({ length: clusterCount }, (_, i) => clusterLabel(i + 1))
+    : metadataCategories, [coloringClusters, clusterCount, metadataCategories])
+  const groupedColors = !!colorColumn && categoryValues.length > 0
+    && (coloringClusters || categoryValues.length <= CLASS_PALETTE.length)
   const columns = dataset?.metadata_columns ?? []
   const neighborhoodLabelColumn = [colorColumn, targetColumn, conventionalLabelColumn(columns)].find((column) => column && columns.includes(column)) ?? ''
   const neighborhoodLabelKey = JSON.stringify([dataset?.id, neighborhoodLabelColumn])
@@ -184,7 +201,12 @@ function App() {
   const nestedRefit = !!localRefit && globalRefitSource !== localRefit.source_run_id
   const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
-  const mapPalette = PALETTES[plotAppearance.palette].colors
+  const mapPalette = useMemo(() => {
+    const colors = PALETTES[plotAppearance.palette].colors
+    if (!coloringClusters || clusterCount <= colors.length) return colors
+    return [...colors, ...Array.from({ length: clusterCount - colors.length }, (_, i) =>
+      `hsl(${(i * 137.508 + 21) % 360} 55% ${42 + 12 * (i % 2)}%)`)]
+  }, [plotAppearance.palette, coloringClusters, clusterCount])
   useEffect(() => { saveAppearance(plotAppearance) }, [plotAppearance])
   const [modality, setModality] = useState<'text' | 'image' | 'graph'>(initialSession.modality)
   const [textColumn, setTextColumn] = useState(initialSession.textColumn)
@@ -279,9 +301,9 @@ function App() {
       return
     }
     setModality(dataset.modality)
-    if (colorColumn && !dataset.metadata_columns.includes(colorColumn)) setColorColumn('')
+    if (savedColorColumn && savedColorColumn !== CLUSTER_COLUMN && !dataset.metadata_columns.includes(savedColorColumn)) setColorColumn('')
     if (targetColumn && !dataset.metadata_columns.includes(targetColumn)) setTargetColumn('')
-  }, [datasetsLoaded, dataset, datasetId, colorColumn, targetColumn])
+  }, [datasetsLoaded, dataset, datasetId, savedColorColumn, targetColumn])
 
   useEffect(() => {
     // Wait for the database to validate a reopened dataset before replacing storage.
@@ -289,11 +311,11 @@ function App() {
     saveExplorerSession({
       datasetId, runId, startMode, modality,
       preprocessId: preprocess?.dataset_id === datasetId ? preprocess?.id || '' : datasetId === initialSession.datasetId ? pendingPreprocessId : '',
-      estimator, vectorizer, targetColumn, colorColumn, hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats,
+      estimator, vectorizer, targetColumn, colorColumn: savedColorColumn, hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats,
       textColumn, idColumn, fitMode, tuningTask, tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight,
       selectedId, selectedPoint, imageNaturalSize, graphLayout, gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen,
     })
-  }, [datasetsLoaded, dataset, datasetId, runId, startMode, modality, preprocess, estimator, vectorizer, targetColumn, colorColumn,
+  }, [datasetsLoaded, dataset, datasetId, runId, startMode, modality, preprocess, estimator, vectorizer, targetColumn, savedColorColumn,
     hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
     tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight, selectedId, selectedPoint, imageNaturalSize, graphLayout,
     gridSize, neighborTextFontSize, gridShape, viewBounds, detailOpen, initialSession.datasetId, pendingPreprocessId])
@@ -320,7 +342,7 @@ function App() {
 
   useEffect(() => {
     void loadDatasets()
-    api<{ imste_version: string; tuning_available?: string }>('/api/health').then((result) => { setImsteVersion(result.imste_version); setTuningAvailable(result.tuning_available === 'true') }).catch(() => {})
+    api<{ imste_version: string; tuning_available?: string; cluster_colors_available?: string }>('/api/health').then((result) => { setImsteVersion(result.imste_version); setTuningAvailable(result.tuning_available === 'true'); setClusterColorsAvailable(result.cluster_colors_available === 'true') }).catch(() => {})
     api<Parameter[]>('/api/estimator-parameters').then((items) => {
       setParameters(items)
       setEstimator((current) => ({ ...Object.fromEntries(items.map((item) => [item.name, item.default])), ...current }))
@@ -411,7 +433,7 @@ function App() {
 
   useEffect(() => {
     setLargestClass(null)
-    if (!dataset || !colorColumn) { setCategoryValues([]); return }
+    if (!dataset || !colorColumn || colorColumn === CLUSTER_COLUMN) { setCategoryValues([]); return }
     let live = true
     api<{ categories: string[]; largest_class: string | null }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(colorColumn)}`)
       .then((result) => { if (live) { setCategoryValues(result.categories); setLargestClass(result.largest_class ?? null) } })
@@ -439,10 +461,10 @@ function App() {
   }, [dataset?.id, colorColumn])
 
   useEffect(() => {
-    const key = JSON.stringify([datasetId, colorColumn])
+    const key = JSON.stringify([datasetId, colorColumn, coloringClusters ? run?.id : null])
     if (previousCategoryKey.current !== key) { setHiddenCategories([]); setSelectedCategories(null) }
     previousCategoryKey.current = key
-  }, [datasetId, colorColumn])
+  }, [datasetId, colorColumn, coloringClusters, run?.id])
 
   const isCategoryVisible = (category: string) => selectedCategories === null
     ? !hiddenCategories.includes(category) : selectedCategories.includes(category)
@@ -571,7 +593,7 @@ function App() {
     const x = axes?.xaxis?.range, y = axes?.yaxis?.range
     if (!x || !y || x.length !== 2 || y.length !== 2 || [...x, ...y].some((n) => !Number.isFinite(n))) return
     const bounds = { xmin: Math.min(...x), xmax: Math.max(...x), ymin: Math.min(...y), ymax: Math.max(...y) }
-    const hidden = colorColumn && categoryValues.length <= CLASS_PALETTE.length
+    const hidden = groupedColors
       ? categoryValues.filter((category) => !isCategoryVisible(category)) : []
     setError(''); setRefitStarting(true)
     try {
@@ -719,18 +741,18 @@ function App() {
 
   const plotGroups = useMemo(() => {
     const points = view?.points || []
-    const grouped = !!colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length
+    const grouped = groupedColors
     const categories = grouped ? categoryValues : ['']
     const positions = new Map(categories.map((name, index) => [name, index]))
     const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[], sizes: [] as (number | undefined)[] }))
     for (const point of points) {
-      const index = grouped ? positions.get(String(point.metadata?.[colorColumn] ?? '')) : 0
+      const index = grouped ? positions.get(pointCategory(point, colorColumn)) : 0
       if (index === undefined) continue
       const group = groups[index]
       group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id); group.sizes.push(point.word_count ?? point.item_size)
     }
     return { groups, grouped, count: points.length }
-  }, [view, colorColumn, categoryValues])
+  }, [view, colorColumn, categoryValues, groupedColors])
 
   const gridCells = useMemo<Cell[]>(() => {
     const half = Math.floor(gridSize / 2)
@@ -780,7 +802,7 @@ function App() {
       type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
       marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line, color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' },
       visible: !grouped || isCategoryVisible(group.name),
-      hovertemplate: grouped ? `${colorColumn}: ${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
+      hovertemplate: grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
     // Move the largest class behind the others without changing its palette slot.
@@ -788,7 +810,7 @@ function App() {
     if (backgroundIndex > 0) traces.unshift(...traces.splice(backgroundIndex, 1))
     // Draw the exact tile set above the map without replacing its point colors.
     const outlined = grouped
-      ? visibleNeighborhood.filter((point) => isCategoryVisible(String(point.metadata?.[colorColumn] ?? '')))
+      ? visibleNeighborhood.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
       : visibleNeighborhood
     if (outlined.length) traces.push({
       type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
@@ -800,7 +822,8 @@ function App() {
     const selectionFiltered = selectedCategories !== null || hiddenCategories.length > 0
     // Do not leave a highlight from a hidden label on an otherwise filtered map.
     const selectedCategory = grouped && selectionFiltered && neighborCenter?.id === selectedId
-      ? String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
+      ? coloringClusters ? clusterLabel(neighborCenter.cluster)
+        : String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
       : null
     if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
@@ -808,7 +831,7 @@ function App() {
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, detail, view?.points, colorColumn, hiddenCategories, selectedCategories,
+  }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl'
@@ -1271,7 +1294,7 @@ function App() {
             {graphLayout === 'force' && <ForceLayoutSettings options={forceOptions} onChange={setForceOptions} icon={<StudioIcon name="settings" />} />}
           </div>}
           <h3>Global view</h3>
-          <div className="global-controls">{dataset?.metadata_columns.length ? <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select> : null}</div>
+          <div className="global-controls">{(columns.length > 0 || clusterCount > 0) && <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{clusterCount > 0 && <option value={CLUSTER_COLUMN}>Color: cluster</option>}{columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select>}</div>
           <section className="plot-appearance" aria-label="Map appearance">
             <MapAppearanceSlider label="Dot size" min={50} max={300} step={5} unit="%" value={plotAppearance.dotSize}
               valueText={`${plotAppearance.dotSize}%`} onChange={(dotSize) => setPlotAppearance((current) => ({ ...current, dotSize }))} />
@@ -1355,9 +1378,9 @@ function App() {
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
         </div>
-        <div className="panel-footer global-legend-footer" aria-label="Class color legend">
-          {colorColumn && categoryValues.length > 0 && categoryValues.length <= CLASS_PALETTE.length &&
-            <ClassLegend categories={categoryValues} palette={mapPalette} isVisible={isCategoryVisible}
+        <div className="panel-footer global-legend-footer" aria-label={coloringClusters ? "Cluster color legend" : "Class color legend"}>
+          {groupedColors &&
+            <ClassLegend categories={categoryValues} palette={mapPalette} isVisible={isCategoryVisible} itemName={coloringClusters ? "clusters" : "labels"}
               onToggle={toggleCategory} onShowAll={selectedCategories !== null || hiddenCategories.length ? showAllCategories : undefined} />}
         </div>
       </article>
