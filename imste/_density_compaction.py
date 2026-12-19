@@ -1,4 +1,4 @@
-"""Optional post-fit pull toward denser direct spanning-tree neighbours."""
+"""Optional post-fit jump toward denser direct spanning-tree neighbours."""
 from __future__ import annotations
 
 import numpy as np
@@ -6,16 +6,21 @@ from scipy.sparse import issparse
 from sklearn.neighbors import NearestNeighbors
 
 
-def candidate_count(n_rows: int, sparse_fraction: float) -> int:
-    return int(n_rows * sparse_fraction) if n_rows > 10 else 0
+def candidate_count(n_rows: int, sparse_fraction: float, k: int) -> int:
+    return int(n_rows * sparse_fraction) if n_rows > k else 0
 
 
-def feature_radius(X, metric: str, seed: int | None) -> np.ndarray:
-    """Distance to the tenth neighbour; a larger radius means lower density."""
-    k = 10
-    if X.shape[0] <= 5000 or issparse(X) or metric != "euclidean":
-        index = NearestNeighbors(n_neighbors=k, algorithm="brute", metric=metric, n_jobs=1)
-        return index.fit(X).kneighbors()[0][:, -1]
+def feature_radius(X, metric: str, seed: int | None, k: int) -> np.ndarray:
+    """Distance to the kth neighbour; a larger radius means lower density."""
+    if X.shape[0] <= 5000 or k > 128 or issparse(X) or metric != "euclidean":
+        index = NearestNeighbors(n_neighbors=k + 1, algorithm="brute", metric=metric, n_jobs=1).fit(X)
+        # Query explicitly in bounded batches; the extra slot accounts for self.
+        batch_size = min(1024, max(1, 1_000_000 // (k + 1)))
+        radius = np.empty(X.shape[0], dtype=np.float64)
+        for lo in range(0, len(radius), batch_size):
+            sl = slice(lo, lo + batch_size)
+            radius[sl] = index.kneighbors(X[sl])[0][:, -1]
+        return radius
 
     from rinnd import RINND
 
@@ -37,13 +42,13 @@ def feature_radius(X, metric: str, seed: int | None) -> np.ndarray:
     return radius
 
 
-def compact_layout(X, xy, edges, strength, sparse_fraction, *, metric, random_state):
+def compact_layout(X, xy, edges, sparse_fraction, *, k, metric, random_state):
     """Move selected rows simultaneously using original-space density."""
-    n_candidates = candidate_count(len(xy), sparse_fraction)
-    if strength is None or not n_candidates or not len(edges):
+    n_candidates = candidate_count(len(xy), sparse_fraction, k)
+    if not n_candidates or not len(edges):
         return xy, 0, 0
 
-    radius = feature_radius(X, metric, random_state)
+    radius = feature_radius(X, metric, random_state, k)
     sparse = np.zeros(len(xy), dtype=bool)
     sparse[np.argsort(-radius, kind="stable")[:n_candidates]] = True
     edges = np.asarray(edges, dtype=np.intp)
@@ -58,6 +63,6 @@ def compact_layout(X, xy, edges, strength, sparse_fraction, *, metric, random_st
     first = np.r_[True, src[1:] != src[:-1]]
     src, dst = src[first], dst[first]
     out = xy.copy()
-    out[src] += strength * (xy[dst] - xy[src])
+    out[src] = xy[dst]
     moved = np.count_nonzero(np.any(out[src] != xy[src], axis=1))
     return out, n_candidates, int(moved)

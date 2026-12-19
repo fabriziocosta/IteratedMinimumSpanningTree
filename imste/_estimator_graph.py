@@ -38,7 +38,7 @@ class _EstimatorGraphMethods:
         ``None`` and NaN entries are treated as unknown in either mode.
         ``init_features`` optionally supplies the sample-by-feature matrix used
         for standardized PCA initialization and optional density compaction.
-        Compaction requires features. ``init_coordinates`` can instead
+        Without features, the default skips compaction. ``init_coordinates`` can instead
         supply a complete initial embedding with one row per graph node and one
         column per output dimension; it takes precedence over PCA and the
         estimator's ``init_coordinates`` parameter. All rows must follow the
@@ -76,9 +76,6 @@ class _EstimatorGraphMethods:
                 raise ValueError(
                     "init_features must have one row per distance_graph node."
                 )
-        if (self.density_compaction is not None and self.density_compaction_sparse_fraction
-                and initialization_features is None):
-            raise ValueError("Density compaction for fit_graph() requires init_features.")
         graph_initial_coordinates = (
             self.init_coordinates if init_coordinates is None else init_coordinates
         )
@@ -158,7 +155,7 @@ class _EstimatorGraphMethods:
         )
         if X_checked.shape[0] != distance_graph.shape[0]:
             raise ValueError("X must have one row per distance_graph node.")
-        feature_estimator = clone(self).set_params(density_compaction=None)
+        feature_estimator = clone(self).set_params(density_compaction=False)
         initialization = feature_estimator.fit_transform(X_checked, y=y)
         self.fit_graph(
             distance_graph, y=y, init_coordinates=initialization, init_features=X_checked

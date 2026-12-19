@@ -10,19 +10,25 @@ from webapp.backend.app import main
 
 
 class SavedInputsTests(unittest.TestCase):
-    def test_explorer_defaults_are_distinct_from_library_defaults(self):
+    def test_explorer_shares_layout_defaults_and_keeps_its_negative_ratio(self):
         defaults = {p["name"]: p["default"] for p in main.estimator_parameters()}
-        expected = {"n_msts": 3, "negative_ratio": 2, "n_epochs": 50}
-        self.assertEqual({k: defaults[k] for k in expected}, expected)
-        signature = main._estimator_signature
-        self.assertEqual([signature.parameters[k].default for k in expected], [15, 5, 200])
+        expected = {"n_msts": 2, "n_epochs": 999, "label_strength": 0.0,
+                    "density_compaction": True, "density_compaction_sparse_fraction": 0.99,
+                    "density_compaction_neighbors": 10}
+        options = main._fit_estimator_options({})
+        for key, value in expected.items():
+            self.assertEqual(defaults[key], value)
+            self.assertEqual(options[key], value)
+            self.assertEqual(main._estimator_signature.parameters[key].default, value)
+        self.assertEqual(options["negative_ratio"], 2)
+        self.assertEqual(main._estimator_signature.parameters["negative_ratio"].default, 5)
 
     def test_blank_numeric_fit_controls_use_displayed_defaults(self):
         options = main._fit_estimator_options({
             "n_epochs": None, "negative_ratio": 1,
             "gravity_strength": 0, "mean_shift_iterations": 0, "random_state": None,
         })
-        self.assertEqual(options["n_epochs"], 50)
+        self.assertEqual(options["n_epochs"], 999)
         self.assertEqual(options["negative_ratio"], 1)
         self.assertNotIn("gravity_strength", options)
         self.assertNotIn("mean_shift_iterations", options)

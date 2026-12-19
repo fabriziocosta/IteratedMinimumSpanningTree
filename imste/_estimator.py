@@ -57,7 +57,7 @@ class IteratedMinimumSpanningTreeEmbedder(
 
     Parameters
     ----------
-    n_msts : int, default=15
+    n_msts : int, default=2
         Number of spanning-tree iterations to construct. Bottleneck edges may
         be reused, with their rank incremented each time.
     n_components : int, default=2
@@ -93,18 +93,20 @@ class IteratedMinimumSpanningTreeEmbedder(
     mst_sampling_mode : {"edges", "trees"}, default="edges"
         Sample individual later-tree edges by default; "trees" uses the
         previous whole-tree sampler. The first tree remains active in either mode.
-    density_compaction : float or None, default=None
-        Optional 2D move fraction in (0, 1]. None skips density estimation
-        and leaves the optimized map unchanged.
-    density_compaction_sparse_fraction : float, default=0.25
+    density_compaction : bool, default=True
+        Enable one full jump to the densest strictly denser direct tree neighbour.
+        Skipped for non-2D layouts or graph fits without features.
+    density_compaction_sparse_fraction : float, default=0.99
         Fraction of least-dense input rows considered for compaction, in [0, 1].
-        A row only moves toward a denser direct spanning-tree neighbour.
+    density_compaction_neighbors : int, default=10
+        Neighbour count k for density estimation in feature space. If there are
+        not k other rows, compaction is skipped.
     mst_later_edge_budget : float, default=1.0
         Later-edge budget per epoch as a multiple of the first tree's edge count.
     sampled_msts_per_epoch : int, default=5
         In "trees" mode, maximum rank groups used per epoch. Includes the first rank,
         which is always active; later ranks are drawn with inverse-rank preference.
-    n_epochs : int, default=200
+    n_epochs : int, default=999
         Number of optimization epochs.
     batch_size : int, default=131072
         Maximum active edges per GPU update batch. Ignored by the CPU optimizer.
@@ -188,9 +190,9 @@ class IteratedMinimumSpanningTreeEmbedder(
 
     def __init__(
         self,
-        n_msts: int = 15,
+        n_msts: int = 2,
         n_components: int = 2,
-        n_epochs: int = 200,
+        n_epochs: int = 999,
         batch_size: int = 131072,
         learning_rate: float = 0.05,
         negative_ratio: int = 5,
@@ -227,8 +229,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         sampled_msts_per_epoch: int = 5,
         mst_sampling_mode: str = "edges",
         mst_later_edge_budget: float = 1.0,
-        density_compaction: float | None = None,
-        density_compaction_sparse_fraction: float = .25,
+        density_compaction: bool = True,
+        density_compaction_sparse_fraction: float = 0.99,
+        density_compaction_neighbors: int = 10,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
@@ -240,6 +243,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.mst_later_edge_budget = mst_later_edge_budget
         self.density_compaction = density_compaction
         self.density_compaction_sparse_fraction = density_compaction_sparse_fraction
+        self.density_compaction_neighbors = density_compaction_neighbors
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.negative_ratio = negative_ratio
@@ -294,16 +298,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         if sparse_fraction > 1:
             raise ValueError("density_compaction_sparse_fraction must be in [0, 1].")
-        if self.density_compaction is not None:
-            if isinstance(self.density_compaction, (bool, np.bool_)):
-                raise ValueError("density_compaction must be None or a number in (0, 1].")
-            strength = _finite_nonnegative(
-                "density_compaction", self.density_compaction, strictly_positive=True
-            )
-            if strength > 1:
-                raise ValueError("density_compaction must be None or a number in (0, 1].")
-            if n_components != 2:
-                raise ValueError("Density compaction requires n_components=2.")
+        if not isinstance(self.density_compaction, (bool, np.bool_)):
+            raise ValueError("density_compaction must be True or False.")
+        _positive_integer("density_compaction_neighbors", self.density_compaction_neighbors)
         n_epochs = _positive_integer("n_epochs", self.n_epochs, allow_zero=True)
         batch_size = _positive_integer("batch_size", self.batch_size)
         negative_ratio = _positive_integer(
@@ -840,7 +837,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.density_compaction_time_ = 0.0
         self.density_compaction_candidates_ = 0
         self.density_compaction_moved_ = 0
-        if self.density_compaction is None or not self.density_compaction_sparse_fraction:
+        if not self.density_compaction or not self.density_compaction_sparse_fraction:
+            return
+        if features is None or self.n_components != 2:
             return
         from ._density_compaction import compact_layout
 
@@ -848,8 +847,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         if self._active_mst_progress_callback is not None:
             self._active_mst_progress_callback(0, 1, "Density compaction")
         self.embedding_, self.density_compaction_candidates_, self.density_compaction_moved_ = compact_layout(
-            features, self.embedding_, edges, float(self.density_compaction),
-            float(self.density_compaction_sparse_fraction), metric=self.metric,
+            features, self.embedding_, edges, float(self.density_compaction_sparse_fraction),
+            k=int(self.density_compaction_neighbors), metric=self.metric,
             random_state=self.random_state,
         )
         self.density_compaction_time_ = time.perf_counter() - started

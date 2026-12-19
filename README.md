@@ -57,9 +57,12 @@ edge and budgets one first-tree equivalent of later edges per epoch by
 default. The later batches favour early ranks. Use `mst_later_edge_budget`
 to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
-By default, fitting ends when the MST layout is complete. To try density
-compaction, set `density_compaction=0.90` and
-`density_compaction_sparse_fraction=0.25`. Use `None` to skip it entirely.
+
+New Python and Explorer fits use two trees, 999 epochs and zero label strength.
+For 2D layouts with reference features, density compaction considers the
+least-dense 99% of rows and moves eligible points directly onto their densest
+strictly denser tree neighbor. Density uses 10 feature-space neighbors by
+default. Set `density_compaction=False` to skip it.
 See [Layout controls](docs/layout-controls.md) for the algorithm and Explorer
 settings. Older saved maps are unchanged.
 

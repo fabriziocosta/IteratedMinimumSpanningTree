@@ -254,7 +254,7 @@ weights used by optimization.
 
 | Parameter | Default | Role |
 | --- | ---: | --- |
-| `n_msts` | 15 | Number of spanning-tree iterations; bottleneck edges can be reused with increased rank |
+| `n_msts` | 2 | Number of spanning-tree iterations; bottleneck edges can be reused with increased rank |
 | `label_strength` | 0.0 | Exponential same-class and different-class attraction reweighting; pass `y` to `fit` when positive |
 | `target_strength` | 0.0 | Continuous-target similarity reweighting on graph edges; pass numeric `y` when positive |
 | `target_bandwidth` | 1.0 | Gaussian target-similarity bandwidth in robust target-scale units |
@@ -267,7 +267,10 @@ weights used by optimization.
 | `logistic_margin` | 1.0 | Squared-distance margin for logistic repulsion |
 | `logistic_temperature` | 0.5 | Softness of the logistic repulsion; must be positive |
 | `n_components` | 2 | Number of output dimensions |
-| `n_epochs` | 200 | Number of rank-scheduled optimization epochs |
+| `density_compaction` | True | One full jump to the densest strictly denser direct tree neighbor in 2D |
+| `density_compaction_neighbors` | 10 | Feature-space neighbor rank used to estimate density |
+| `density_compaction_sparse_fraction` | 0.99 | Fraction of rows considered, starting with the least dense in feature space |
+| `n_epochs` | 999 | Number of rank-scheduled optimization epochs |
 | `batch_size` | 131072 | Maximum active edges per GPU batch; ignored by CPU optimizer |
 | `learning_rate` | 0.05 | Base SGD learning rate, sample-scaled and linearly decayed |
 | `negative_ratio` | 5 | Negative samples per endpoint of each positive edge |

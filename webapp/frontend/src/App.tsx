@@ -37,11 +37,12 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'negative_ratio', 'density_compaction', 'density_compaction_sparse_fraction',
+  'n_msts', 'n_epochs', 'negative_ratio', 'density_compaction', 'density_compaction_sparse_fraction', 'density_compaction_neighbors',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
-  density_compaction: 'Compaction strength (blank = off)',
+  density_compaction: 'Density compaction',
+  density_compaction_neighbors: 'Density neighbours (k)',
   density_compaction_sparse_fraction: 'Sparse fraction for compaction',
   use_mst_sampling: 'Sample later tree edges',
   mst_sampling_mode: 'Sampling unit (edges or trees)',
@@ -53,8 +54,12 @@ const PARAMETER_LABELS: Record<string, string> = {
 }
 
 function displayedFitValue(values: Record<string, unknown>, parameter: Parameter) {
-  // An unspecified random seed is valid and must stay null on a refit.
-  if (parameter.name === 'random_state' && values[parameter.name] === null) return null
+  const value = values[parameter.name]
+  if (parameter.name === 'density_compaction') {
+    if (value === null) return false
+    if (typeof value === 'number') return value > 0
+  }
+  if (parameter.name === 'random_state' && value === null) return null
   return values[parameter.name] ?? parameter.default
 }
 
@@ -886,7 +891,8 @@ function App() {
   }, [run?.id, run?.status, view, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => {
-    if (parameter.name === 'density_compaction_sparse_fraction' && estimator.density_compaction == null) return null
+    if ((parameter.name === 'density_compaction_sparse_fraction' || parameter.name === 'density_compaction_neighbors') &&
+        (estimator.density_compaction === false || estimator.density_compaction === null)) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
         value={displayedFitValue(estimator, parameter)} kind={parameter.kind}

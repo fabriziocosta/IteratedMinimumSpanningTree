@@ -109,10 +109,11 @@ again. Files selected but not yet imported need to be chosen again.
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
    The **Parameters** panel contains MSTs, epochs, negative ratio, and optional
-   density compaction. The sparse fraction appears when a strength is set.
+   density compaction. The sparse fraction and density neighbours appear when enabled.
    **Advanced Parameters** contains all settings. The panels open independently
    and edits in either update both.
-   New Explorer fits default to 3 MSTs, a negative ratio of 2 and 50 epochs.
+   New Explorer fits use 2 MSTs, 999 epochs, zero label strength and a negative
+   ratio of 2. Compaction is on by default for 2D fits with features.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and parameters for a new fit.
 
@@ -259,9 +260,8 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Optional density compaction
 
-In **IMSTE parameters**, leave **Compaction strength** blank (None) to skip
-the pass, including density estimation. A strength of `0.9` moves eligible
-points 90% of the way toward their targets. **Sparse fraction for compaction**
-appears once a strength is set. It defaults to `0.25` and considers the least-dense quarter in input feature
-space. Each point can move only to a denser direct spanning-tree neighbour.
+In **IMSTE parameters**, turn off **Density compaction** to skip the pass.
+By default it considers the least dense 99% of rows, estimating density from
+the 10th feature-space neighbour. Each eligible point jumps once, all the way
+to the original position of its densest strictly denser direct tree neighbour.
 Saved maps are not modified. See [Layout controls](../docs/layout-controls.md).

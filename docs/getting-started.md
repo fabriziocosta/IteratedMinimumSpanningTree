@@ -109,10 +109,11 @@ details.
 
 ## Layout settings
 
-New fits return the optimized map directly. For ranked MST fits above ten
-trees, later edges are sampled while the first tree stays active every epoch.
-Density compaction is off by default. To try moving only the least-dense
-points toward denser direct MST neighbours, see [Layout controls](layout-controls.md).
+The default fit uses two trees, 999 epochs and zero label strength. For 2D
+maps with reference features, density compaction moves eligible points directly
+onto their densest strictly denser tree neighbor. It uses 10 density neighbors
+and a sparse fraction of 0.99 by default. Set `density_compaction=False` to skip the pass.
+See [Layout controls](layout-controls.md) for details and tree sampling options.
 
 ## Training rows and new rows
 

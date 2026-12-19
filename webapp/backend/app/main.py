@@ -60,12 +60,13 @@ _tree_lock = threading.Lock()
 _run_controls: dict[str, "RunControl"] = {}
 _run_controls_lock = threading.Lock()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
-# Explorer runs its own fixed top-10 pass with pause and cancel support.
-_excluded_params = {
-    "progress_callback", "mst_progress_callback", "input_preprocessor",
-    "recall_k", "recall_steps",
+_excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
+_EXPLORER_FIT_DEFAULTS = {
+    name: _estimator_signature.parameters[name].default
+    for name in ("n_msts", "n_epochs", "label_strength", "density_compaction",
+                 "density_compaction_sparse_fraction", "density_compaction_neighbors")
 }
-_EXPLORER_FIT_DEFAULTS = {"n_msts": 3, "negative_ratio": 2, "n_epochs": 50}
+_EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
 
 
 class RunControl:
@@ -617,7 +618,7 @@ def estimator_parameters() -> list[dict[str, Any]]:
             "default": _json_value(default),
             "kind": (
                 "json" if name == "init_coordinates" else
-                "float" if name == "density_compaction" else type(default).__name__
+                type(default).__name__
             ),
         })
     return output
@@ -1001,7 +1002,7 @@ def stop_preprocess(preprocess_id: str) -> dict[str, Any]:
 
 def _without_retired_passes(options: dict[str, Any]) -> dict[str, Any]:
     """Ignore retired options on old maps without mutating their saved settings."""
-    return {
+    updated = {
         name: value for name, value in options.items()
         if not name.startswith(("gravity_", "mean_shift_"))
         and name not in {
@@ -1009,6 +1010,15 @@ def _without_retired_passes(options: dict[str, Any]) -> dict[str, Any]:
             "stepwise_refinement", "intermediate_dimensions",
         }
     }
+    # Old saved runs record a strength, not a toggle. Preserve the original
+    # settings on disk; only a fresh fit uses the new full-jump operation.
+    legacy = updated.get("density_compaction")
+    if "density_compaction" in updated:
+        if legacy is None:
+            updated["density_compaction"] = False
+        elif type(legacy) in (int, float) and 0 < legacy <= 1:
+            updated["density_compaction"] = True
+    return updated
 
 
 def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
@@ -1025,6 +1035,11 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):
             options[name] = defaults[name]
+    if type(options["density_compaction"]) is not bool:
+        raise HTTPException(400, "density_compaction must be true or false.")
+    k = options["density_compaction_neighbors"]
+    if type(k) is not int or k < 1:
+        raise HTTPException(400, "Density neighbours must be a positive integer.")
     epochs = options["n_epochs"]
     if type(epochs) is not int or epochs < 0:
         raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")
@@ -1178,7 +1193,7 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
 
     estimator = _without_retired_passes(base.get("estimator") or {})
     estimator.update(n_components=2, init_coordinates=None)
-    estimator["n_msts"] = min(estimator.get("n_msts", 15), max(1, len(rows) // 2))
+    estimator["n_msts"] = min(estimator.get("n_msts", _EXPLORER_FIT_DEFAULTS["n_msts"]), max(1, len(rows) // 2))
     if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
         estimator["include_knn_attraction"] = False
     local = store.create_run(source["dataset_id"], {
