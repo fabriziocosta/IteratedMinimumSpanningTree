@@ -64,7 +64,8 @@ _excluded_params = {"progress_callback", "mst_progress_callback", "input_preproc
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
     for name in ("n_msts", "n_epochs", "label_strength", "density_compaction",
-                 "density_compaction_neighbors")
+                 "density_compaction_neighbors", "neighbor_repair", "neighbor_repair_neighbors",
+                 "neighbor_repair_min_mutual")
 }
 _EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
 
@@ -1069,6 +1070,11 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     k = options["density_compaction_neighbors"]
     if type(k) is not int or k < 1:
         raise HTTPException(400, "Density neighbours must be a positive integer.")
+    if type(options["neighbor_repair"]) is not bool:
+        raise HTTPException(400, "neighbor_repair must be true or false.")
+    repair_k, repair_min = options["neighbor_repair_neighbors"], options["neighbor_repair_min_mutual"]
+    if type(repair_k) is not int or type(repair_min) is not int or not 2 <= repair_min <= repair_k:
+        raise HTTPException(400, "Minimum mutual neighbours must be between 2 and the repair neighbour count.")
     epochs = options["n_epochs"]
     if type(epochs) is not int or epochs < 0:
         raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")

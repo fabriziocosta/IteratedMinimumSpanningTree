@@ -114,6 +114,7 @@ class _EstimatorGraphMethods:
             },
         )
         self._apply_density_compaction(initialization_features, edges)
+        self._apply_neighbor_repair(initialization_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()

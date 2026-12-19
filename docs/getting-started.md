@@ -114,6 +114,8 @@ maps with reference features, density compaction moves points toward their
 densest strictly denser tree neighbor, stopping at the target’s nearest
 distinct 2D neighbor distance. It uses 10 density neighbors by default.
 There is no eligibility fraction. Set `density_compaction=False` to skip the pass.
+A separate centroid repair pass then moves clear strays with coherent mutual
+neighbours. Set `neighbor_repair=False` to skip it.
 See [Layout controls](layout-controls.md) for details and tree sampling options.
 
 ## Training rows and new rows

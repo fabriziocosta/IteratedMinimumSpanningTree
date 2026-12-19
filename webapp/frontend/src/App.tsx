@@ -43,6 +43,9 @@ const PRIMARY_IMSTE_PARAMETERS = [
 const PARAMETER_LABELS: Record<string, string> = {
   density_compaction: 'Density compaction',
   density_compaction_neighbors: 'Density neighbours (k)',
+  neighbor_repair: 'Centroid neighbour repair',
+  neighbor_repair_neighbors: 'Repair neighbours (k)',
+  neighbor_repair_min_mutual: 'Minimum original mutual neighbours',
   use_mst_sampling: 'Sample later tree edges',
   mst_sampling_mode: 'Sampling unit (edges or trees)',
   mst_later_edge_budget: 'Later-edge budget (first-tree equivalents)',
@@ -897,6 +900,7 @@ function App() {
   const renderEstimatorField = (parameter: Parameter) => {
     if (parameter.name === 'density_compaction_neighbors' &&
         (estimator.density_compaction === false || estimator.density_compaction === null)) return null
+    if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
         value={displayedFitValue(estimator, parameter)} kind={parameter.kind}

@@ -100,6 +100,14 @@ class IteratedMinimumSpanningTreeEmbedder(
     density_compaction_neighbors : int, default=10
         Neighbour count k for density estimation in feature space. If there are
         not k other rows, compaction is skipped.
+    neighbor_repair : bool, default=True
+        Move clear strays once toward the centroid of their coherent mutual
+        neighbours after 2D layout and optional compaction.
+    neighbor_repair_neighbors : int, default=5
+        Number of nearest neighbours used for reciprocal links in both spaces.
+    neighbor_repair_min_mutual : int, default=2
+        Minimum original mutual neighbours required, between 2 and the
+        neighbour count. Only points with zero surviving mutual links qualify.
     mst_later_edge_budget : float, default=1.0
         Later-edge budget per epoch as a multiple of the first tree's edge count.
     sampled_msts_per_epoch : int, default=5
@@ -230,6 +238,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         mst_later_edge_budget: float = 1.0,
         density_compaction: bool = True,
         density_compaction_neighbors: int = 10,
+        neighbor_repair: bool = True,
+        neighbor_repair_neighbors: int = 5,
+        neighbor_repair_min_mutual: int = 2,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
@@ -241,6 +252,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.mst_later_edge_budget = mst_later_edge_budget
         self.density_compaction = density_compaction
         self.density_compaction_neighbors = density_compaction_neighbors
+        self.neighbor_repair = neighbor_repair
+        self.neighbor_repair_neighbors = neighbor_repair_neighbors
+        self.neighbor_repair_min_mutual = neighbor_repair_min_mutual
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.negative_ratio = negative_ratio
@@ -291,6 +305,12 @@ class IteratedMinimumSpanningTreeEmbedder(
         if not isinstance(self.density_compaction, (bool, np.bool_)):
             raise ValueError("density_compaction must be True or False.")
         _positive_integer("density_compaction_neighbors", self.density_compaction_neighbors)
+        if not isinstance(self.neighbor_repair, (bool, np.bool_)):
+            raise ValueError("neighbor_repair must be True or False.")
+        repair_k = _positive_integer("neighbor_repair_neighbors", self.neighbor_repair_neighbors)
+        repair_min = _positive_integer("neighbor_repair_min_mutual", self.neighbor_repair_min_mutual)
+        if not 2 <= repair_min <= repair_k:
+            raise ValueError("Minimum mutual neighbours must be between 2 and the repair neighbour count.")
         n_epochs = _positive_integer("n_epochs", self.n_epochs, allow_zero=True)
         batch_size = _positive_integer("batch_size", self.batch_size)
         negative_ratio = _positive_integer(
@@ -823,6 +843,26 @@ class IteratedMinimumSpanningTreeEmbedder(
                     )
         return coordinates
 
+    def _apply_neighbor_repair(self, features):
+        self.neighbor_repair_time_ = 0.0
+        self.neighbor_repair_moved_ = 0
+        if not self.neighbor_repair or features is None or self.n_components != 2:
+            return
+        from ._neighbor_repair import centroid_repair
+
+        started = time.perf_counter()
+        callback = self._active_mst_progress_callback
+        if callback is not None:
+            callback(0, 1, "Centroid neighbour repair")
+        self.embedding_, self.neighbor_repair_moved_ = centroid_repair(
+            features, self.embedding_, k=int(self.neighbor_repair_neighbors),
+            min_mutual=int(self.neighbor_repair_min_mutual), metric=self.metric,
+            random_state=self.random_state,
+        )
+        self.neighbor_repair_time_ = time.perf_counter() - started
+        if callback is not None:
+            callback(1, 1, "Centroid neighbour repair")
+
     def _apply_density_compaction(self, features, edges):
         self.density_compaction_time_ = 0.0
         self.density_compaction_candidates_ = 0
@@ -981,6 +1021,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             },
         )
         self._apply_density_compaction(density_features, mst_edges)
+        self._apply_neighbor_repair(density_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()

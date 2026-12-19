@@ -53,3 +53,28 @@ Compaction is skipped for non-2D layouts, when there are fewer than k other
 rows, or when no reference features are available. For a sparse distance graph,
 supply `fit_graph(graph, init_features=X)` or use
 `fit_graph_transform(graph, X=X)` to supply those features.
+
+## Centroid neighbour repair
+
+After a 2D fit and optional density compaction, IMSTE runs one pass to
+relocate clear strays. It compares mutual top-k neighbours in the input
+feature space with mutual top-k neighbours on the map. A pair is mutual if
+both points rank each other in their top k.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `neighbor_repair` | `True` | Enable the centroid repair pass. |
+| `neighbor_repair_neighbors` | `5` | Number of nearest neighbours in each space. |
+| `neighbor_repair_min_mutual` | `2` | Minimum original mutual neighbours, from 2 through k. |
+
+A point moves only if none of its original mutual links survive and its
+original mutual neighbours still form one connected group in the map's
+mutual-neighbour graph. Its new position is their ordinary 2D centroid.
+All moves use the same pre-repair coordinates. There is no second fit or
+learned weighting. This rule does not guarantee an improvement for every
+point or dataset.
+
+The pass is skipped for non-2D fits and graph-only fits without feature
+vectors. Neighbour search is exact in 2D; large dense Euclidean inputs use
+approximate candidates in feature space. In Explorer, find these three
+controls in **Advanced Parameters**. Existing maps are unchanged.
