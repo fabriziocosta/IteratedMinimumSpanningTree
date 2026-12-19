@@ -14,7 +14,7 @@ import { graphLabelColor } from './graphLabelColor'
 import { loadExplorerSession, saveExplorerSession } from './explorerSession'
 import { version as explorerVersion } from '../package.json'
 
-type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string }
+type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
 type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
@@ -271,7 +271,7 @@ function App() {
 
   useEffect(() => {
     if (!datasetsLoaded || !datasetId) return
-    if (!dataset) {
+    if (!dataset || dataset.picker_hidden) {
       setDatasetId(''); setRuns([]); setRunId(''); setPreprocess(null); setSelectedId(''); setSelectedPoint(null)
       setViewBounds(null); setColorColumn(''); setTargetColumn(''); setDetailOpen(false)
       return
@@ -980,6 +980,18 @@ function App() {
     const label = conventionalLabelColumn(datasets.find((entry) => entry.id === id)?.metadata_columns || [])
     setTargetColumn(''); setColorColumn(label)
   }
+  const listedDatasets = datasets.filter((item) => item.modality === modality && !item.picker_hidden)
+  const hiddenDatasets = datasets.filter((item) => item.modality === modality && item.picker_hidden)
+  const setDatasetPickerHidden = async (items: Dataset[], hidden: boolean) => {
+    try {
+      const next = await api<Dataset[]>('/api/datasets/picker-visibility', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataset_ids: items.map(({ id }) => id), hidden }),
+      })
+      if (hidden && items.some(({ id }) => id === datasetId)) chooseDataset('')
+      setDatasets(next)
+    } catch (e) { setError((e as Error).message) }
+  }
   const chooseEmbedding = (choice: string) => {
     configurationRestoreSequence.current += 1
     setRestoringPipelineConfiguration(false); setPendingPreprocessId(''); setError('')
@@ -1056,7 +1068,7 @@ function App() {
           chooseDataset(''); setModality(e.target.value as typeof modality); setUpload(null); setTextFolder(null); setTextMetadata(null); setImportNotice('')
         }} aria-label="Data type"><option value="text">Text</option><option value="image">Images</option><option value="graph">Graphs</option></select></label>
         <label className="field" htmlFor="dataset-select"><span>Dataset</span><select id="dataset-select" value={datasetId} disabled={workflowBusy} onChange={(e) => chooseDataset(e.target.value)}>
-          <option value="">Choose a dataset</option>{datasets.filter((item) => item.modality === modality).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}
+          <option value="">Choose a dataset</option>{listedDatasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}
         </select></label>
         {dataset && <p className="dataset-loaded intake-hint" role="status"><strong>{dataset.item_count.toLocaleString()} {dataset.item_count === 1 ? dataUnit.slice(0, -1) : dataUnit} loaded</strong></p>}
       </div>
@@ -1100,9 +1112,13 @@ function App() {
           <p className="intake-hint">Open a saved layout JSON using its existing coordinates.</p>
           <FileIntake file={layoutUpload} accept=".json,application/json" fileLabel="2D layout JSON" onChange={setLayoutUpload} pending={workflowBusy} onImport={() => void importLayout()} action="Import layout" />
         </details>}
-      {dataset && <details className="settings-disclosure manage-saved">
+      {(dataset || listedDatasets.length > 0 || hiddenDatasets.length > 0) && <details className="settings-disclosure manage-saved">
           <summary>Manage saved items</summary>
           <div className="manage-actions">
+        {listedDatasets.length > 0 && <button type="button" className="secondary-button" disabled={workflowBusy}
+          onClick={() => void setDatasetPickerHidden(listedDatasets, true)}>Hide listed datasets</button>}
+        {hiddenDatasets.length > 0 && <button type="button" className="secondary-button" disabled={workflowBusy}
+          onClick={() => void setDatasetPickerHidden(hiddenDatasets, false)}>Show {hiddenDatasets.length} hidden {hiddenDatasets.length === 1 ? 'dataset' : 'datasets'}</button>}
         {dataset && <button className="delete-button" disabled={workflowBusy} onClick={() => void deleteDataset()}><StudioIcon name="trash" />Delete dataset</button>}
         {run?.status === 'succeeded' && <button className="delete-button" disabled={workflowBusy} onClick={() => void deleteEmbedding()}><StudioIcon name="trash" />Delete embedding</button>}
           </div>

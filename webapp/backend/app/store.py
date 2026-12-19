@@ -84,6 +84,9 @@ class Store:
                 "error='Server restarted; resume this operation to continue.' "
                 "WHERE status IN ('queued', 'running')"
             )
+            dataset_columns = {row["name"] for row in db.execute("PRAGMA table_info(datasets)")}
+            if "picker_hidden" not in dataset_columns:
+                db.execute("ALTER TABLE datasets ADD COLUMN picker_hidden INTEGER NOT NULL DEFAULT 0")
             run_columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)").fetchall()}
             if "name" not in run_columns:
                 db.execute("ALTER TABLE runs ADD COLUMN name TEXT")
@@ -114,7 +117,7 @@ class Store:
         created_at = now()
         with self.connect() as db:
             db.execute(
-                "INSERT INTO datasets VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO datasets (id, name, modality, item_count, metadata_columns, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (dataset_id, name, modality, len(items), json.dumps(metadata), created_at),
             )
             db.executemany(
@@ -142,9 +145,15 @@ class Store:
             rows = db.execute("SELECT * FROM datasets ORDER BY created_at DESC").fetchall()
         return [self._dataset_dict(row) for row in rows]
 
+    def set_dataset_picker_hidden(self, dataset_ids: list[str], hidden: bool) -> None:
+        with self.connect() as db:
+            db.executemany("UPDATE datasets SET picker_hidden=? WHERE id=?",
+                           ((int(hidden), i) for i in dataset_ids))
+
     @staticmethod
     def _dataset_dict(row: sqlite3.Row) -> dict[str, Any]:
-        return {**dict(row), "metadata_columns": json.loads(row["metadata_columns"])}
+        return {**dict(row), "metadata_columns": json.loads(row["metadata_columns"]),
+                "picker_hidden": bool(row["picker_hidden"])}
 
     def items(self, dataset_id: str) -> list[dict[str, Any]]:
         with self.connect() as db:

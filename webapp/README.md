@@ -245,6 +245,12 @@ datasets, model downloads and paused input jobs are kept. Finish or stop running
 jobs before cleanup, and paused fits before deleting saved embeddings.
 
 
+To tidy the dataset picker without deleting data, open **Manage saved items**
+and choose **Hide listed datasets**. This only affects the current data type.
+The same panel can show the hidden datasets again. Newly imported datasets
+appear normally.
+
+
 ### Refit a viewport
 
 Zoom or pan the **Global view**, then choose **Refit viewport** to fit IMSTE

@@ -647,6 +647,17 @@ def list_datasets() -> list[dict[str, Any]]:
     return store.datasets()
 
 
+@app.post("/api/datasets/picker-visibility")
+def update_dataset_picker_visibility(request: Request, body: dict[str, Any]):
+    server_control.authorize(request, write=True)
+    ids, hidden = body.get("dataset_ids"), body.get("hidden")
+    if (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)
+            or type(hidden) is not bool):
+        raise HTTPException(400, "Choose datasets and whether to hide them from the picker.")
+    store.set_dataset_picker_hidden(ids, hidden)
+    return store.datasets()
+
+
 def _save_text_corpus(name, result, folder_labels):
     items, warnings = result
     if folder_labels:
