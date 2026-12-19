@@ -43,7 +43,6 @@ const PRIMARY_IMSTE_PARAMETERS = [
 const PARAMETER_LABELS: Record<string, string> = {
   density_compaction: 'Density compaction',
   density_compaction_neighbors: 'Density neighbours (k)',
-  density_compaction_sparse_fraction: 'Sparse fraction for compaction',
   use_mst_sampling: 'Sample later tree edges',
   mst_sampling_mode: 'Sampling unit (edges or trees)',
   mst_later_edge_budget: 'Later-edge budget (first-tree equivalents)',
@@ -896,7 +895,7 @@ function App() {
   }, [run?.id, run?.status, view, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => {
-    if ((parameter.name === 'density_compaction_sparse_fraction' || parameter.name === 'density_compaction_neighbors') &&
+    if (parameter.name === 'density_compaction_neighbors' &&
         (estimator.density_compaction === false || estimator.density_compaction === null)) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}

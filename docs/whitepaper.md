@@ -267,9 +267,8 @@ weights used by optimization.
 | `logistic_margin` | 1.0 | Squared-distance margin for logistic repulsion |
 | `logistic_temperature` | 0.5 | Softness of the logistic repulsion; must be positive |
 | `n_components` | 2 | Number of output dimensions |
-| `density_compaction` | True | One full jump to the densest strictly denser direct tree neighbor in 2D |
+| `density_compaction` | True | One pull toward the densest strictly denser direct tree neighbor, with spacing inferred from the 2D map |
 | `density_compaction_neighbors` | 10 | Feature-space neighbor rank used to estimate density |
-| `density_compaction_sparse_fraction` | 0.99 | Fraction of rows considered, starting with the least dense in feature space |
 | `n_epochs` | 999 | Number of rank-scheduled optimization epochs |
 | `batch_size` | 131072 | Maximum active edges per GPU batch; ignored by CPU optimizer |
 | `learning_rate` | 0.05 | Base SGD learning rate, sample-scaled and linearly decayed |

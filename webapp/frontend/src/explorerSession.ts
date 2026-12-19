@@ -66,11 +66,12 @@ export function loadExplorerSession(): ExplorerSession {
   if (!runId && (legacyDefaults || previousDefaults) &&
       estimator.density_compaction == null && (estimator.density_compaction_sparse_fraction ?? 0.25) === 0.25) {
     delete estimator.density_compaction
-    delete estimator.density_compaction_sparse_fraction
     delete estimator.n_msts
     delete estimator.negative_ratio
     delete estimator.n_epochs
   }
+
+  delete estimator.density_compaction_sparse_fraction
 
   return {
     datasetId,

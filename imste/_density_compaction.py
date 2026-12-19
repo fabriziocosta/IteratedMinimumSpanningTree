@@ -1,13 +1,10 @@
-"""Optional post-fit jump toward denser direct spanning-tree neighbours."""
+"""Optional post-fit pull toward denser direct spanning-tree neighbours."""
 from __future__ import annotations
 
 import numpy as np
 from scipy.sparse import issparse
+from scipy.spatial import cKDTree
 from sklearn.neighbors import NearestNeighbors
-
-
-def candidate_count(n_rows: int, sparse_fraction: float, k: int) -> int:
-    return int(n_rows * sparse_fraction) if n_rows > k else 0
 
 
 def feature_radius(X, metric: str, seed: int | None, k: int) -> np.ndarray:
@@ -42,19 +39,17 @@ def feature_radius(X, metric: str, seed: int | None, k: int) -> np.ndarray:
     return radius
 
 
-def compact_layout(X, xy, edges, sparse_fraction, *, k, metric, random_state):
-    """Move selected rows simultaneously using original-space density."""
-    n_candidates = candidate_count(len(xy), sparse_fraction, k)
+def compact_layout(X, xy, edges, *, k, metric, random_state):
+    """Move rows simultaneously using original-space density."""
+    n_candidates = len(xy) if len(xy) > k else 0
     if not n_candidates or not len(edges):
         return xy, 0, 0
 
     radius = feature_radius(X, metric, random_state, k)
-    sparse = np.zeros(len(xy), dtype=bool)
-    sparse[np.argsort(-radius, kind="stable")[:n_candidates]] = True
     edges = np.asarray(edges, dtype=np.intp)
     left, right = edges.T
-    forward = sparse[left] & (radius[right] < radius[left])
-    reverse = sparse[right] & (radius[left] < radius[right])
+    forward = radius[right] < radius[left]
+    reverse = radius[left] < radius[right]
     src, dst = np.concatenate((edges[forward], edges[reverse, ::-1])).T
     if not len(src):
         return xy, n_candidates, 0
@@ -62,7 +57,20 @@ def compact_layout(X, xy, edges, sparse_fraction, *, k, metric, random_state):
     src, dst = src[order], dst[order]
     first = np.r_[True, src[1:] != src[:-1]]
     src, dst = src[first], dst[first]
+    # Deduplicate positions once so k=2 finds the first strictly positive
+    # distance, even when many rows are stacked on a target.
+    positions, position_ids = np.unique(xy, axis=0, return_inverse=True)
+    if len(positions) < 2:
+        return xy, n_candidates, 0
+    targets, target_ids = np.unique(position_ids[dst], return_inverse=True)
+    distances, _ = cKDTree(positions).query(positions[targets], k=2)
+    stopping_radius = distances[target_ids, 1]
+    delta = xy[src].astype(np.float64) - xy[dst]
+    distance = np.linalg.norm(delta, axis=1)
+    move = distance > stopping_radius
     out = xy.copy()
-    out[src] = xy[dst]
-    moved = np.count_nonzero(np.any(out[src] != xy[src], axis=1))
+    out[src[move]] = xy[dst[move]] + delta[move] * (
+        stopping_radius[move] / distance[move]
+    )[:, None]
+    moved = np.count_nonzero(np.any(out[src[move]] != xy[src[move]], axis=1))
     return out, n_candidates, int(moved)

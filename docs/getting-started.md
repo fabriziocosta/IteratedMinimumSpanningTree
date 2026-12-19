@@ -110,9 +110,10 @@ details.
 ## Layout settings
 
 The default fit uses five trees, 999 epochs and zero label strength. For 2D
-maps with reference features, density compaction moves eligible points directly
-onto their densest strictly denser tree neighbor. It uses 10 density neighbors
-and a sparse fraction of 0.99 by default. Set `density_compaction=False` to skip the pass.
+maps with reference features, density compaction moves points toward their
+densest strictly denser tree neighbor, stopping at the target’s nearest
+distinct 2D neighbor distance. It uses 10 density neighbors by default.
+There is no eligibility fraction. Set `density_compaction=False` to skip the pass.
 See [Layout controls](layout-controls.md) for details and tree sampling options.
 
 ## Training rows and new rows

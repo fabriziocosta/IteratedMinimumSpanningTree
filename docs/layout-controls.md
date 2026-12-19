@@ -34,18 +34,20 @@ print(model.density_compaction_candidates_, model.density_compaction_moved_)
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `density_compaction` | `True` | Enable one full, simultaneous jump in 2D. |
+| `density_compaction` | `True` | Enable one simultaneous pull in 2D with automatic stopping distance. |
 | `density_compaction_neighbors` | `10` | Estimate density from distance to the kth other row in feature space. |
-| `density_compaction_sparse_fraction` | `0.99` | Consider the least dense 99% of rows. Zero skips the pass. |
 
-Each selected point looks at direct links in **all** its spanning trees,
-not just edges sampled during fitting. It jumps to the original position of its
-densest strictly denser direct neighbor. If none is denser, it stays put.
-The jump runs once; points can land on the same coordinates.
+Each point looks at direct links in **all** its spanning trees,
+not just edges sampled during fitting. It moves toward the original position of its
+densest strictly denser direct neighbor. It stops at the target’s distance to
+the nearest distinct position on the original 2D map; exact overlaps are
+ignored when measuring that distance. If there is no denser target, no
+distinct position, or the point is already within that distance, it stays put.
+All distances and targets are computed before any points move.
 
 In Explorer’s **Advanced Parameters**, turn off **Density compaction** to hide
-the sparse fraction and density-neighbor count. Previously saved maps do not
-change; refitting a saved map with compaction enabled uses the new full jump.
+the density-neighbor count. Previously saved maps do not
+change; refitting a saved map with compaction enabled uses the automatic stopping distance.
 
 Compaction is skipped for non-2D layouts, when there are fewer than k other
 rows, or when no reference features are available. For a sparse distance graph,

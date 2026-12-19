@@ -94,10 +94,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         Sample individual later-tree edges by default; "trees" uses the
         previous whole-tree sampler. The first tree remains active in either mode.
     density_compaction : bool, default=True
-        Enable one full jump to the densest strictly denser direct tree neighbour.
+        Pull toward the densest strictly denser direct tree neighbour, stopping
+        at that target’s nearest distinct 2D neighbour distance.
         Skipped for non-2D layouts or graph fits without features.
-    density_compaction_sparse_fraction : float, default=0.99
-        Fraction of least-dense input rows considered for compaction, in [0, 1].
     density_compaction_neighbors : int, default=10
         Neighbour count k for density estimation in feature space. If there are
         not k other rows, compaction is skipped.
@@ -230,7 +229,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         mst_sampling_mode: str = "edges",
         mst_later_edge_budget: float = 1.0,
         density_compaction: bool = True,
-        density_compaction_sparse_fraction: float = 0.99,
         density_compaction_neighbors: int = 10,
     ) -> None:
         self.n_msts = n_msts
@@ -242,7 +240,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.mst_sampling_mode = mst_sampling_mode
         self.mst_later_edge_budget = mst_later_edge_budget
         self.density_compaction = density_compaction
-        self.density_compaction_sparse_fraction = density_compaction_sparse_fraction
         self.density_compaction_neighbors = density_compaction_neighbors
         self.batch_size = batch_size
         self.learning_rate = learning_rate
@@ -291,13 +288,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         if self.mst_sampling_mode not in ("edges", "trees"):
             raise ValueError("mst_sampling_mode must be 'edges' or 'trees'.")
         _finite_nonnegative("mst_later_edge_budget", self.mst_later_edge_budget)
-        if isinstance(self.density_compaction_sparse_fraction, (bool, np.bool_)):
-            raise ValueError("density_compaction_sparse_fraction must be in [0, 1].")
-        sparse_fraction = _finite_nonnegative(
-            "density_compaction_sparse_fraction", self.density_compaction_sparse_fraction
-        )
-        if sparse_fraction > 1:
-            raise ValueError("density_compaction_sparse_fraction must be in [0, 1].")
         if not isinstance(self.density_compaction, (bool, np.bool_)):
             raise ValueError("density_compaction must be True or False.")
         _positive_integer("density_compaction_neighbors", self.density_compaction_neighbors)
@@ -837,7 +827,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.density_compaction_time_ = 0.0
         self.density_compaction_candidates_ = 0
         self.density_compaction_moved_ = 0
-        if not self.density_compaction or not self.density_compaction_sparse_fraction:
+        if not self.density_compaction:
             return
         if features is None or self.n_components != 2:
             return
@@ -847,7 +837,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         if self._active_mst_progress_callback is not None:
             self._active_mst_progress_callback(0, 1, "Density compaction")
         self.embedding_, self.density_compaction_candidates_, self.density_compaction_moved_ = compact_layout(
-            features, self.embedding_, edges, float(self.density_compaction_sparse_fraction),
+            features, self.embedding_, edges,
             k=int(self.density_compaction_neighbors), metric=self.metric,
             random_state=self.random_state,
         )

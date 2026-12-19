@@ -64,7 +64,7 @@ _excluded_params = {"progress_callback", "mst_progress_callback", "input_preproc
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
     for name in ("n_msts", "n_epochs", "label_strength", "density_compaction",
-                 "density_compaction_sparse_fraction", "density_compaction_neighbors")
+                 "density_compaction_neighbors")
 }
 _EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
 
@@ -1036,11 +1036,11 @@ def _without_retired_passes(options: dict[str, Any]) -> dict[str, Any]:
         if not name.startswith(("gravity_", "mean_shift_"))
         and name not in {
             "recall_refinement", "recall_k", "recall_steps",
-            "stepwise_refinement", "intermediate_dimensions",
+            "stepwise_refinement", "intermediate_dimensions", "density_compaction_sparse_fraction",
         }
     }
     # Old saved runs record a strength, not a toggle. Preserve the original
-    # settings on disk; only a fresh fit uses the new full-jump operation.
+    # settings on disk; only a fresh fit uses the new compaction operation.
     legacy = updated.get("density_compaction")
     if "density_compaction" in updated:
         if legacy is None:
