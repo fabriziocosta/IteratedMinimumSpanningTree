@@ -58,7 +58,7 @@ default. The later batches favour early ranks. Use `mst_later_edge_budget`
 to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
 
-New Python and Explorer fits use two trees, 999 epochs and zero label strength.
+New Python and Explorer fits use five trees, 999 epochs and zero label strength.
 For 2D layouts with reference features, density compaction considers the
 least-dense 99% of rows and moves eligible points directly onto their densest
 strictly denser tree neighbor. Density uses 10 feature-space neighbors by

@@ -84,7 +84,7 @@ def test_default_compaction_matches_explicit_settings_and_skips_other_dimensions
     X = np.random.default_rng(42).normal(size=(48, 5))
     model = IMSTE(device="cpu")
     explicit = IMSTE(
-        device="cpu", n_msts=2, n_epochs=999, label_strength=0.0,
+        device="cpu", n_msts=5, n_epochs=999, label_strength=0.0,
         density_compaction=True, density_compaction_sparse_fraction=0.99,
     )
     np.testing.assert_array_equal(model.fit_transform(X), explicit.fit_transform(X))

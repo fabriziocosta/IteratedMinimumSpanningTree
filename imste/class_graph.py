@@ -235,7 +235,7 @@ def plot_class_mixture_mst(
     embeddings: Mapping[str, object],
     *,
     title: str | None = None,
-    n_msts: int = 2,
+    n_msts: int = 5,
     max_components_per_class: int = 3,
     min_component_size: int = 20,
     point_alpha: float = 0.4,

@@ -109,7 +109,7 @@ details.
 
 ## Layout settings
 
-The default fit uses two trees, 999 epochs and zero label strength. For 2D
+The default fit uses five trees, 999 epochs and zero label strength. For 2D
 maps with reference features, density compaction moves eligible points directly
 onto their densest strictly denser tree neighbor. It uses 10 density neighbors
 and a sparse fraction of 0.99 by default. Set `density_compaction=False` to skip the pass.

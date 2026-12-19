@@ -35,7 +35,7 @@ The notebook uses all 60,000 MNIST training images, standardizes their 784 pixel
 
 ```python
 mapper = IteratedMinimumSpanningTreeEmbedder(
-    n_msts=64,
+    n_msts=5,
     n_epochs=900,
     mst_neighbors=15,
     random_state=42,
@@ -139,7 +139,7 @@ from imste.visualization import plot_class_mixture_mst
 
 fig, axes, class_edges = plot_class_mixture_mst(
     X, y, {"IMSTE": Z}, title="Class-mixture graph on MNIST",
-    n_msts=2, max_components_per_class=2,
+    n_msts=5, max_components_per_class=2,
     min_component_size=12, random_state=42,
 )
 ```

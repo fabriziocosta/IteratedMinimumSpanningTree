@@ -55,6 +55,10 @@ export function loadExplorerSession(): ExplorerSession {
   const gridRadius = Math.round((number(stored.gridSize, 7, 3, 19) - 1) / 2)
   const estimator = { ...object(stored.estimator) }
   // Existing runs keep their settings. Upgrade older, unmodified fit drafts.
+  if (!runId && stored.fitDefaultsVersion === 3 &&
+      estimator.n_msts === 2 && estimator.n_epochs === 999 && estimator.negative_ratio === 2) {
+    delete estimator.n_msts
+  }
   const legacyDefaults = stored.fitDefaultsVersion == null &&
     estimator.n_msts === 15 && estimator.negative_ratio === 5 && estimator.n_epochs === 200
   const previousDefaults = stored.fitDefaultsVersion === 2 &&
@@ -107,5 +111,5 @@ export function loadExplorerSession(): ExplorerSession {
 }
 
 export function saveExplorerSession(session: ExplorerSession) {
-  try { sessionStorage.setItem(KEY, JSON.stringify({ ...session, fitDefaultsVersion: 3 })) } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(KEY, JSON.stringify({ ...session, fitDefaultsVersion: 4 })) } catch { /* Storage is optional. */ }
 }

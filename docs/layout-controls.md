@@ -1,6 +1,6 @@
 # Layout controls
 
-A default fit builds two spanning trees and optimizes the layout for 999
+A default fit builds five spanning trees and optimizes the layout for 999
 epochs with zero label strength. For 2D maps with reference features,
 density compaction follows optimization. Existing Explorer maps retain
 their coordinates.

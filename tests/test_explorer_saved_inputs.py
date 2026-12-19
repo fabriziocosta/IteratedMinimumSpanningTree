@@ -12,7 +12,7 @@ from webapp.backend.app import main
 class SavedInputsTests(unittest.TestCase):
     def test_explorer_shares_layout_defaults_and_keeps_its_negative_ratio(self):
         defaults = {p["name"]: p["default"] for p in main.estimator_parameters()}
-        expected = {"n_msts": 2, "n_epochs": 999, "label_strength": 0.0,
+        expected = {"n_msts": 5, "n_epochs": 999, "label_strength": 0.0,
                     "density_compaction": True, "density_compaction_sparse_fraction": 0.99,
                     "density_compaction_neighbors": 10}
         options = main._fit_estimator_options({})

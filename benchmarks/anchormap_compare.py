@@ -113,7 +113,7 @@ def positive_epochs(value):
     return epochs
 
 
-def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS, imste_msts=15):
+def run(store, output, *, imste_epochs=DEFAULT_IMSTE_EPOCHS, imste_msts=5):
     from anchormap import AnchorMap
     from imste import IteratedMinimumSpanningTreeEmbedder
     from numba import set_num_threads
@@ -163,6 +163,6 @@ if __name__=="__main__":
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--imste-epochs", type=positive_epochs, default=DEFAULT_IMSTE_EPOCHS,
                         help="IMSTE optimization epochs (default: %(default)s).")
-    parser.add_argument("--imste-msts", type=positive_epochs, default=15, help="Number of IMSTE trees (default: %(default)s).")
+    parser.add_argument("--imste-msts", type=positive_epochs, default=5, help="Number of IMSTE trees (default: %(default)s).")
     options=parser.parse_args()
     run(options.prepared_store, options.output, imste_epochs=options.imste_epochs, imste_msts=options.imste_msts)

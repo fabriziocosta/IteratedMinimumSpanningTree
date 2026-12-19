@@ -189,7 +189,7 @@ The expanded coordinates initialize the estimator's regular final optimization. 
 from imste import IteratedMinimumSpanningTreeEmbedder
 
 mapper = IteratedMinimumSpanningTreeEmbedder(
-    n_msts=4,
+    n_msts=5,
     multilevel_init=True,
     multilevel_reduction_ratio=32,
     multilevel_base_size=512,

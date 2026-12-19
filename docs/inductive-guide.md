@@ -23,7 +23,7 @@ from imste.inductive import InductiveIMSTE
 
 model = InductiveIMSTE(
     embedder=IteratedMinimumSpanningTreeEmbedder(
-        n_msts=10,
+        n_msts=5,
         label_strength=0.6,
         random_state=42,
     ),

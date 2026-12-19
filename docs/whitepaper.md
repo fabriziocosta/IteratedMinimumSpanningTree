@@ -254,7 +254,7 @@ weights used by optimization.
 
 | Parameter | Default | Role |
 | --- | ---: | --- |
-| `n_msts` | 2 | Number of spanning-tree iterations; bottleneck edges can be reused with increased rank |
+| `n_msts` | 5 | Number of spanning-tree iterations; bottleneck edges can be reused with increased rank |
 | `label_strength` | 0.0 | Exponential same-class and different-class attraction reweighting; pass `y` to `fit` when positive |
 | `target_strength` | 0.0 | Continuous-target similarity reweighting on graph edges; pass numeric `y` when positive |
 | `target_bandwidth` | 1.0 | Gaussian target-similarity bandwidth in robust target-scale units |
@@ -305,7 +305,7 @@ digits = load_digits()
 X = StandardScaler().fit_transform(digits.data)
 
 embedding = IteratedMinimumSpanningTreeEmbedder(
-    n_msts=10,
+    n_msts=5,
     n_components=2,
     random_state=42,
 ).fit_transform(X)

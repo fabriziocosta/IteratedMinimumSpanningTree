@@ -57,7 +57,7 @@ class IteratedMinimumSpanningTreeEmbedder(
 
     Parameters
     ----------
-    n_msts : int, default=2
+    n_msts : int, default=5
         Number of spanning-tree iterations to construct. Bottleneck edges may
         be reused, with their rank incremented each time.
     n_components : int, default=2
@@ -190,7 +190,7 @@ class IteratedMinimumSpanningTreeEmbedder(
 
     def __init__(
         self,
-        n_msts: int = 2,
+        n_msts: int = 5,
         n_components: int = 2,
         n_epochs: int = 999,
         batch_size: int = 131072,
