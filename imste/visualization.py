@@ -20,11 +20,13 @@ from ._visualization_class_geometry import (
     plot_knn_union,
 )
 from ._visualization_class_graph import plot_class_mixture_mst
+from ._visualization_rival_order import plot_class_rival_order
 
 __all__ = [
     "cross_validate_embedding_knn",
     "interactive_force",
     "plot_class_mixture_mst",
+    "plot_class_rival_order",
     "plot_density_parent_tree",
     "plot_ellipses",
     "plot_embedding",

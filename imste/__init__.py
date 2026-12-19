@@ -11,6 +11,7 @@ from ._estimator import IteratedMinimumSpanningTreeEmbedder
 from ._api import fit_graph_transform
 from ._tuning import spatial_coverage_score
 from ._outliers import OutlierDetectionResult, detect_outliers
+from .metrics import ClassRivalOrderResult, ClassRivalRanks, class_rival_order, class_rival_ranks
 from .losses import (
     log_attraction_loss,
     logistic_repulsion_loss,
@@ -23,6 +24,10 @@ __all__ = [
     "spatial_coverage_score",
     "detect_outliers",
     "OutlierDetectionResult",
+    "class_rival_order",
+    "class_rival_ranks",
+    "ClassRivalOrderResult",
+    "ClassRivalRanks",
     "log_attraction_loss",
     "logistic_repulsion_loss",
 ]

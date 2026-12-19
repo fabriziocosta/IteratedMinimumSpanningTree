@@ -42,6 +42,55 @@ Functions
 .. autoclass:: OutlierDetectionResult
    :members:
 
+Class-rival order
+-----------------
+
+Measure whether labelled classes keep the same relative order around each
+source class. A perfect order scores 1. This is not a classifier accuracy or
+individual-neighbour recall score.
+
+.. code-block:: python
+
+   from imste import class_rival_order
+
+   result = class_rival_order(X, embedding, labels, sample_indices=rows)
+   print(f"{result.score:.1%}", result.per_class_score)
+   rank_changes = result.rank_shift
+
+The same selected rows define both the query points and the rival reference
+pool in both spaces. Changing the sample changes both who votes and which
+points can represent each rival class. This function does not sample
+implicitly, and labels do not enter the fit.
+
+To compare several maps against one original representation without repeating
+its nearest-neighbour search:
+
+.. code-block:: python
+
+   from imste import class_rival_ranks
+
+   reference = class_rival_ranks(X, labels, sample_indices=rows)
+   for name, coordinates in embeddings.items():
+       profile = class_rival_ranks(coordinates, labels, sample_indices=rows)
+       print(name, reference.compare(profile).score)
+
+Mean rank is the default. With ``aggregation="median"``, check
+``comparable_pairs`` and ``reference_ties``: more original ties can mean a
+different set of pairs contributes to the reported score. Mapped ties score
+one-half and are counted separately.
+
+.. autofunction:: class_rival_order
+
+.. autofunction:: class_rival_ranks
+
+.. autoclass:: ClassRivalRanks
+   :members: compare
+
+.. autoclass:: ClassRivalOrderResult
+   :members: classes, rank_shift, mean_absolute_rank_shift
+
+.. autofunction:: imste.visualization.plot_class_rival_order
+
 Differentiable losses
 ---------------------
 

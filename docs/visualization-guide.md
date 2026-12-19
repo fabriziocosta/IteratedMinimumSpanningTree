@@ -25,6 +25,7 @@ static gallery images below were generated from the full dataset.
 | `plot_knn_union` | Cross-validated same-label local neighborhoods | Matplotlib figure and axes |
 | `plot_ellipses` | Compact summaries of selected local class regions | Matplotlib figure and axes |
 | `plot_density_parent_tree` | Connections from points to nearby denser points | Matplotlib figure and axes |
+| `plot_class_rival_order` | Colored rival rank strips for one source class | Matplotlib figure and axes |
 | `plot_class_mixture_mst` | A graph between Gaussian mixture components of different classes | Figure, axes, and edge-score table |
 | `interactive_force` | Interactive label-guided adjustment of coordinates | Jupyter widget |
 | `cross_validate_embedding_knn` | Predictability of labels from the 2D embedding | Metrics, predictions, and confusion matrix |
@@ -180,3 +181,22 @@ The notebook uses the same `n_neighbors=5`, `n_splits=5`, and `random_state=42` 
 ## Run the complete example
 
 Use the [Digits notebook](../notebooks/01_quickstart_digits.ipynb) for a basic plot. The snippets on this page demonstrate the advanced plotting helpers.
+
+
+### Compare rival ranks across embeddings
+
+The first row shows the order in feature space; each subsequent row shows
+one map. Colors follow class labels, not rank positions. Equals signs mark
+ties instead of implying a strict order.
+
+```python
+from imste import class_rival_ranks
+from imste.visualization import plot_class_rival_order
+
+reference = class_rival_ranks(X, labels, sample_indices=rows)
+results = {
+    name: reference.compare(class_rival_ranks(Y, labels, sample_indices=rows))
+    for name, Y in embeddings.items()
+}
+fig, ax = plot_class_rival_order(results, source_class=4, title="MNIST rivals to 4")
+```
