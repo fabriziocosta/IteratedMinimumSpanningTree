@@ -78,3 +78,26 @@ The pass is skipped for non-2D fits and graph-only fits without feature
 vectors. Neighbour search is exact in 2D; large dense Euclidean inputs use
 approximate candidates in feature space. In Explorer, find these three
 controls in **Advanced Parameters**. Existing maps are unchanged.
+
+## Experimental cluster bridges
+
+`use_n_clusters=None` (default) leaves the original graph unchanged. Try
+`IteratedMinimumSpanningTreeEmbedder(n_msts=5, use_n_clusters=10)` to find ten
+roughly equal groups without class labels. Explorer exposes this as **Cluster
+bridges** under **Parameters**; leave it blank to turn it off.
+
+The feature fit estimates local density, links points to earlier (denser) points,
+and prefers subtree cuts when those cuts can keep groups near the target size.
+When a connected cut cannot meet the size bounds, it splits that part in
+depth-first tree order. Consequently, a balanced group need not be connected.
+For each point the bridge search finds candidates in other groups rather than
+materializing a full distance matrix. The original MSTs remain in place. The
+extra trees skip already-used edges, connect different groups only, and start
+at the next rank after the last ordinary one. With five ordinary trees this
+usually gives ranks 6–10 for the five extra trees.
+
+This option currently requires dense Euclidean features (`fit(X)`, not
+`fit_graph()`). If the sparse candidate graph cannot support the requested
+number of distinct spanning trees, the fit reports that rather than adding
+same-group edges. Try fewer MSTs or a different cluster count. Inspect
+`bridge_clusters_` and `bridge_edge_count_` after fitting.

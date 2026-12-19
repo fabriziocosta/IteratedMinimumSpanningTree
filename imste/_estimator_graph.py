@@ -50,6 +50,10 @@ class _EstimatorGraphMethods:
         """
         fit_started = time.perf_counter()
         options = self._validated_fit_options()
+        if self.use_n_clusters is not None:
+            raise ValueError("use_n_clusters is available for feature-based fit(X), not fit_graph().")
+        self.bridge_clusters_ = None
+        self.bridge_edge_count_ = 0
         if options["include_knn_attraction"]:
             raise ValueError(
                 "include_knn_attraction is available for feature-based fit(X), "
