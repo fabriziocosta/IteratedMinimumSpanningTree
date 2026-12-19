@@ -43,7 +43,7 @@ not just edges sampled during fitting. It jumps to the original position of its
 densest strictly denser direct neighbor. If none is denser, it stays put.
 The jump runs once; points can land on the same coordinates.
 
-In **Explorer → IMSTE parameters**, turn off **Density compaction** to hide
+In Explorer’s **Advanced Parameters**, turn off **Density compaction** to hide
 the sparse fraction and density-neighbor count. Previously saved maps do not
 change; refitting a saved map with compaction enabled uses the new full jump.
 

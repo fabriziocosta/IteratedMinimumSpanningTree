@@ -108,10 +108,9 @@ again. Files selected but not yet imported need to be chosen again.
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
-   The **Parameters** panel contains MSTs, epochs, negative ratio, and optional
-   density compaction. The sparse fraction and density neighbours appear when enabled.
-   **Advanced Parameters** contains all settings. The panels open independently
-   and edits in either update both.
+   **Parameters** shows MSTs and epochs. **Advanced Parameters** also includes
+   negative ratio and density compaction. The sparse fraction and density
+   neighbours appear only when compaction is enabled.
    New Explorer fits use 2 MSTs, 999 epochs, zero label strength and a negative
    ratio of 2. Compaction is on by default for 2D fits with features.
    When opening an earlier map, **Reuse this map’s fit settings** restores
@@ -260,7 +259,7 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Optional density compaction
 
-In **IMSTE parameters**, turn off **Density compaction** to skip the pass.
+In **IMSTE parameters → Advanced Parameters**, turn off **Density compaction** to skip the pass.
 By default it considers the least dense 99% of rows, estimating density from
 the 10th feature-space neighbour. Each eligible point jumps once, all the way
 to the original position of its densest strictly denser direct tree neighbour.

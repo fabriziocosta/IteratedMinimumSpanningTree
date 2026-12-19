@@ -37,7 +37,7 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'negative_ratio', 'density_compaction', 'density_compaction_sparse_fraction', 'density_compaction_neighbors',
+  'n_msts', 'n_epochs',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
