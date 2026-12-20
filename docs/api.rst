@@ -188,3 +188,39 @@ These helpers operate on PyTorch tensors and require the ``gpu`` extra.
 .. autofunction:: imste.losses.log_attraction_loss
 
 .. autofunction:: imste.losses.logistic_repulsion_loss
+
+
+Hierarchy preservation
+----------------------
+
+Hierarchy preservation compares nested, label-free groups in the original
+features and the embedding. It builds two independent Euclidean
+hierarchical clusterings (average linkage by default), cuts them at the
+same group counts, and averages the adjusted Rand agreement. One means
+exact agreement, zero is chance-level agreement, and negative values
+are possible. It does not measure gap sizes or rival class order.
+
+Use a fixed uniform subset on large datasets. Both trees use the same
+observations. Cache the reference when comparing several maps:
+
+.. code-block:: python
+
+   import numpy as np
+   from imste import hierarchy_preservation, hierarchy_profile
+
+   rows = np.random.default_rng(0).choice(len(X), min(3000, len(X)), replace=False)
+   result = hierarchy_preservation(X, embedding, sample_indices=rows)
+   print(result.score, result.scores_by_cluster_count)
+
+   reference = hierarchy_profile(X, sample_indices=rows)
+   for name, coordinates in embeddings.items():
+       print(name, reference.compare(
+           hierarchy_profile(coordinates, sample_indices=rows)
+       ).score)
+
+.. autofunction:: hierarchy_preservation
+.. autofunction:: hierarchy_profile
+.. autoclass:: HierarchyPreservationResult
+   :members:
+.. autoclass:: HierarchyProfile
+   :members:

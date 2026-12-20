@@ -21,6 +21,10 @@ from .metrics import (
     class_rival_point_ranks,
     class_rival_ranks,
     embedding_knn_balanced_accuracy,
+    HierarchyProfile,
+    HierarchyPreservationResult,
+    hierarchy_profile,
+    hierarchy_preservation,
 )
 from .losses import (
     log_attraction_loss,
@@ -41,6 +45,10 @@ __all__ = [
     "ClassRivalPointRanks",
     "class_rival_ranks",
     "embedding_knn_balanced_accuracy",
+    "HierarchyProfile",
+    "HierarchyPreservationResult",
+    "hierarchy_profile",
+    "hierarchy_preservation",
     "ClassRivalOrderResult",
     "ClassRivalRanks",
     "log_attraction_loss",

@@ -28,15 +28,23 @@ shortlist candidate rivals; distances between a small set of actual
 members determine which rival is closer in feature space. The loss acts
 on the coordinates of the supernodes only. It penalizes reversed
 distance orders and leaves already-correct comparisons unpenalized.
+A second, label-free term builds an average-linkage reference tree on the
+supernode features. Across several cuts, it encourages a node to stay
+closer to a member of its own group than to a node in a different group.
+It uses a differentiable relative-distance margin as a proxy for the hard
+hierarchy preservation score. Clustering is not repeated in the optimizer.
+Large coarse graphs use at most 2,048 sampled supernodes for this term.
 
 At full resolution the usual IMSTE optimizer takes over, without the
-coarse ordinal loss. There is no new setting. Explicit initial
+coarse losses. There is no new setting. Explicit initial
 coordinates, a disabled or absent hierarchy, and graph fits without
 reference features do not use the coarse loss. It runs for Euclidean and
 cosine feature geometry; other metrics retain their previous initializer.
 
 ``hierarchy_ordinal_levels_`` records the comparison count and loss before
 and after refinement for each level where comparisons are available.
+The grouping term additionally logs hierarchy_comparisons, hierarchy_before,
+and hierarchy_after in each record.
 The old density compaction pass and its settings are retired.
 Saved Explorer maps are not re-embedded when opened.
 

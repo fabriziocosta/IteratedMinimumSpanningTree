@@ -1,4 +1,4 @@
-"""Label-aware evaluation of an embedding, independent of how it was fitted."""
+"""Label-aware and label-free evaluation of a fitted embedding."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ from numbers import Integral, Real
 
 from joblib import effective_n_jobs
 import numpy as np
+from scipy.cluster.hierarchy import cut_tree, linkage
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import pdist, squareform
 from scipy.sparse import issparse
 from scipy.stats import rankdata
-from sklearn.metrics import balanced_accuracy_score
+from sklearn.metrics import adjusted_rand_score, balanced_accuracy_score, pairwise_distances
 from sklearn.model_selection import StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
 from sklearn.utils.validation import check_array
@@ -452,3 +454,120 @@ def class_rival_order_pointwise(
     reference = class_rival_point_ranks(X, labels, metric=input_metric, **options)
     mapped = class_rival_point_ranks(embedding, labels, metric=embedding_metric, **options)
     return reference.compare(mapped, tie_tolerance=tie_tolerance)
+
+
+@dataclass(frozen=True)
+class HierarchyPreservationResult:
+    """Mean adjusted Rand agreement and the separate scores at each cut."""
+
+    score: float
+    cluster_counts: tuple[int, ...]
+    per_scale: tuple[float, ...]
+    n_samples: int
+
+    @property
+    def scores_by_cluster_count(self) -> dict[int, float]:
+        """Adjusted Rand scores keyed by the number of clusters."""
+        return dict(zip(self.cluster_counts, self.per_scale))
+
+
+@dataclass(frozen=True)
+class HierarchyProfile:
+    """Aligned dendrogram cuts that can be reused across embedding methods."""
+
+    cluster_counts: tuple[int, ...]
+    sample_indices: np.ndarray
+    partitions: np.ndarray
+    method: str
+    input_rows: int
+    collapsed: bool = False
+
+    def compare(self, embedding: HierarchyProfile) -> HierarchyPreservationResult:
+        """Score another profile of the same rows at the same resolutions."""
+        if not isinstance(embedding, HierarchyProfile):
+            raise TypeError("embedding must be a HierarchyProfile.")
+        if (self.input_rows != embedding.input_rows or self.method != embedding.method
+                or self.cluster_counts != embedding.cluster_counts
+                or not np.array_equal(self.sample_indices, embedding.sample_indices)):
+            raise ValueError("Profiles must use the same rows, linkage, and cluster counts.")
+        if self.collapsed:
+            raise ValueError("The reference has no distinct sampled positions.")
+        if embedding.collapsed:
+            scores = (0.0,) * len(self.cluster_counts)
+        else:
+            scores = tuple(float(adjusted_rand_score(a, b))
+                           for a, b in zip(self.partitions.T, embedding.partitions.T))
+        return HierarchyPreservationResult(float(np.mean(scores)), self.cluster_counts, scores,
+                                           len(self.sample_indices))
+
+
+def _hierarchy_cluster_counts(cluster_counts, n_samples: int) -> tuple[int, ...]:
+    if n_samples < 3:
+        raise ValueError("At least three sampled rows are needed.")
+    if cluster_counts is None:
+        return tuple(k for k in (8, 16, 32, 64) if k < n_samples) or (2,)
+    try:
+        counts = tuple(cluster_counts)
+    except TypeError as exc:
+        raise ValueError("cluster_counts must be a sequence of integers.") from exc
+    if (not counts or any(isinstance(k, (bool, np.bool_)) or not isinstance(k, Integral)
+                          or not 2 <= k < n_samples for k in counts)
+            or len(set(counts)) != len(counts)):
+        raise ValueError("cluster_counts must contain distinct integers from 2 to n_samples - 1.")
+    return tuple(sorted(int(k) for k in counts))
+
+
+def _hierarchy_partitions(X, counts, method="average"):
+    # scipy linkage on sparse inputs would require densifying the feature matrix.
+    # Convert only the sample-sized distance matrix to condensed form instead.
+    if issparse(X):
+        distances = pairwise_distances(X, metric="euclidean")
+        np.fill_diagonal(distances, 0)
+        distances = squareform(distances, checks=False)
+    else:
+        distances = pdist(X, metric="euclidean")
+    if not np.any(distances):
+        return np.zeros((X.shape[0], len(counts)), dtype=np.intp), True
+    return cut_tree(linkage(distances, method=method), n_clusters=counts), False
+
+
+def hierarchy_profile(
+    X, *, cluster_counts=None, sample_indices=None, method: str = "average",
+) -> HierarchyProfile:
+    """Build label-free Euclidean hierarchy cuts on a matched row subset.
+
+    By default use 8, 16, 32 and 64 clusters where possible (or two clusters
+    for tiny samples). Specify `sample_indices` explicitly for large data:
+    exact hierarchical clustering stores quadratic pair distances. Use the
+    same feature transform as the fit and the same row identities in all
+    profiles. Average linkage is the default; complete, single and Ward
+    linkage are available as sensitivity checks. Tied merges follow SciPy's
+    deterministic ordering of the sampled rows.
+    """
+    if method not in ("average", "complete", "single", "ward"):
+        raise ValueError("method must be average, complete, single, or ward.")
+    values = X if issparse(X) else np.asarray(X)
+    if len(values.shape) != 2:
+        raise ValueError("X must be a two-dimensional feature matrix.")
+    n = values.shape[0]
+    rows = _sample_rows(sample_indices, n)
+    counts = _hierarchy_cluster_counts(cluster_counts, len(rows))
+    values = check_array(values[rows], dtype=np.float64, accept_sparse="csr")
+    partitions, collapsed = _hierarchy_partitions(values, counts, method)
+    return HierarchyProfile(counts, _readonly(rows), _readonly(partitions), method, n, collapsed)
+
+
+def hierarchy_preservation(
+    X, embedding, *, cluster_counts=None, sample_indices=None, method: str = "average",
+) -> HierarchyPreservationResult:
+    """Measure whether nested groups survive an embedding, without class labels.
+
+    Build separate trees on the same observations and compare corresponding
+    cuts by adjusted Rand index. The unweighted mean across resolutions is
+    `result.score`: one is exact agreement, zero is chance-level agreement,
+    and negative values are possible. The measure does not compare merge
+    heights or the relative widths of gaps. If the map is completely
+    collapsed, it receives zero; a collapsed reference is undefined.
+    """
+    kwargs = dict(cluster_counts=cluster_counts, sample_indices=sample_indices, method=method)
+    return hierarchy_profile(X, **kwargs).compare(hierarchy_profile(embedding, **kwargs))

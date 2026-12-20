@@ -9,10 +9,11 @@ from scipy.spatial.distance import cdist
 from sklearn.neighbors import NearestNeighbors
 
 from ._multilevel import aggregate_features_by_group
+from .metrics import _hierarchy_cluster_counts, _hierarchy_partitions
 
 
 @njit(cache=True)
-def _loss_and_gradient(coordinates, constraints):
+def _loss_and_gradient(coordinates, constraints, margin=0.):
     grad = np.zeros_like(coordinates)
     loss = 0.0
     for row in constraints:
@@ -21,7 +22,7 @@ def _loss_and_gradient(coordinates, constraints):
         xb = coordinates[i] - coordinates[b]
         da = np.dot(xa, xa) + 1e-5
         db = np.dot(xb, xb) + 1e-5
-        reversal = .5 * np.log(da / db)
+        reversal = .5 * np.log(da / db) + margin
         if reversal <= 0:
             continue
         weight = min(row[3] / .18, 1.)
@@ -34,12 +35,13 @@ def _loss_and_gradient(coordinates, constraints):
     return loss / max(1, len(constraints)), grad / max(1, len(constraints))
 
 
-def _constraints(features, groups, seed):
+def _constraints(features, groups, seed, *, means=None):
     rng = np.random.default_rng(seed)
     n = int(groups.max()) + 1
     if n < 3:
         return np.empty((0, 4), dtype=np.float64)
-    means = aggregate_features_by_group(features, groups)
+    if means is None:
+        means = aggregate_features_by_group(features, groups)
     # Use the exact short-list. Bound temporary memory for large quotients.
     if n <= 2048 and not issparse(means):
         distance = cdist(means, means)
@@ -97,14 +99,50 @@ def _constraints(features, groups, seed):
     return np.ascontiguousarray(np.concatenate(constraints), dtype=np.float64)
 
 
+def _group_constraints(means, seed):
+    """Balanced same-group versus other-group comparisons at each tree cut.
+
+    Large quotients use a bounded set of supernodes for the exact reference
+    hierarchy. No class labels or map coordinates are used to pick triplets.
+    """
+    rng = np.random.default_rng(seed)
+    n = means.shape[0]
+    sample = (np.arange(n) if n <= 2048 else
+              np.sort(rng.choice(n, size=2048, replace=False)))
+    levels = _hierarchy_cluster_counts(None, len(sample))
+    partitions, collapsed = _hierarchy_partitions(means[sample], levels)
+    if collapsed:
+        return np.empty((0, 4), dtype=np.float64)
+    result = []
+    for assigned in partitions.T:
+        blocks = []
+        for label in np.unique(assigned):
+            members = np.flatnonzero(assigned == label)
+            outside = np.flatnonzero(assigned != label)
+            if len(members) < 2 or not len(outside):
+                continue
+            # Pick a different group member using nonzero cyclic offsets.
+            anchor = np.repeat(np.arange(len(members)), 4)
+            friend = (anchor + rng.integers(1, len(members), len(anchor))) % len(members)
+            rival = rng.choice(outside, len(anchor))
+            blocks.append(np.column_stack((sample[members[anchor]], sample[members[friend]],
+                                           sample[rival], np.full(len(anchor), .18))))
+        if blocks:
+            result.append(np.concatenate(blocks))
+    return (np.ascontiguousarray(np.concatenate(result), dtype=np.float64) if result
+            else np.empty((0, 4), dtype=np.float64))
+
+
 def refine_quotient_order(coordinates, features, groups, *, random_state=None):
-    """Refine a coarse layout in place without freezing coordinates or adding fit options."""
+    """Optimize distance order and multiscale grouping on coarse nodes only."""
     if len(coordinates) < 3 or len(groups) <= len(coordinates):
         return None
     if not np.isfinite(coordinates).all():
         return None
-    constraints = _constraints(features, groups, random_state)
-    if not len(constraints):
+    means = aggregate_features_by_group(features, groups)
+    constraints = _constraints(features, groups, random_state, means=means)
+    grouping = _group_constraints(means, random_state)
+    if not len(constraints) and not len(grouping):
         return None
     center = coordinates.mean(axis=0, dtype=np.float64)
     z0 = coordinates.astype(np.float64) - center
@@ -112,27 +150,36 @@ def refine_quotient_order(coordinates, features, groups, *, random_state=None):
     z0 /= scale
     n = len(z0)
     pull = .35
+    group_weight = .25
+    # ARI on hard clustering cuts is not differentiable. Enforce the same
+    # comparisons smoothly, with a small relative distance margin.
+    margin = .10
+
+    def terms(z):
+        ordinal, ordinal_grad = _loss_and_gradient(z, constraints)
+        hierarchy, hierarchy_grad = _loss_and_gradient(z, grouping, margin)
+        return ordinal, hierarchy, ordinal_grad + group_weight * hierarchy_grad
 
     def objective(flat):
         z = flat.reshape(z0.shape)
-        loss, grad = _loss_and_gradient(z, constraints)
+        ordinal, hierarchy, grad = terms(z)
         delta = z - z0
-        return loss + pull * np.square(delta).mean(), (
+        return ordinal + group_weight * hierarchy + pull * np.square(delta).mean(), (
             grad + 2 * pull / z0.size * delta
         ).ravel()
 
-    before, _ = _loss_and_gradient(z0, constraints)
-    if before == 0:
-        return {"nodes": n, "comparisons": len(constraints), "before": 0.0, "after": 0.0}
-    result = minimize(
-        objective, z0.ravel(), jac=True, method="L-BFGS-B",
-        options={"maxiter": 100, "ftol": 1e-9},
-    )
-    delta = result.x.reshape(z0.shape)
-    after, _ = _loss_and_gradient(delta, constraints)
-    if np.isfinite(delta).all() and np.isfinite(after) and after <= before:
-        coordinates[:] = delta * scale + center
-    else:
-        after = before
+    before, hier_before, _ = terms(z0)
+    loss_before = before + group_weight * hier_before
+    after, hier_after = before, hier_before
+    if loss_before > 0:
+        result = minimize(
+            objective, z0.ravel(), jac=True, method="L-BFGS-B",
+            options={"maxiter": 100, "ftol": 1e-9},
+        )
+        delta = result.x.reshape(z0.shape)
+        if np.isfinite(delta).all() and np.isfinite(result.fun) and result.fun <= loss_before:
+            after, hier_after, _ = terms(delta)
+            coordinates[:] = delta * scale + center
     return {"nodes": n, "comparisons": len(constraints), "before": float(before),
-            "after": float(after)}
+            "after": float(after), "hierarchy_comparisons": len(grouping),
+            "hierarchy_before": float(hier_before), "hierarchy_after": float(hier_after)}

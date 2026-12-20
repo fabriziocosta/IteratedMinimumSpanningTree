@@ -848,7 +848,7 @@ class IteratedMinimumSpanningTreeEmbedder(
 
                 if self._active_mst_progress_callback is not None:
                     self._active_mst_progress_callback(
-                        0, 1, f"Preserving coarse order ({len(coordinates):,} nodes)"
+                        0, 1, f"Preserving coarse groups and order ({len(coordinates):,} nodes)"
                     )
                 diagnostic = refine_quotient_order(
                     coordinates, pca_features, original_groups[level_index - 1],
@@ -859,7 +859,7 @@ class IteratedMinimumSpanningTreeEmbedder(
                     self.hierarchy_ordinal_levels_.append(diagnostic)
                 if self._active_mst_progress_callback is not None:
                     self._active_mst_progress_callback(
-                        1, 1, f"Preserved coarse order ({len(coordinates):,} nodes)"
+                        1, 1, f"Preserved coarse groups and order ({len(coordinates):,} nodes)"
                     )
         return coordinates
 
