@@ -531,7 +531,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         embedding_started = time.perf_counter()
         self.multilevel_initialization_time_ = 0.0
-        self.hierarchy_ordinal_levels_ = []
+        self.hierarchy_grouping_levels_ = []
         rng = np.random.RandomState(self.random_state)
         seed = int(rng.randint(0, np.iinfo(np.int32).max))
         pca_features = (
@@ -844,22 +844,22 @@ class IteratedMinimumSpanningTreeEmbedder(
                         f"Refined level {level_index + 1}",
                     )
             if level_index and original_groups:
-                from ._hierarchy_ordinal import refine_quotient_order
+                from ._hierarchy_grouping import refine_quotient_hierarchy
 
                 if self._active_mst_progress_callback is not None:
                     self._active_mst_progress_callback(
-                        0, 1, f"Preserving coarse groups and order ({len(coordinates):,} nodes)"
+                        0, 1, f"Preserving coarse groups ({len(coordinates):,} nodes)"
                     )
-                diagnostic = refine_quotient_order(
+                diagnostic = refine_quotient_hierarchy(
                     coordinates, pca_features, original_groups[level_index - 1],
                     random_state=None if self.random_state is None
                     else self.random_state + len(levels) - level_index,
                 )
                 if diagnostic is not None:
-                    self.hierarchy_ordinal_levels_.append(diagnostic)
+                    self.hierarchy_grouping_levels_.append(diagnostic)
                 if self._active_mst_progress_callback is not None:
                     self._active_mst_progress_callback(
-                        1, 1, f"Preserved coarse groups and order ({len(coordinates):,} nodes)"
+                        1, 1, f"Preserved coarse groups ({len(coordinates):,} nodes)"
                     )
         return coordinates
 

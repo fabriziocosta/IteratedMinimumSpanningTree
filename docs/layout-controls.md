@@ -1,7 +1,7 @@
 # Layout controls
 
 A default fit builds five spanning trees and optimizes the layout for 999
-epochs with zero label strength. Coarse ordering runs during multilevel initialization. Existing Explorer maps retain
+epochs with zero label strength. Coarse grouping runs during multilevel initialization. Existing Explorer maps retain
 their coordinates.
 
 ## Sampling the later-tree edges
@@ -19,33 +19,22 @@ associated negative draws, not the cost of building the trees.
 - `mst_sampling_mode="trees"` uses whole-tree sampling instead.
   `sampled_msts_per_epoch=5` applies only in that mode.
 
-## Coarse ordering
+## Coarse grouping
 
-When the default multilevel initializer builds a hierarchy, IMSTE now
-refines each coarsened graph before expanding it. The groups come from
-the existing ranked MST graph, not a second clustering pass. Group means
-shortlist candidate rivals; distances between a small set of actual
-members determine which rival is closer in feature space. The loss acts
-on the coordinates of the supernodes only. It penalizes reversed
-distance orders and leaves already-correct comparisons unpenalized.
-A second, label-free term builds an average-linkage reference tree on the
-supernode features. Across several cuts, it encourages a node to stay
-closer to a member of its own group than to a node in a different group.
-It uses a differentiable relative-distance margin as a proxy for the hard
-hierarchy preservation score. Clustering is not repeated in the optimizer.
-Large coarse graphs use at most 2,048 sampled supernodes for this term.
+When multilevel initialization builds a hierarchy, the existing MST graph
+determines the supernodes. At every coarse level, a label-free
+average-linkage reference tree on their pooled features provides groups
+at several scales. The loss encourages a supernode to be closer to its
+own group than to another group, with a small relative margin. It runs
+after the edge-based layout and before expansion, not on the original
+points. The reference tree is built once per level on at most 2,048
+supernodes, and it does not replace the MST hierarchy.
 
-At full resolution the usual IMSTE optimizer takes over, without the
-coarse losses. There is no new setting. Explicit initial
-coordinates, a disabled or absent hierarchy, and graph fits without
-reference features do not use the coarse loss. It runs for Euclidean and
-cosine feature geometry; other metrics retain their previous initializer.
-
-``hierarchy_ordinal_levels_`` records the comparison count and loss before
-and after refinement for each level where comparisons are available.
-The grouping term additionally logs hierarchy_comparisons, hierarchy_before,
-and hierarchy_after in each record.
-The old density compaction pass and its settings are retired.
+This has no additional settings. Explicit initial coordinates, a disabled
+or absent hierarchy, and graph fits without reference features skip the
+coarse loss. It runs with Euclidean and cosine feature geometry.
+`hierarchy_grouping_levels_` logs `hierarchy_comparisons`,
+`hierarchy_before`, and `hierarchy_after` for each eligible level.
 Saved Explorer maps are not re-embedded when opened.
 
 ## Centroid neighbour repair

@@ -272,7 +272,7 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Coarse layout and cluster colours
 
-The standard multilevel layout applies the ordering loss on coarsened graphs
+The standard multilevel layout applies the multiscale grouping loss on coarsened graphs
 before expanding them. There are no additional settings for the loss, and the
 full-resolution fit and existing saved map coordinates are unchanged by this change.
 See [Layout controls](../docs/layout-controls.md).

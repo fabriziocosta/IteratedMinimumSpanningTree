@@ -38,7 +38,7 @@ class _EstimatorGraphMethods:
         ``None`` and NaN entries are treated as unknown in either mode.
         ``init_features`` optionally supplies the sample-by-feature matrix used
         for standardized PCA initialization and coarse rival ordering.
-        Without features, the coarse order pass is skipped. ``init_coordinates`` can instead
+        Without features, the coarse grouping pass is skipped. ``init_coordinates`` can instead
         supply a complete initial embedding with one row per graph node and one
         column per output dimension; it takes precedence over PCA and the
         estimator's ``init_coordinates`` parameter. All rows must follow the

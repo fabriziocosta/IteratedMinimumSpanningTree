@@ -135,7 +135,7 @@ $$
 
 The edge attraction and non-edge repulsion below govern the regular layout,
 including the final point-level fit. The [optimization losses guide](optimization-losses.md)
-describes the additional distance-order and grouping penalties used only on
+describes the additional multiscale grouping penalty used only on
 coarsened graphs, before expansion.
 
 Each sample receives a trainable coordinate stored as a contiguous float32

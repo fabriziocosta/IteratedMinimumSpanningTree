@@ -152,7 +152,7 @@ By default, the smallest graph starts from PCA of its pooled group features. To 
 
 The smallest graph's weighted quotient edges are optimized for `multilevel_epochs`. At each coarse level, the CPU or GPU optimizer selected by the estimator uses the direct quotient edge weights, normalized by their total weight.
 
-If a coarse graph has no edges, its edge-based optimization is skipped. When reference features are available, the [coarse ordering and grouping terms](optimization-losses.md) can still refine eligible supernodes before expansion.
+If a coarse graph has no edges, its edge-based optimization is skipped. When reference features are available, the [coarse multiscale grouping loss](optimization-losses.md) can still refine eligible supernodes before expansion.
 
 ## Step 8: Expand coordinates to the next finer graph
 
@@ -164,7 +164,7 @@ $$
 
 Here, $g(i)$ is the group containing vertex $i$, and $y_{g(j)}$ is the current coordinate of a neighbouring group. When at least one external group neighbour exists, this average becomes the vertex's initial coordinate. If there are no external group neighbours, the vertex starts close to its own group's coordinate, with small seeded jitter scaled to the current layout.
 
-Then the optimizer refines that finer graph for `multilevel_epochs`. At every level that is still coarsened, the ordering and grouping terms refine the coordinates before the next expansion. No coarse term acts on the full graph.
+Then the optimizer refines that finer graph for `multilevel_epochs`. At every level that is still coarsened, the grouping loss refines the coordinates before the next expansion. No coarse term acts on the full graph.
 
 ```{mermaid}
 flowchart TD
