@@ -34,7 +34,8 @@ Choose a path
 * **New rows after fitting:** :doc:`inductive-guide`
 * **Text, images, or graph inputs:** :doc:`preprocessing-guide`
 * **A supplied sparse distance graph:** see :doc:`api`
-* **Sampling and coarse ordering:** :doc:`layout-controls`
+* **Losses in coarse and final layouts:** :doc:`optimization-losses`
+* **Sampling and coarse refinement:** :doc:`layout-controls`
 * **Faster initial layouts:** :doc:`multilevel-initialization`
 * **Parameter search and visualization:** :doc:`tuning-guide` and
   :doc:`visualization-guide`
@@ -59,6 +60,7 @@ default, exact Prim is available, and CPU optimization works without PyTorch.
 
    preprocessing-guide
    layout-controls
+   optimization-losses
    multilevel-initialization
    tuning-guide
    visualization-guide

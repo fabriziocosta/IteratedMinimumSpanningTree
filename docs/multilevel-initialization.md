@@ -148,11 +148,11 @@ flowchart LR
 
 ## Step 7: Lay out the smallest graph
 
-By default, the smallest graph starts from PCA of its pooled group features. To build these features, the estimator averages the original feature rows in each coarsest group, then applies the same feature-standardization and PCA initialization used by the regular estimator. If there are no features available, or `pca_init=False`, it starts from seeded random coordinates instead. Feature values affect only this initial layout; they do not affect which vertices were grouped or how quotient edges were weighted. Positive `label_strength` or `target_strength` changes grouping and quotient weights through the adjusted graph-edge weights.
+By default, the smallest graph starts from PCA of its pooled group features. To build these features, the estimator averages the original feature rows in each coarsest group, then applies the same feature-standardization and PCA initialization used by the regular estimator. If there are no features available, or `pca_init=False`, it starts from seeded random coordinates instead. Feature values also supply the coarse refinement comparisons, but do not change which vertices were contracted or how quotient edges were weighted (apart from graph construction and optional supervised weights). Positive `label_strength` or `target_strength` changes grouping and quotient weights through the adjusted graph-edge weights.
 
 The smallest graph's weighted quotient edges are optimized for `multilevel_epochs`. At each coarse level, the CPU or GPU optimizer selected by the estimator uses the direct quotient edge weights, normalized by their total weight.
 
-If the smallest graph has no edges, there is nothing to optimize at that level; the coordinate expansion steps still proceed.
+If a coarse graph has no edges, its edge-based optimization is skipped. When reference features are available, the [coarse ordering and grouping terms](optimization-losses.md) can still refine eligible supernodes before expansion.
 
 ## Step 8: Expand coordinates to the next finer graph
 
@@ -164,7 +164,7 @@ $$
 
 Here, $g(i)$ is the group containing vertex $i$, and $y_{g(j)}$ is the current coordinate of a neighbouring group. When at least one external group neighbour exists, this average becomes the vertex's initial coordinate. If there are no external group neighbours, the vertex starts close to its own group's coordinate, with small seeded jitter scaled to the current layout.
 
-Then the optimizer refines that finer graph for `multilevel_epochs`. The same expansion and refinement steps repeat until coordinates exist for every original vertex.
+Then the optimizer refines that finer graph for `multilevel_epochs`. At every level that is still coarsened, the ordering and grouping terms refine the coordinates before the next expansion. No coarse term acts on the full graph.
 
 ```{mermaid}
 flowchart TD

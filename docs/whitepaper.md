@@ -133,6 +133,11 @@ $$
 
 ## 4. Coordinate objective
 
+The edge attraction and non-edge repulsion below govern the regular layout,
+including the final point-level fit. The [optimization losses guide](optimization-losses.md)
+describes the additional distance-order and grouping penalties used only on
+coarsened graphs, before expansion.
+
 Each sample receives a trainable coordinate stored as a contiguous float32
 array. By default, `fit(X)` initializes it from PCA scores computed on
 feature-wise standardized input, then applies one global scale so all scores
@@ -178,7 +183,7 @@ and multiplies each attraction update by its effective weight. Both modes
 divide positive updates by $\sum_{(i,j)\in E}\widetilde{w}_{ij}$; negative
 updates are normalized by the eligible sampled-pair count for that epoch.
 
-This logarithmic objective is the only built-in attraction. It always acts on
+This is the built-in **edge attraction** term. It always acts on
 squared Euclidean distances and uses the edge weights and weight-sum
 normalization described above.
 

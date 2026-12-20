@@ -59,13 +59,14 @@ to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
 
 New Python and Explorer fits use five trees, 999 epochs and zero label strength.
-The multilevel initializer preserves feature-space rival orders on the
-coarsened MST graphs before expanding them. The usual optimizer handles the
+The multilevel initializer encourages feature-space distance order and
+nested grouping on coarsened MST graphs before expanding them. The usual optimizer handles the
 full-resolution fit. There is no new setting and no post-fit density compaction.
 
 ## Documentation and Explorer
 
 - [Getting started](docs/getting-started.md) and [documentation](https://imste.readthedocs.io/en/latest/)
+- [Optimization losses](docs/optimization-losses.md): coarse grouping and ordering, and the final layout objective
 - [New rows with InductiveIMSTE](docs/inductive-guide.md)
 - [Preprocessing](docs/preprocessing-guide.md), [tuning](docs/tuning-guide.md), and [visualization](docs/visualization-guide.md)
 - [Class-rival benchmarks](docs/api.rst#class-rival-order): pooled and pointwise order agreement
