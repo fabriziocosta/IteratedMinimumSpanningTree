@@ -69,8 +69,8 @@ controls in **Advanced Parameters**. Existing maps are unchanged.
 
 `use_n_clusters=None` (default) leaves the original graph unchanged. Try
 `IteratedMinimumSpanningTreeEmbedder(n_msts=5, use_n_clusters=10)` to find ten
-roughly equal groups without class labels. Explorer exposes this as **Cluster
-bridges** under **Parameters**; leave it blank to turn it off.
+roughly equal groups without class labels. This is a Python experiment, not an
+Explorer fit option. Saved Explorer maps keep their existing cluster colours.
 
 The feature fit estimates local density, links points to earlier (denser) points,
 and prefers subtree cuts when those cuts can keep groups near the target size.

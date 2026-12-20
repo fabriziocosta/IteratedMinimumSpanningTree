@@ -277,6 +277,6 @@ before expanding them. There are no additional settings for the loss, and the
 full-resolution fit and existing saved map coordinates are unchanged by this change.
 See [Layout controls](../docs/layout-controls.md).
 
-In the map's **Display** controls, choose **Color: cluster** to see the groups
-assigned when Cluster bridges was used. This is independent of the dataset's
-class labels. The cluster legend can hide groups, including for viewport refits.
+In the map's **Display** controls, choose **Color: cluster** on saved maps
+that already have cluster assignments. New Explorer fits and refits do not
+build cluster bridges. The cluster legend can still hide groups.

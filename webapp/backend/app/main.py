@@ -65,7 +65,7 @@ _excluded_params = {"progress_callback", "mst_progress_callback", "input_preproc
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
     for name in ("n_msts", "n_epochs", "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
-                 "neighbor_repair_min_mutual", "use_n_clusters")
+                 "neighbor_repair_min_mutual")
 }
 _EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
 
@@ -1037,7 +1037,7 @@ def _retired_estimator_option(name: str) -> bool:
         name.startswith(("gravity_", "mean_shift_", "density_compaction_"))
         or name in {
             "recall_refinement", "recall_k", "recall_steps",
-            "stepwise_refinement", "intermediate_dimensions", "density_compaction",
+            "stepwise_refinement", "intermediate_dimensions", "density_compaction", "use_n_clusters",
         }
     )
 
@@ -1066,9 +1066,6 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     repair_k, repair_min = options["neighbor_repair_neighbors"], options["neighbor_repair_min_mutual"]
     if type(repair_k) is not int or type(repair_min) is not int or not 2 <= repair_min <= repair_k:
         raise HTTPException(400, "Minimum mutual neighbours must be between 2 and the repair neighbour count.")
-    clusters = options["use_n_clusters"]
-    if clusters is not None and (type(clusters) is not int or clusters < 2):
-        raise HTTPException(400, "Cluster bridges must be blank or a whole number of at least 2.")
     epochs = options["n_epochs"]
     if type(epochs) is not int or epochs < 0:
         raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")
@@ -1230,11 +1227,6 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
     estimator = _without_retired_passes(base.get("estimator") or {})
     estimator.update(n_components=2, init_coordinates=None)
     estimator["n_msts"] = min(estimator.get("n_msts", _EXPLORER_FIT_DEFAULTS["n_msts"]), max(1, len(rows) // 2))
-    if estimator.get("use_n_clusters") is not None and len(rows) < max(
-        estimator["use_n_clusters"], 4 * estimator["n_msts"] + 2,
-    ):
-        # A small viewport cannot preserve the parent map's bridge budget.
-        estimator["use_n_clusters"] = None
     if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
         estimator["include_knn_attraction"] = False
     local = store.create_run(source["dataset_id"], {

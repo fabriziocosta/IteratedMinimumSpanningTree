@@ -4,7 +4,7 @@ import numpy as np
 from fastapi import BackgroundTasks
 
 from webapp.backend.app import main
-from webapp.backend.app.run_clusters import CLUSTER_COLUMN
+from webapp.backend.app.run_clusters import CLUSTER_COLUMN, save_run_clusters
 from webapp.backend.app.store import Store
 
 
@@ -20,10 +20,14 @@ def test_cluster_colors_follow_point_ids_into_viewport_refits(tmp_path, monkeypa
     feature_path = store.run_dir(run["id"]) / "features.npy"
     np.save(feature_path, np.random.default_rng(6).normal(size=(80, 4)))
     store.update_run(run["id"], status="paused", feature_path=str(feature_path))
-    main._run_fit(run["id"])
+    # A saved map produced before cluster bridges were retired from Explorer.
+    coordinates = np.random.default_rng(9).normal(size=(80, 2))
+    coordinate_path = store.run_dir(run["id"]) / "coordinates.npy"
+    np.save(coordinate_path, coordinates)
+    save_run_clusters(coordinate_path, np.arange(80) % 4)
+    store.update_run_settings(run["id"], {"estimator": estimator, "bridge_cluster_count": 4})
+    store.update_run(run["id"], status="succeeded", coordinate_path=str(coordinate_path))
     run = store.run(run["id"])
-    assert run["status"] == "succeeded", run["error"]
-    assert run["settings"]["bridge_cluster_count"] == 4
 
     view = main.view_points(run["id"], limit=100)
     points = {point["id"]: point["cluster"] for point in view["points"]}
@@ -40,6 +44,8 @@ def test_cluster_colors_follow_point_ids_into_viewport_refits(tmp_path, monkeypa
     kept = subset["settings"]["viewport_refit"]["rows"]
     assert set(map(str, kept)) == {i for i, cluster in points.items() if cluster != 1}
     assert "bridge_cluster_count" not in subset["settings"]
+    assert "use_n_clusters" not in subset["settings"]["estimator"]
+    assert store.run(run["id"])["settings"]["estimator"]["use_n_clusters"] == 4
     assert "density_compaction" not in subset["settings"]["estimator"]
     assert "density_compaction_neighbors" not in subset["settings"]["estimator"]
     assert store.run(run["id"])["settings"]["estimator"]["density_compaction"] is True

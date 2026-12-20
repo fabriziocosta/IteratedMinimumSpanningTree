@@ -45,7 +45,7 @@ function pointCategory(point: Point, colorColumn: string) {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'use_n_clusters',
+  'n_msts', 'n_epochs',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
@@ -916,19 +916,6 @@ function App() {
   }, [run?.id, run?.status, view, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => {
-    if (parameter.name === 'use_n_clusters') {
-      const count = displayedFitValue(estimator, parameter)
-      return <label key={parameter.name} className="field">
-        <span>Cluster bridges</span>
-        <input type="number" min={2} step={1} placeholder="Off" value={count == null ? '' : String(count)}
-          aria-describedby="cluster-bridges-hint"
-          onChange={(event) => {
-            const value = event.target.value === '' ? null : Number(event.target.value)
-            setEstimator((current) => ({ ...current, use_n_clusters: value }))
-          }} />
-        <small className="intake-hint" id="cluster-bridges-hint">Leave blank for off, or enter a cluster count, e.g. 10.</small>
-      </label>
-    }
     if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
@@ -1247,7 +1234,7 @@ function App() {
         </details>
         <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
           <summary>Advanced Parameters</summary>
-          <div className="parameter-grid">{parameters.filter((parameter) => parameter.name !== 'use_n_clusters').map(renderEstimatorField)}</div>
+          <div className="parameter-grid">{parameters.map(renderEstimatorField)}</div>
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>

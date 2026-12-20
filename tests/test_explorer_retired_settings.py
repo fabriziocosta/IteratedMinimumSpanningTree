@@ -7,7 +7,7 @@ def test_retired_options_are_ignored_without_changing_saved_metadata():
            "recall_refinement": True, "recall_steps": 600, "stepwise_refinement": True,
            "intermediate_dimensions": 4, "density_compaction": .99,
            "density_compaction_neighbors": 10, "density_compaction_sparse_fraction": .99,
-           "n_msts": 23}
+           "use_n_clusters": 10, "n_msts": 23}
     assert main._without_retired_passes(old) == {"n_msts": 23}
     assert main._fit_estimator_options(old)["n_msts"] == 23
     assert old["gravity_strength"] == .2

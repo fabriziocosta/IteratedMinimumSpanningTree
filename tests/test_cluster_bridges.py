@@ -49,14 +49,3 @@ def test_cluster_bridge_validation():
         IMSTE(use_n_clusters=2, device="cpu").fit(csr_matrix(X))
     with pytest.raises(ValueError, match="not fit_graph"):
         IMSTE(use_n_clusters=2, device="cpu").fit_graph(csr_matrix(np.eye(10)))
-
-
-def test_explorer_nullable_cluster_count():
-    from fastapi import HTTPException
-    from webapp.backend.app.main import _fit_estimator_options, estimator_parameters
-    assert _fit_estimator_options({})["use_n_clusters"] is None
-    assert _fit_estimator_options({"use_n_clusters": None})["use_n_clusters"] is None
-    assert _fit_estimator_options({"use_n_clusters": 10})["use_n_clusters"] == 10
-    assert next(row for row in estimator_parameters() if row["name"] == "use_n_clusters")["default"] is None
-    with pytest.raises(HTTPException, match="whole number"):
-        _fit_estimator_options({"use_n_clusters": True})
