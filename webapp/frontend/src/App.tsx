@@ -16,7 +16,7 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; decrowd_cache_source?: string; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
@@ -611,9 +611,11 @@ function App() {
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: preprocess.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
+        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: preprocess.id, reuse_base_run_id: canUpdateDecrowding ? run?.id : undefined, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
       })
-      setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
+      setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null)
+      if (!created.settings.decrowd_cache_source) setViewBounds(null)
+      setNeighborCenter(null)
     } catch (e) { setError((e as Error).message) } finally { setFitting(false) }
   }
 
@@ -980,6 +982,14 @@ function App() {
     (fitWasTuned && Object.hasOwn(run.settings.tuning_results?.best_params || {}, parameter.name))
       || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(run.settings.estimator || {}, parameter)))
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
+  const savedEstimator = withoutRetiredCompaction(run?.settings.estimator || {})
+  const canUpdateDecrowding = !!run && fitMode === 'fit' && fitUsesCurrentFeatures &&
+    !fitWasTuned && !localRefit && !run.settings.bridge_cluster_count &&
+    (run.settings.target_column || '') === targetColumn &&
+    Number(estimator.n_components ?? 2) === 2 &&
+    Number(estimator.decrowd_amount ?? 0) !== Number(savedEstimator.decrowd_amount ?? 0) &&
+    parameters.filter(parameter => parameter.name !== 'decrowd_amount').every(parameter =>
+      JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(savedEstimator, parameter)))
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : 'documents'
   const inspectHint = 'Select a point, then double-click a neighborhood tile to inspect it.'
@@ -1236,7 +1246,7 @@ function App() {
           setStartMode('pipeline'); void restoreRunConfiguration(run)
         }}>Reuse this map’s fit settings</button>}
       </> : dataset ? <>
-      <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
+      <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : canUpdateDecrowding ? 'Only the final de-crowding pass needs to run.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
       {featuresReady && preprocess?.settings.method === 'tfidf' && !preprocess.settings.pca_dimensions && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
       <div className="settings-content">
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
@@ -1265,7 +1275,7 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : canUpdateDecrowding ? 'Update de-crowding' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
       </> : <div className="workflow-locked">
         <p className="intake-hint workflow-requirement">Select a dataset first.</p>

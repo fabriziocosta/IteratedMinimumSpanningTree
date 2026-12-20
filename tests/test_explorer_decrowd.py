@@ -56,3 +56,63 @@ def test_decrowd_saves_display_and_keeps_original(tmp_path, monkeypatch):
     np.testing.assert_array_equal(np.load(processed.with_name("coordinates_raw.npy")), called[0])
     np.testing.assert_array_equal(np.load(processed), called[0] + 3)
     assert plain.read_bytes() == before
+
+
+def test_amount_changes_reuse_raw_coordinates_not_previous_display(tmp_path, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    dataset = store.create_dataset("Fit cache", "text", [{"id": str(i), "text": str(i)} for i in range(20)])
+    did = dataset["id"]
+    vectorizer = main._validated_vectorizer(dataset, {})
+    preprocess = store.create_preprocess(did, vectorizer)
+    path = store.preprocess_dir(preprocess["id"]) / "features.npy"
+    np.save(path, np.arange(60, dtype=np.float32).reshape(20, 3))
+    store.update_preprocess(preprocess["id"], status="succeeded", feature_path=str(path))
+
+    common = dict(preprocess_id=preprocess["id"], vectorizer=vectorizer, target_column=None)
+    original = np.arange(40, dtype=np.float32).reshape(20, 2)
+    base = store.create_run(did, {**common, "estimator": {"n_epochs": 10}}, "Original")
+    original_path = store.run_dir(base["id"]) / "coordinates.npy"
+    np.save(original_path, original)
+    store.update_run(base["id"], status="succeeded", feature_path=str(path), coordinate_path=str(original_path))
+
+    def must_not_fit(*args, **kwargs):
+        pytest.fail("Embedding was fitted again")
+    monkeypatch.setattr(main, "IteratedMinimumSpanningTreeEmbedder", must_not_fit)
+
+    def fake_decrowd(z, x, **opts):
+        np.testing.assert_array_equal(z, original)
+        assert x.shape == (20, 3)
+        return z + opts["n_neighbors"]
+    monkeypatch.setattr(main, "decrowd_embedding", fake_decrowd)
+
+    def adjust(source, amount, n_epochs=10):
+        return main.create_run(did, BackgroundTasks(), {
+            **common, "estimator": {"n_epochs": n_epochs, "decrowd_amount": amount},
+            "reuse_base_run_id": source,
+        })
+
+    one = adjust(base["id"], 1)
+    assert one["settings"]["decrowd_cache_source"] == base["id"]
+    main._run_fit(one["id"])
+    one = store.run(one["id"])
+    assert one["status"] == "succeeded", one["error"]
+    assert one["settings"]["base_fit_reused"] is True
+    np.testing.assert_array_equal(np.load(one["coordinate_path"]), original + 96)
+
+    two = adjust(one["id"], 2)
+    main._run_fit(two["id"])
+    two = store.run(two["id"])
+    assert two["status"] == "succeeded", two["error"]
+    np.testing.assert_array_equal(np.load(two["coordinate_path"]), original + 144)
+    np.testing.assert_array_equal(np.load(one["coordinate_path"]), original + 96)
+
+    zero = adjust(two["id"], 0)
+    main._run_fit(zero["id"])
+    zero = store.run(zero["id"])
+    assert zero["status"] == "succeeded", zero["error"]
+    assert Path(zero["coordinate_path"]).read_bytes() == original_path.read_bytes()
+    fresh = adjust(two["id"], 1, n_epochs=20)
+    assert "decrowd_cache_source" not in fresh["settings"]

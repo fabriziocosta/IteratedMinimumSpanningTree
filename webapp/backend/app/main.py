@@ -389,6 +389,72 @@ def _run_preprocess(preprocess_id: str, resume_after_restart: bool = False) -> N
                 _run_controls.pop(control_key, None)
 
 
+def _write_display_coordinates(run_id, control, work_dir, features, coordinates, amount):
+    coordinates = np.asarray(coordinates, dtype=np.float32)
+    if amount > 0 and coordinates.shape[1] == 2:
+        stage = "de-crowding map"
+        progress = max(0.99, store.run(run_id)["progress"])
+        _operation_checkpoint(run_id, control, stage, progress)
+        store.update_run(run_id, status="running", stage=stage, progress=progress)
+        np.save(work_dir / "coordinates_raw.npy", coordinates)
+        # Avoid densifying sparse text/graph features solely for a display pass.
+        display_features = None if issparse(features) else features
+        coordinates = decrowd_embedding(
+            coordinates, display_features, **decrowd_options(amount),
+        ).astype(np.float32, copy=False)
+        _operation_checkpoint(run_id, control, "finalizing map", progress)
+    coordinates_path = work_dir / "coordinates.npy"
+    np.save(coordinates_path, coordinates)
+    return coordinates_path
+
+
+def _decrowd_cache_path(source, dataset_id, requested):
+    """Only reuse unmodified coordinates of an otherwise identical full fit."""
+    if (not source or source["status"] != "succeeded" or source["dataset_id"] != dataset_id
+            or not source.get("coordinate_path") or not requested.get("preprocess_id")):
+        return None
+    old = source["settings"]
+    if any(old.get(key) or requested.get(key) for key in ("tuning", "tuning_results", "viewport_refit",
+                                                         "bridge_cluster_count")):
+        return None
+    if any(old.get(key) != requested.get(key) for key in ("preprocess_id", "vectorizer", "target_column")):
+        return None
+    try:
+        before = _fit_estimator_options(old.get("estimator", {}))
+        after = _fit_estimator_options(requested.get("estimator", {}))
+    except HTTPException:
+        return None
+    # The active fit used legacy bridge edges even though they are no longer shown.
+    original_options = old.get("estimator") or {}
+    if any(original_options.get(key) for key in ("use_n_clusters", "density_compaction",
+                                                  "recall_refinement", "stepwise_refinement",
+                                                  "gravity_strength", "mean_shift_iterations")):
+        return None
+    old_amount = before.pop(_DECROWD_SETTING)
+    new_amount = after.pop(_DECROWD_SETTING)
+    defaults = {item["name"]: item["default"] for item in estimator_parameters()
+                if item["name"] != _DECROWD_SETTING}
+    if (defaults | before) != (defaults | after) or old_amount == new_amount or after.get("n_components", 2) != 2:
+        return None
+    original = Path(source["coordinate_path"])
+    if old_amount > 0:
+        original = original.with_name("coordinates_raw.npy")
+    return original if original.is_file() else None
+
+
+def _load_cached_decrowd_input(source, dataset_id, settings, feature_path):
+    cache = _decrowd_cache_path(source, dataset_id, settings)
+    if cache is not None and feature_path is not None and feature_path.is_file():
+        try:
+            raw = np.load(cache, allow_pickle=False)
+            features = _load_matrix(feature_path)
+        except (OSError, ValueError):
+            return None
+        if raw.shape == (len(store.item_ids(dataset_id)), 2) and raw.shape[0] == features.shape[0] and np.isfinite(raw).all():
+            return raw, features
+    return None
+
+
 def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     run = store.run(run_id)
     if not run:
@@ -411,6 +477,25 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         if preprocess_id and (not preprocess or preprocess["status"] != "succeeded" or not preprocess.get("feature_path")):
             raise ValueError("Complete preprocessing before starting the IMSTE embedding.")
         feature_path = Path(preprocess["feature_path"]) if preprocess else (Path(run["feature_path"]) if run.get("feature_path") else None)
+        cache_source = settings.get("decrowd_cache_source")
+        if cache_source:
+            cached = _load_cached_decrowd_input(store.run(cache_source), dataset["id"], settings, feature_path)
+            if cached is not None:
+                raw, features = cached
+                stage = "reusing fitted map"
+                _operation_checkpoint(run_id, control, stage, 0.95)
+                store.update_run(run_id, status="running", stage=stage, progress=0.95)
+                amount = normalize_decrowd_settings(settings["estimator"])[_DECROWD_SETTING]
+                coordinates_path = _write_display_coordinates(
+                    run_id, control, work_dir, features, raw, amount,
+                )
+                store.update_run_settings(run_id, {**settings, "base_fit_reused": True})
+                store.update_run(run_id, status="succeeded", stage="complete", progress=1.0,
+                                 feature_path=str(feature_path), coordinate_path=str(coordinates_path))
+                return
+            # If files were removed while queued, the ordinary fit is still available.
+            settings.pop("decrowd_cache_source", None)
+            store.update_run_settings(run_id, settings)
         if local:
             items = _run_rows(run, store.summaries(dataset["id"]))
             if not feature_path or not feature_path.is_file():
@@ -545,21 +630,9 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             })
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
-        coordinates = np.asarray(coordinates, dtype=np.float32)
-        if decrowd_amount > 0 and coordinates.shape[1] == 2:
-            stage = "de-crowding map"
-            progress = max(0.99, store.run(run_id)["progress"])
-            _operation_checkpoint(run_id, control, stage, progress)
-            store.update_run(run_id, status="running", stage=stage, progress=progress)
-            np.save(work_dir / "coordinates_raw.npy", coordinates)
-            # Avoid densifying sparse text/graph features solely for a display pass.
-            display_features = None if issparse(features) else features
-            coordinates = decrowd_embedding(
-                coordinates, display_features, **decrowd_options(decrowd_amount),
-            ).astype(np.float32, copy=False)
-            _operation_checkpoint(run_id, control, "finalizing map", progress)
-        coordinates_path = work_dir / "coordinates.npy"
-        np.save(coordinates_path, coordinates)
+        coordinates_path = _write_display_coordinates(
+            run_id, control, work_dir, features, coordinates, decrowd_amount,
+        )
         clusters = getattr(estimator, "bridge_clusters_", None)
         if isinstance(clusters, np.ndarray):
             if clusters.shape != (len(coordinates),):
@@ -1182,12 +1255,18 @@ def create_run(
     if preprocess["settings"] != vectorizer_options:
         raise HTTPException(400, "Preprocessing settings changed. Reprocess the dataset before fitting IMSTE.")
     run_name = f"{dataset['name']} · {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}"
-    run = store.create_run(dataset_id, {
+    run_settings = {
         "vectorizer": vectorizer_options,
         "estimator": estimator_options,
         "target_column": target_column,
         "preprocess_id": preprocess_id,
-    }, run_name)
+    }
+    preferred = settings.get("reuse_base_run_id")
+    if not settings.get("tuning") and isinstance(preferred, str):
+        candidate = store.run(preferred)
+        if _decrowd_cache_path(candidate, dataset_id, run_settings) is not None:
+            run_settings["decrowd_cache_source"] = preferred
+    run = store.create_run(dataset_id, run_settings, run_name)
     _run_control(run["id"])
     background_tasks.add_task(_run_fit, run["id"])
     return run

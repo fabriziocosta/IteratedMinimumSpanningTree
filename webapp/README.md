@@ -292,3 +292,8 @@ The previous on/off control's enabled value is equivalent to **0.2**. The origin
 with the run and no existing map is changed. Tuning still evaluates the
 unmodified maps; this pass only runs on the final chosen coordinates. Sparse
 features are not densified for this display pass.
+
+Changing only **De-crowding** on a fitted map shows **Update de-crowding**.
+Explorer reuses the original fit coordinates and the same cached input features,
+then applies the new display adjustment. At zero it restores the original
+coordinates without refitting. Changes to other fitting settings still need a new fit.
