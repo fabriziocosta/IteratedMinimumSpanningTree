@@ -22,6 +22,7 @@ def _neighbours(coords, k):
 
 def decrowd_embedding(
     embedding, features=None, *, n_neighbors=16, n_steps=12, strength=0.65,
+    progress_callback=None,
 ):
     """Gently separate crowded points on an existing 2D map, without labels.
 
@@ -34,6 +35,8 @@ def decrowd_embedding(
     The input, row order and estimator are unchanged. Use this as a display
     option, not a replacement for fitting an embedding. A zero strength or
     zero steps returns a copy. With no distinct positions, the map is unchanged.
+    If provided, progress_callback receives (completed_steps, total_steps)
+    after each completed iteration.
     """
     raw = check_array(embedding, dtype=np.float64, copy=True)
     if raw.shape[1] != 2:
@@ -73,7 +76,7 @@ def decrowd_embedding(
 
     coords = raw.copy()
     normalize_eps = radius * 1e-12
-    for _ in range(n_steps):
+    for step in range(n_steps):
         ds, js = _neighbours(coords, k)
         ii, jj = np.broadcast_to(ids[:, None], js.shape), js
         active = (ii != jj) & (ds < radius)
@@ -110,4 +113,6 @@ def decrowd_embedding(
         cap = 1.75 * radius * strength
         scale = np.minimum(1, cap / np.maximum(magnitude, normalize_eps))
         coords = raw + displacement * scale[:, None]
+        if progress_callback is not None:
+            progress_callback(step + 1, n_steps)
     return coords

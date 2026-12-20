@@ -293,7 +293,11 @@ with the run and no existing map is changed. Tuning still evaluates the
 unmodified maps; this pass only runs on the final chosen coordinates. Sparse
 features are not densified for this display pass.
 
-Changing only **De-crowding** on a fitted map shows **Update de-crowding**.
-Explorer reuses the original fit coordinates and the same cached input features,
-then applies the new display adjustment. At zero it restores the original
-coordinates without refitting. Changes to other fitting settings still need a new fit.
+On a fitted map, when the other fit settings are unchanged, dragging the
+**De-crowding** slider previews the change at the same zoom. The preview is
+approximate: it blends the original coordinates with a cached de-crowded map
+or uses a quick preview when no exact adjustment is cached. On release (or
+after a keyboard adjustment), Explorer applies only the exact final pass and tracks it in the main progress bar.
+Returning to a previously calculated amount reopens that saved variant; zero
+restores the original map. If you open a saved map, choose **Reuse this map’s
+fit settings** first. Changing other fit settings still requires a new fit.

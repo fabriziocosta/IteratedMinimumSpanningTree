@@ -30,7 +30,7 @@ def test_decrowd_saves_display_and_keeps_original(tmp_path, monkeypatch):
     dataset = store.create_dataset("Tiny test", "text", [{"id": str(i), "text": str(i)} for i in range(36)])
     features = np.random.default_rng(2).normal(size=(36, 4))
     called = []
-    def fake_decrowd(z, x, **opts):
+    def fake_decrowd(z, x, progress_callback=None, **opts):
         assert opts == dict(n_neighbors=96, n_steps=16, strength=1.0)
         called.append(z.copy())
         np.testing.assert_array_equal(x, features)
@@ -82,7 +82,7 @@ def test_amount_changes_reuse_raw_coordinates_not_previous_display(tmp_path, mon
         pytest.fail("Embedding was fitted again")
     monkeypatch.setattr(main, "IteratedMinimumSpanningTreeEmbedder", must_not_fit)
 
-    def fake_decrowd(z, x, **opts):
+    def fake_decrowd(z, x, progress_callback=None, **opts):
         np.testing.assert_array_equal(z, original)
         assert x.shape == (20, 3)
         return z + opts["n_neighbors"]
@@ -116,3 +116,78 @@ def test_amount_changes_reuse_raw_coordinates_not_previous_display(tmp_path, mon
     assert Path(zero["coordinate_path"]).read_bytes() == original_path.read_bytes()
     fresh = adjust(two["id"], 1, n_epochs=20)
     assert "decrowd_cache_source" not in fresh["settings"]
+
+
+def test_preview_binary_and_exact_reuse_are_scoped_to_the_original_fit(tmp_path, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    dataset = store.create_dataset("Slider", "text", [{"id": str(i), "text": str(i)} for i in range(12)])
+    did = dataset["id"]
+    vectorizer = main._validated_vectorizer(dataset, {})
+    prep = store.create_preprocess(did, vectorizer)
+    features = store.preprocess_dir(prep["id"]) / "features.npy"
+    np.save(features, np.ones((12, 3), dtype=np.float32))
+    store.update_preprocess(prep["id"], status="succeeded", feature_path=str(features))
+    common = dict(preprocess_id=prep["id"], vectorizer=vectorizer, target_column=None)
+    positions = np.arange(24, dtype=np.float32).reshape(12, 2)
+    def saved(offset):
+        result = store.create_run(did, {**common, "estimator": {"n_epochs": 10}}, "Full fit")
+        path = store.run_dir(result["id"]) / "coordinates.npy"
+        np.save(path, positions + offset)
+        store.update_run(result["id"], status="succeeded", feature_path=str(features), coordinate_path=str(path))
+        return store.run(result["id"])
+
+    base = saved(0)
+    independent = saved(100)
+    def adjust(source, amount, epochs=10):
+        task = BackgroundTasks()
+        result = main.create_run(did, task, {
+            **common, "estimator": {"n_epochs": epochs, "decrowd_amount": amount},
+            "reuse_base_run_id": source["id"], "decrowd_cache_only": True,
+        })
+        return result, task
+
+    def fake_decrowd(z, features=None, progress_callback=None, **opts):
+        if progress_callback:
+            progress_callback(4, opts["n_steps"])
+            running = next(row for row in store.runs(did) if row["status"] == "running")
+            assert running["progress"] == pytest.approx(.999 * 4 / opts["n_steps"])
+            assert running["stage"] == f"De-crowding step 4 of {opts['n_steps']}"
+        return z + opts["n_neighbors"]
+    monkeypatch.setattr(main, "decrowd_embedding", fake_decrowd)
+    preview = main.decrowd_preview(base["id"])
+    values = np.frombuffer(preview.body, dtype="<f4").reshape(2, 12, 2)
+    np.testing.assert_array_equal(values, [positions, positions + 8])
+    assert preview.headers["x-decrowd-anchor"] == "1"
+    assert main.view_points(base["id"], xmin=5, xmax=12, ymin=0, ymax=24, limit=20)["points"][0]["row"] == 3
+
+    one, pending = adjust(base, 1)
+    assert len(pending.tasks) == 1
+    main._run_fit(one["id"])
+    one = store.run(one["id"])
+    assert one["settings"]["decrowd_root"] == base["id"]
+    preview = main.decrowd_preview(base["id"])
+    np.testing.assert_array_equal(np.frombuffer(preview.body, dtype="<f4").reshape(2, 12, 2),
+                                  [positions, positions + 96])
+    restore, no_work = adjust(one, 0)
+    assert restore["id"] == base["id"] and not no_work.tasks
+    again, no_work = adjust(restore, 1)
+    assert again["id"] == one["id"] and not no_work.tasks
+    different, pending = adjust(independent, 1)
+    assert different["id"] != one["id"] and len(pending.tasks) == 1
+    with pytest.raises(HTTPException) as error:
+        adjust(one, 2, epochs=11)
+    assert error.value.status_code == 409
+
+
+def test_slider_cannot_silently_refit_if_cache_disappears(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    dataset = store.create_dataset("Missing cache", "text", [{"id": str(i), "text": str(i)} for i in range(3)])
+    queued = store.create_run(dataset["id"], {"decrowd_cache_source": "deleted", "decrowd_cache_only": True}, "Slider")
+    monkeypatch.setattr(main, "IteratedMinimumSpanningTreeEmbedder", lambda **opts: pytest.fail("Unexpected full fit"))
+    main._run_fit(queued["id"])
+    failed = store.run(queued["id"])
+    assert failed["status"] == "failed" and "original fit" in failed["error"]

@@ -389,20 +389,25 @@ def _run_preprocess(preprocess_id: str, resume_after_restart: bool = False) -> N
                 _run_controls.pop(control_key, None)
 
 
-def _write_display_coordinates(run_id, control, work_dir, features, coordinates, amount):
+def _write_display_coordinates(run_id, control, work_dir, features, coordinates, amount, *, cached_only=False):
     coordinates = np.asarray(coordinates, dtype=np.float32)
     if amount > 0 and coordinates.shape[1] == 2:
         stage = "de-crowding map"
-        progress = max(0.99, store.run(run_id)["progress"])
-        _operation_checkpoint(run_id, control, stage, progress)
-        store.update_run(run_id, status="running", stage=stage, progress=progress)
+        start = 0.0 if cached_only else max(0.98, store.run(run_id)["progress"])
+        _operation_checkpoint(run_id, control, stage, start)
+        store.update_run(run_id, status="running", stage=stage, progress=start)
+        def report_step(step, total):
+            fraction = start + max(0, 0.999 - start) * step / total
+            detail = f"De-crowding step {step} of {total}"
+            _operation_checkpoint(run_id, control, detail, fraction)
+            store.update_run(run_id, stage=detail, progress=fraction)
         np.save(work_dir / "coordinates_raw.npy", coordinates)
         # Avoid densifying sparse text/graph features solely for a display pass.
         display_features = None if issparse(features) else features
         coordinates = decrowd_embedding(
-            coordinates, display_features, **decrowd_options(amount),
+            coordinates, display_features, progress_callback=report_step, **decrowd_options(amount),
         ).astype(np.float32, copy=False)
-        _operation_checkpoint(run_id, control, "finalizing map", progress)
+        _operation_checkpoint(run_id, control, "finalizing map", 0.999)
     coordinates_path = work_dir / "coordinates.npy"
     np.save(coordinates_path, coordinates)
     return coordinates_path
@@ -436,10 +441,79 @@ def _decrowd_cache_path(source, dataset_id, requested):
                 if item["name"] != _DECROWD_SETTING}
     if (defaults | before) != (defaults | after) or old_amount == new_amount or after.get("n_components", 2) != 2:
         return None
-    original = Path(source["coordinate_path"])
-    if old_amount > 0:
+    return _raw_decrowd_path(source, old_amount)
+
+
+def _raw_decrowd_path(run, amount):
+    original = Path(run["coordinate_path"])
+    if amount > 0:
         original = original.with_name("coordinates_raw.npy")
     return original if original.is_file() else None
+
+
+def _decrowd_family(run):
+    """Follow proven reuse, never a requested reuse that fell back to a fresh fit."""
+    current = run
+    seen = set()
+    while current["id"] not in seen:
+        seen.add(current["id"])
+        settings = current["settings"]
+        if settings.get("decrowd_root"):
+            return settings["decrowd_root"]
+        parent = settings.get("decrowd_cache_source") if settings.get("base_fit_reused") else None
+        if not parent:
+            return current["id"]
+        current = store.run(parent)
+        if not current:
+            return parent
+    return run["id"]
+
+
+def _decrowd_variant(source, amount):
+    root = _decrowd_family(source)
+    for candidate in store.runs(source["dataset_id"]):
+        if candidate["status"] != "succeeded" or not candidate.get("coordinate_path"):
+            continue
+        try:
+            setting = normalize_decrowd_settings(candidate["settings"].get("estimator", {}))[_DECROWD_SETTING]
+        except ValueError:
+            continue
+        if setting == amount and _decrowd_family(candidate) == root and Path(candidate["coordinate_path"]).is_file():
+            return candidate
+    return None
+
+
+@lru_cache(maxsize=4)
+def _quick_decrowd_anchor(path, modified):
+    raw = np.load(path, allow_pickle=False)
+    return decrowd_embedding(raw, n_neighbors=8, n_steps=3, strength=0.85)
+
+
+@app.get("/api/runs/{run_id}/decrowd-preview")
+def decrowd_preview(run_id: str):
+    run = store.run(run_id)
+    if not run or run["status"] != "succeeded":
+        raise HTTPException(404, "Saved map unavailable.")
+    settings = run["settings"]
+    current = normalize_decrowd_settings(settings.get("estimator", {}))[_DECROWD_SETTING]
+    # Apply the same eligibility rules as the exact cached pass.
+    requested = {**settings, "estimator": {**normalize_decrowd_settings(settings.get("estimator", {})),
+                                           _DECROWD_SETTING: 0 if current else 1}}
+    path = _decrowd_cache_path(run, run["dataset_id"], requested)
+    if path is None:
+        raise HTTPException(409, "This map cannot preview de-crowding without a fresh fit.")
+    raw = np.load(path, allow_pickle=False)
+    if raw.ndim != 2 or raw.shape[1] != 2:
+        raise HTTPException(409, "De-crowding requires a 2D map.")
+    exact = run if current else _decrowd_variant(run, 1)
+    anchor = _coordinates(exact) if exact else _quick_decrowd_anchor(str(path), path.stat().st_mtime_ns)
+    if anchor.shape != raw.shape:
+        raise HTTPException(409, "The preview does not match the saved map.")
+    # Two contiguous float32 XY matrices in the same row order as view_points.
+    values = np.concatenate((raw, anchor)).astype("<f4", copy=False)
+    return Response(values.tobytes(), media_type="application/octet-stream",
+                    headers={"X-Decrowd-Anchor": str(current or 1)})
+
 
 
 def _load_cached_decrowd_input(source, dataset_id, settings, feature_path):
@@ -483,17 +557,22 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             if cached is not None:
                 raw, features = cached
                 stage = "reusing fitted map"
-                _operation_checkpoint(run_id, control, stage, 0.95)
-                store.update_run(run_id, status="running", stage=stage, progress=0.95)
+                start = 0.0 if settings.get("decrowd_cache_only") else 0.95
+                _operation_checkpoint(run_id, control, stage, start)
+                store.update_run(run_id, status="running", stage=stage, progress=start)
                 amount = normalize_decrowd_settings(settings["estimator"])[_DECROWD_SETTING]
                 coordinates_path = _write_display_coordinates(
                     run_id, control, work_dir, features, raw, amount,
+                    cached_only=bool(settings.get("decrowd_cache_only")),
                 )
-                store.update_run_settings(run_id, {**settings, "base_fit_reused": True})
+                store.update_run_settings(run_id, {**settings, "base_fit_reused": True,
+                                                   "decrowd_root": _decrowd_family(store.run(cache_source) or run)})
                 store.update_run(run_id, status="succeeded", stage="complete", progress=1.0,
                                  feature_path=str(feature_path), coordinate_path=str(coordinates_path))
                 return
-            # If files were removed while queued, the ordinary fit is still available.
+            if settings.get("decrowd_cache_only"):
+                raise ValueError("The cached original fit is unavailable. Fit the map again first.")
+            # Ordinary fit requests can fall back if files were removed while queued.
             settings.pop("decrowd_cache_source", None)
             store.update_run_settings(run_id, settings)
         if local:
@@ -689,6 +768,7 @@ def _clear_explorer_cache(remove_embeddings):
         raise HTTPException(409, str(exc)) from exc
     with _tree_lock:
         _trees.clear()
+    _quick_decrowd_anchor.cache_clear()
     _cached_graph_preview.cache_clear()
     _cached_graph_detail.cache_clear()
     _cached_graphviz_svg.cache_clear()
@@ -1262,10 +1342,18 @@ def create_run(
         "preprocess_id": preprocess_id,
     }
     preferred = settings.get("reuse_base_run_id")
+    cache_only = settings.get("decrowd_cache_only") is True
     if not settings.get("tuning") and isinstance(preferred, str):
         candidate = store.run(preferred)
         if _decrowd_cache_path(candidate, dataset_id, run_settings) is not None:
+            if cache_only:
+                cached = _decrowd_variant(candidate, estimator_options[_DECROWD_SETTING])
+                if cached is not None:
+                    return cached
+                run_settings["decrowd_cache_only"] = True
             run_settings["decrowd_cache_source"] = preferred
+    if cache_only and "decrowd_cache_source" not in run_settings:
+        raise HTTPException(409, "The cached original fit is unavailable. Fit the map again first.")
     run = store.create_run(dataset_id, run_settings, run_name)
     _run_control(run["id"])
     background_tasks.add_task(_run_fit, run["id"])
@@ -1380,6 +1468,7 @@ def delete_dataset(dataset_id: str) -> dict[str, bool]:
     for preprocess_id in deleted["preprocess_ids"]:
         shutil.rmtree(store.runs_dir / "preprocessed" / preprocess_id, ignore_errors=True)
     shutil.rmtree(store.datasets_dir / dataset_id, ignore_errors=True)
+    _quick_decrowd_anchor.cache_clear()
     _cached_graph_preview.cache_clear()
     _cached_graph_detail.cache_clear()
     _cached_graphviz_svg.cache_clear()
@@ -1491,7 +1580,7 @@ def view_points(
         if sizes:
             sizes = _run_rows(run, sizes)
         result["points"] = [
-            {"id": items[index]["id"], "x": float(xy[index, 0]), "y": float(xy[index, 1]),
+            {"id": items[index]["id"], "row": int(index), "x": float(xy[index, 0]), "y": float(xy[index, 1]),
              "metadata": items[index].get("metadata", {}),
              **_map_size_fields(items[index], sizes, index), **cluster_field(clusters, index)}
             for index in indexes

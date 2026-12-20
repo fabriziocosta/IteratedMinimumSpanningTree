@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
 import { ServerCard } from './ServerCard'
+import { DecrowdingSlider } from './DecrowdingSlider'
 import { MapAppearanceSlider } from './MapAppearanceSlider'
 import { ClassLegend } from './ClassLegend'
 import { StudioProgress } from './StudioProgress'
@@ -19,7 +20,7 @@ type DatasetSummary = { total: number; labeled: number; class_column: string; na
 type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; decrowd_cache_source?: string; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
-type Point = { id: string; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
+type Point = { id: string; row?: number; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
 type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
@@ -213,6 +214,16 @@ function App() {
   const [layoutUpload, setLayoutUpload] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [fitting, setFitting] = useState(false)
+  const [decrowdDraft, setDecrowdDraft] = useState<number | null>(null)
+  const [decrowdFrame, setDecrowdFrame] = useState<number | null>(null)
+  const [decrowdPending, setDecrowdPending] = useState<{ amount: number; startedAt: number; job?: Run } | null>(null)
+  const [decrowdAnchor, setDecrowdAnchor] = useState<{ id: string; amount: number; coordinates: Float32Array } | null>(null)
+  const previewFrame = useRef<number | undefined>(undefined)
+  const previewNext = useRef<number | null>(null)
+  const decrowdApplying = useRef(false)
+  const decrowdRequest = useRef<AbortController | null>(null)
+  const activeDecrowdAnchor = decrowdAnchor?.id === runId ? decrowdAnchor : null
+  const showingDecrowdPreview = !!activeDecrowdAnchor && decrowdFrame !== null
   const [fitMode, setFitMode] = useState<'fit' | 'tune'>(initialSession.fitMode)
   const [tuningTask, setTuningTask] = useState<'classification' | 'regression'>(initialSession.tuningTask)
   const [tuningScoring, setTuningScoring] = useState(initialSession.tuningScoring)
@@ -237,6 +248,8 @@ function App() {
   const [neighborCenter, setNeighborCenter] = useState<NeighborResponse['center'] | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [viewBounds, setViewBounds] = useState<Bounds | null>(initialSession.viewBounds)
+  const liveViewBounds = useRef(viewBounds)
+  useEffect(() => { liveViewBounds.current = viewBounds }, [viewBounds])
   const [pickedCount, setPickedCount] = useState(0)
   const [loading, setLoading] = useState(false)
   const [clockNow, setClockNow] = useState(Date.now())
@@ -602,6 +615,10 @@ function App() {
   }
 
   const startFit = async () => {
+    if (canUpdateDecrowding) {
+      await applyDecrowding(Number(estimator.decrowd_amount) || 0)
+      return
+    }
     if (!dataset || !featuresReady || !preprocess) return
     setError(''); setFitting(true)
     const vectorizerOptions = preprocess.settings
@@ -611,7 +628,7 @@ function App() {
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: preprocess.id, reuse_base_run_id: canUpdateDecrowding ? run?.id : undefined, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
+        body: JSON.stringify({ vectorizer: vectorizerOptions, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: preprocess.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
       })
       setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null)
       if (!created.settings.decrowd_cache_source) setViewBounds(null)
@@ -741,12 +758,12 @@ function App() {
     const grouped = groupedColors
     const categories = grouped ? categoryValues : ['']
     const positions = new Map(categories.map((name, index) => [name, index]))
-    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[], sizes: [] as (number | undefined)[] }))
+    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], rows: [] as (number | undefined)[], ids: [] as string[], sizes: [] as (number | undefined)[] }))
     for (const point of points) {
       const index = grouped ? positions.get(pointCategory(point, colorColumn)) : 0
       if (index === undefined) continue
       const group = groups[index]
-      group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id); group.sizes.push(point.word_count ?? point.item_size)
+      group.x.push(point.x); group.y.push(point.y); group.rows.push(point.row); group.ids.push(point.id); group.sizes.push(point.word_count ?? point.item_size)
     }
     return { groups, grouped, count: points.length }
   }, [view, colorColumn, categoryValues, groupedColors])
@@ -795,8 +812,21 @@ function App() {
     const reference = dataset ? SIZE_REFERENCE[dataset.modality] : 200
     const pointSize = (value?: number) => contrastMarkerDiameter(value, reference, plotAppearance.sizeContrast, scale)
     const line = markerLine(plotAppearance.outline)
+    const previewXY = (rows: (number | undefined)[], fallback: number[], axis: number) => {
+      if (!activeDecrowdAnchor || decrowdFrame === null) return fallback
+      const { coordinates, amount } = activeDecrowdAnchor
+      const half = coordinates.length / 2
+      // Extrapolation is only a visual hint; cap it for a very small exact anchor.
+      const fraction = Math.min(3, decrowdFrame / amount)
+      return rows.map((row, i) => {
+        const offset = (row ?? -1) * 2 + axis
+        if (row === undefined || offset >= half) return fallback[i]
+        const original = coordinates[offset]
+        return original + fraction * (coordinates[offset + half] - original)
+      })
+    }
     const traces: Data[] = (grouped || count ? groups : []).map((group, index) => ({
-      type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
+      type: 'scattergl', mode: 'markers', x: previewXY(group.rows, group.x, 0), y: previewXY(group.rows, group.y, 1), customdata: group.ids,
       marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line, color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' },
       visible: !grouped || isCategoryVisible(group.name),
       hovertemplate: grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
@@ -809,7 +839,7 @@ function App() {
     const outlined = grouped
       ? visibleNeighborhood.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
       : visibleNeighborhood
-    if (outlined.length) traces.push({
+    if (!showingDecrowdPreview && outlined.length) traces.push({
       type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
       marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width) : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
@@ -822,14 +852,14 @@ function App() {
       ? coloringClusters ? clusterLabel(neighborCenter.cluster)
         : String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
       : null
-    if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
+    if (!showingDecrowdPreview && neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
       marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
   }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
-    plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
+    plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass, activeDecrowdAnchor, decrowdFrame, showingDecrowdPreview])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl'
     ? { ...trace, marker: { ...trace.marker, opacity: (100 - plotAppearance.transparency) / 100 } }
@@ -892,7 +922,7 @@ function App() {
     let pendingPick: AbortController | undefined
     const handleMapClick = (click: MouseEvent) => {
       const full = root._fullLayout
-      if (!full || (click.target as HTMLElement)?.closest('.modebar')) return
+      if (showingDecrowdPreview || !full || (click.target as HTMLElement)?.closest('.modebar')) return
       const rect = root.getBoundingClientRect()
       const px = click.clientX - rect.left - full._size.l
       const py = click.clientY - rect.top - full._size.t
@@ -915,23 +945,18 @@ function App() {
       pendingPick?.abort()
       root.removeEventListener('click', handleMapClick)
     }
-  }, [run?.id, run?.status, view, viewBounds])
+  }, [run?.id, run?.status, view, viewBounds, showingDecrowdPreview])
 
   const renderEstimatorField = (parameter: Parameter) => {
     if (parameter.name === 'decrowd_amount') {
       if (Number(estimator.n_components ?? 2) !== 2) return null
-      return <label key={parameter.name} className="field"
-        title="0 is off. 1 uses the tested Covertype setting. Higher values take longer and can move more points.">
-        <span>De-crowding</span>
-        <input type="number" min={0} max={3} step={0.1}
-          value={estimator.decrowd_amount == null ? (estimator.decrowd_amount === null ? '' : 0) : String(estimator.decrowd_amount)}
-          onChange={(event) => {
-            const value = event.target.value === '' ? null : Number(event.target.value)
-            setEstimator(current => ({ ...current, decrowd_amount: value }))
-          }}
-          onBlur={() => setEstimator(current => ({ ...current, decrowd_amount: Math.max(0, Math.min(3, Number(current.decrowd_amount) || 0)) }))} />
-        <small className="intake-hint">0 off · 1 Covertype · 3 maximum</small>
-      </label>
+      return <DecrowdingSlider key={parameter.name}
+        value={decrowdDraft ?? decrowdPending?.amount ?? (Number(estimator.decrowd_amount) || 0)}
+        disabled={!!decrowdPending || workflowBusy || restoringPipelineConfiguration}
+        status={decrowdPending ? 'Applying exact de-crowding…' : decrowdDraft !== null && showingDecrowdPreview ? 'Approximate preview' :
+          fastDecrowdEligible ? activeDecrowdAnchor ? 'Preview while dragging · release to apply' : 'Release to update without refitting' :
+          '0 off · 1 Covertype · 3 maximum'}
+        onPreview={previewDecrowding} onCommit={(amount) => void applyDecrowding(amount)} onCancel={cancelDecrowdPreview} />
     }
     if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
     return (
@@ -983,13 +1008,119 @@ function App() {
       || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(run.settings.estimator || {}, parameter)))
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
   const savedEstimator = withoutRetiredCompaction(run?.settings.estimator || {})
-  const canUpdateDecrowding = !!run && fitMode === 'fit' && fitUsesCurrentFeatures &&
+  const fastDecrowdEligible = !!run && fitMode === 'fit' && fitUsesCurrentFeatures &&
     !fitWasTuned && !localRefit && !run.settings.bridge_cluster_count &&
     (run.settings.target_column || '') === targetColumn &&
     Number(estimator.n_components ?? 2) === 2 &&
-    Number(estimator.decrowd_amount ?? 0) !== Number(savedEstimator.decrowd_amount ?? 0) &&
     parameters.filter(parameter => parameter.name !== 'decrowd_amount').every(parameter =>
       JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(savedEstimator, parameter)))
+  const canUpdateDecrowding = fastDecrowdEligible &&
+    Number(estimator.decrowd_amount ?? 0) !== Number(savedEstimator.decrowd_amount ?? 0)
+  const previewSource = fastDecrowdEligible && startMode === 'pipeline' ? run?.id : undefined
+
+  useEffect(() => {
+    if (!previewSource) return
+    const controller = new AbortController()
+    fetch(`/api/runs/${encodeURIComponent(previewSource)}/decrowd-preview`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return
+        const anchorAmount = Number(response.headers.get('X-Decrowd-Anchor'))
+        const coordinates = new Float32Array(await response.arrayBuffer())
+        if (!controller.signal.aborted && anchorAmount > 0 && coordinates.length % 4 === 0) {
+          setDecrowdAnchor({ id: previewSource, amount: anchorAmount, coordinates })
+        }
+      }).catch(() => { /* Exact cached updates can still work without a preview. */ })
+    return () => controller.abort()
+  }, [previewSource])
+
+  useEffect(() => {
+    return () => {
+      decrowdRequest.current?.abort()
+      window.clearTimeout(previewFrame.current)
+    }
+  }, [runId])
+
+  const cancelDecrowdPreview = () => {
+    window.clearTimeout(previewFrame.current)
+    previewFrame.current = undefined
+    previewNext.current = null
+    setDecrowdDraft(null)
+    setDecrowdFrame(null)
+  }
+  const previewDecrowding = (amount: number) => {
+    setDecrowdDraft(amount)
+    if (!fastDecrowdEligible) return
+    previewNext.current = amount
+    if (previewFrame.current === undefined) {
+      // Don't flood Plotly with a full redraw for every raw pointer event.
+      previewFrame.current = window.setTimeout(() => {
+        previewFrame.current = undefined
+        setDecrowdFrame(previewNext.current)
+      }, 55)
+    }
+  }
+  const applyDecrowding = async (amount: number) => {
+    if (decrowdApplying.current) return
+    if (!fastDecrowdEligible || !run || !preprocess || !dataset) {
+      cancelDecrowdPreview()
+      setEstimator(current => ({ ...current, decrowd_amount: amount }))
+      return
+    }
+    if (amount === Number(savedEstimator.decrowd_amount ?? 0)) {
+      cancelDecrowdPreview()
+      setEstimator(current => ({ ...current, decrowd_amount: amount }))
+      return
+    }
+    decrowdApplying.current = true
+    const controller = new AbortController()
+    decrowdRequest.current = controller
+    const signal = controller.signal
+    setError('')
+    setDecrowdPending({ amount, startedAt: Date.now() })
+    setClockNow(Date.now())
+    setDecrowdDraft(null)
+    window.clearTimeout(previewFrame.current)
+    previewFrame.current = undefined
+    setDecrowdFrame(amount)
+    const fitParameters = withoutRetiredCompaction(estimator)
+    for (const parameter of parameters) fitParameters[parameter.name] = displayedFitValue(estimator, parameter)
+    fitParameters.decrowd_amount = amount
+    try {
+      let result = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ vectorizer: preprocess.settings, estimator: fitParameters,
+          target_column: targetColumn || null, preprocess_id: preprocess.id,
+          reuse_base_run_id: run.id, decrowd_cache_only: true }),
+      })
+      while (runningStatus(result.status)) {
+        const job = result
+        setDecrowdPending(current => current && { ...current, job })
+        setClockNow(Date.now())
+        await new Promise(resolve => window.setTimeout(resolve, 450))
+        result = await api<Run>(`/api/runs/${result.id}`, { signal })
+      }
+      if (signal.aborted) return
+      if (result.status !== 'succeeded') throw new Error(result.error || 'De-crowding did not finish.')
+      // Swap only after the exact map is ready, keeping the preview and viewport in place while it works.
+      const search = new URLSearchParams({ limit: '1000000' })
+      if (liveViewBounds.current) Object.entries(liveViewBounds.current).forEach(([key, value]) => search.set(key, String(value)))
+      const exactView = await api<View>(`/api/runs/${result.id}/view?${search}`, { signal })
+      if (signal.aborted) return
+      setRuns(current => [result, ...current.filter(entry => entry.id !== result.id)])
+      setEstimator(current => ({ ...current, decrowd_amount: amount }))
+      setView(exactView); setPickedCount(exactView.visible_count)
+      setRunId(current => current === run.id ? result.id : current)
+      setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null)
+    } catch (e) {
+      if (!signal.aborted) setError((e as Error).message)
+    } finally {
+      decrowdApplying.current = false
+      decrowdRequest.current = null
+      setDecrowdPending(null)
+      cancelDecrowdPreview()
+    }
+  }
+
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : 'documents'
   const inspectHint = 'Select a point, then double-click a neighborhood tile to inspect it.'
@@ -998,7 +1129,7 @@ function App() {
     ? [preprocess, ...savedFeatures] : savedFeatures
   const showingSavedMap = startMode === 'existing' && ready
   const embeddingChoice = showingSavedMap || localRefit ? `map:${runId}` : featuresReady ? `input:${preprocess?.id}` : 'new'
-  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || refitStarting
+  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || refitStarting || !!decrowdPending
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
     const pca = settings.pca_dimensions ? ` + PCA (up to ${settings.pca_dimensions}D)` : ''
@@ -1056,6 +1187,17 @@ function App() {
 
   const terminal = ready || run?.status === 'failed' || run?.status === 'cancelled'
   const progress = (() => {
+    if (decrowdPending) {
+      const job = decrowdPending.job
+      const elapsed = Math.max(0, (clockNow - decrowdPending.startedAt) / 1000)
+      const fraction = job?.progress ?? 0
+      return {
+        title: 'Updating de-crowding', label: 'De-crowding', status: 'running' as const, fraction,
+        description: job?.stage || 'Reusing the original fit',
+        elapsed: formatDuration(elapsed),
+        eta: fraction > .05 ? formatDuration(elapsed * (1 / fraction - 1)) : undefined,
+      }
+    }
     if (run && runningStatus(run.status)) {
       const elapsed = Math.max(0, (clockNow - Date.parse(run.created_at)) / 1000)
       const trials = run.settings.tuning_progress
@@ -1246,9 +1388,9 @@ function App() {
           setStartMode('pipeline'); void restoreRunConfiguration(run)
         }}>Reuse this map’s fit settings</button>}
       </> : dataset ? <>
-      <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : canUpdateDecrowding ? 'Only the final de-crowding pass needs to run.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
+      <p className="intake-hint workflow-requirement">{decrowdPending ? 'Keeping the current map visible while the exact adjustment runs.' : busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : canUpdateDecrowding ? 'Only the final de-crowding pass needs to run.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
       {featuresReady && preprocess?.settings.method === 'tfidf' && !preprocess.settings.pca_dimensions && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
-      <div className="settings-content">
+      <fieldset className="settings-content decrowd-fit-fields" disabled={!!decrowdPending}>
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure basic-fit" id="imste-default-parameters" open>
           <summary>Parameters</summary>
@@ -1263,9 +1405,9 @@ function App() {
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>
-      </div>
+      </fieldset>
       <div className="pipeline-fit">
-        <div className="fit-mode-toggle" role="group" aria-label="IMSTE operation"><button type="button" className={fitMode === 'fit' ? 'active' : ''} aria-pressed={fitMode === 'fit'} onClick={() => setFitMode('fit')}>Fit</button><button type="button" className={fitMode === 'tune' ? 'active' : ''} aria-pressed={fitMode === 'tune'} onClick={() => setFitMode('tune')}>Tune</button></div>
+        <div className="fit-mode-toggle" role="group" aria-label="IMSTE operation"><button type="button" className={fitMode === 'fit' ? 'active' : ''} aria-pressed={fitMode === 'fit'} disabled={!!decrowdPending} onClick={() => setFitMode('fit')}>Fit</button><button type="button" className={fitMode === 'tune' ? 'active' : ''} aria-pressed={fitMode === 'tune'} disabled={!!decrowdPending} onClick={() => setFitMode('tune')}>Tune</button></div>
         {fitMode === 'tune' && <div className="tuning-controls">
           <label className="field"><span>Tuning task</span><select value={tuningTask} onChange={(event) => { const task = event.target.value as typeof tuningTask; setTuningTask(task); setTuningScoring(task === 'regression' ? 'r2' : 'accuracy') }}><option value="classification">Classification</option><option value="regression">Regression</option></select></label>
           {tuningTask === 'classification' && <label className="field"><span>Score</span><select value={tuningScoring} onChange={(event) => setTuningScoring(event.target.value)}><option value="accuracy">Accuracy</option><option value="balanced_accuracy">Balanced accuracy</option><option value="f1_weighted">Weighted F1</option><option value="roc">ROC AUC</option><option value="apr">Average precision</option><option value="f-score">Macro F1</option></select></label>}
@@ -1342,6 +1484,7 @@ function App() {
           configurationRestoreSequence.current += 1
           setRestoringPipelineConfiguration(false); setPendingPreprocessId('')
           previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
+          setDecrowdAnchor(null)
           if (removedEmbeddings) {
             runLoadSequence.current += 1
             setStartMode('pipeline'); setRuns([]); setRunId(''); setPreprocess(null)
@@ -1357,7 +1500,7 @@ function App() {
         <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="secondary-button viewport-refit-action"
-              disabled={!run?.feature_path || !view || refitStarting}
+              disabled={!run?.feature_path || !view || refitStarting || !!decrowdPending || showingDecrowdPreview}
               title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
               onClick={() => void refitViewport()}><StudioIcon name="focus" />{refitStarting ? 'Starting…' : 'Refit viewport'}</button>}
             {nestedRefit && localRefit && <button type="button" className="secondary-button viewport-refit-action"
