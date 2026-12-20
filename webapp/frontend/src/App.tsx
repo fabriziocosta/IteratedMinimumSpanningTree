@@ -45,11 +45,10 @@ function pointCategory(point: Point, colorColumn: string) {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'decrowd_map',
+  'n_msts', 'n_epochs', 'decrowd_amount',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
-  decrowd_map: 'De-crowd map',
   neighbor_repair: 'Centroid neighbour repair',
   neighbor_repair_neighbors: 'Repair neighbours (k)',
   neighbor_repair_min_mutual: 'Minimum original mutual neighbours',
@@ -917,7 +916,21 @@ function App() {
   }, [run?.id, run?.status, view, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => {
-    if (parameter.name === 'decrowd_map' && Number(estimator.n_components ?? 2) !== 2) return null
+    if (parameter.name === 'decrowd_amount') {
+      if (Number(estimator.n_components ?? 2) !== 2) return null
+      return <label key={parameter.name} className="field"
+        title="0 is off. 1 uses the tested Covertype setting. Higher values take longer and can move more points.">
+        <span>De-crowding</span>
+        <input type="number" min={0} max={3} step={0.1}
+          value={estimator.decrowd_amount == null ? (estimator.decrowd_amount === null ? '' : 0) : String(estimator.decrowd_amount)}
+          onChange={(event) => {
+            const value = event.target.value === '' ? null : Number(event.target.value)
+            setEstimator(current => ({ ...current, decrowd_amount: value }))
+          }}
+          onBlur={() => setEstimator(current => ({ ...current, decrowd_amount: Math.max(0, Math.min(3, Number(current.decrowd_amount) || 0)) }))} />
+        <small className="intake-hint">0 off · 1 Covertype · 3 maximum</small>
+      </label>
+    }
     if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
@@ -1236,7 +1249,7 @@ function App() {
         </details>
         <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
           <summary>Advanced Parameters</summary>
-          <div className="parameter-grid">{parameters.filter(parameter => parameter.name !== 'decrowd_map').map(renderEstimatorField)}</div>
+          <div className="parameter-grid">{parameters.filter(parameter => parameter.name !== 'decrowd_amount').map(renderEstimatorField)}</div>
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>

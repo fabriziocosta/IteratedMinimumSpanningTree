@@ -282,10 +282,13 @@ that already have cluster assignments. New Explorer fits and refits do not
 build cluster bridges. The cluster legend can still hide groups.
 
 
-### De-crowd map
+### De-crowding
 
-Enable **De-crowd map** under **Parameters** to gently spread crowded points
-after a 2D fit. It is off by default. The original coordinates are retained
+Set **De-crowding** under **Parameters** to adjust the presentation of a 2D fit.
+**0** (default) disables the pass. **1** reproduces the stronger Covertype
+notebook setting (96 neighbours, strength 1, 16 steps). **2** and **3** widen
+the radius and run more steps; neither guarantees a particular crowding score.
+The previous on/off control's enabled value is equivalent to **0.2**. The original coordinates are retained
 with the run and no existing map is changed. Tuning still evaluates the
 unmodified maps; this pass only runs on the final chosen coordinates. Sparse
 features are not densified for this display pass.

@@ -48,7 +48,12 @@ export function isRetiredCompactionParameter(name: string): boolean {
 }
 
 export function withoutRetiredCompaction(estimator: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(estimator).filter(([name]) => !isRetiredCompactionParameter(name)))
+  const result = Object.fromEntries(Object.entries(estimator).filter(([name]) => !isRetiredCompactionParameter(name)))
+  if (result.decrowd_amount === undefined && typeof result.decrowd_map === 'boolean') {
+    result.decrowd_amount = result.decrowd_map ? 0.2 : 0
+  }
+  delete result.decrowd_map
+  return result
 }
 
 export function loadExplorerSession(): ExplorerSession {

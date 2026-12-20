@@ -33,6 +33,7 @@ from imste import IteratedMinimumSpanningTreeEmbedder, __version__ as imste_vers
 from imste._preprocessing import fit_transform_input, make_preprocessor
 from imste.visualization import decrowd_embedding
 
+from .decrowding import AMOUNT as _DECROWD_SETTING, decrowd_options, normalize_decrowd_settings
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
@@ -69,8 +70,7 @@ _EXPLORER_FIT_DEFAULTS = {
                  "neighbor_repair_min_mutual")
 }
 _EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
-_DECROWD_SETTING = "decrowd_map"
-_EXPLORER_FIT_DEFAULTS[_DECROWD_SETTING] = False
+_EXPLORER_FIT_DEFAULTS[_DECROWD_SETTING] = 0.0
 
 
 class RunControl:
@@ -457,8 +457,8 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                              feature_path=str(feature_path), coordinate_path=str(coordinates_path))
             return
 
-        estimator_options = _without_retired_passes(settings.get("estimator", {}))
-        use_decrowding = estimator_options.pop(_DECROWD_SETTING, False)
+        estimator_options = normalize_decrowd_settings(_without_retired_passes(settings.get("estimator", {})))
+        decrowd_amount = estimator_options.pop(_DECROWD_SETTING)
         def report_optimization(done: int, total: int) -> None:
             progress = 0.1 + (0.99 - 0.1) * done / max(total, 1)
             _operation_checkpoint(run_id, control, "optimizing", progress)
@@ -531,7 +531,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             else:
                 result_fields["best_accuracy"] = float(search.best_accuracy)
             settings["estimator"] = {**estimator_options, **result_fields["best_params"],
-                                     _DECROWD_SETTING: use_decrowding}
+                                     _DECROWD_SETTING: decrowd_amount}
             settings["tuning_results"] = result_fields
             settings.pop("tuning_progress", None)
             store.update_run_settings(run_id, settings)
@@ -546,7 +546,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
         coordinates = np.asarray(coordinates, dtype=np.float32)
-        if use_decrowding and coordinates.shape[1] == 2:
+        if decrowd_amount > 0 and coordinates.shape[1] == 2:
             stage = "de-crowding map"
             progress = max(0.99, store.run(run_id)["progress"])
             _operation_checkpoint(run_id, control, stage, progress)
@@ -554,7 +554,9 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             np.save(work_dir / "coordinates_raw.npy", coordinates)
             # Avoid densifying sparse text/graph features solely for a display pass.
             display_features = None if issparse(features) else features
-            coordinates = decrowd_embedding(coordinates, display_features).astype(np.float32, copy=False)
+            coordinates = decrowd_embedding(
+                coordinates, display_features, **decrowd_options(decrowd_amount),
+            ).astype(np.float32, copy=False)
             _operation_checkpoint(run_id, control, "finalizing map", progress)
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, coordinates)
@@ -643,7 +645,7 @@ def graph_layouts() -> dict[str, Any]:
 
 @app.get("/api/estimator-parameters")
 def estimator_parameters() -> list[dict[str, Any]]:
-    output = [{"name": _DECROWD_SETTING, "default": False, "kind": "bool"}]
+    output = [{"name": _DECROWD_SETTING, "default": 0.0, "kind": "float"}]
     for name, parameter in _estimator_signature.parameters.items():
         if name in _excluded_params or _retired_estimator_option(name):
             continue
@@ -1067,14 +1069,15 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     """Treat blank required numeric controls like the defaults shown in Explorer."""
     if not isinstance(supplied, dict):
         raise HTTPException(400, "IMSTE settings must be an object.")
-    supplied = _without_retired_passes(supplied)
+    try:
+        supplied = normalize_decrowd_settings(_without_retired_passes(supplied))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     defaults = {item["name"]: item["default"] for item in estimator_parameters()}
     unknown = set(supplied) - set(defaults)
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
     options = {**_EXPLORER_FIT_DEFAULTS, **supplied}
-    if type(options[_DECROWD_SETTING]) is not bool:
-        raise HTTPException(400, "De-crowd map must be true or false.")
     for name, value in supplied.items():
         if name == _DECROWD_SETTING:
             continue
