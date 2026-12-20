@@ -136,6 +136,24 @@ in the full dataset. Use the same sample for every method.
 
 .. autofunction:: class_rival_order_pointwise
 
+To also check whether labels remain distinguishable in 2D, score a k-nearest
+neighbour classifier on the same rows. The default is five neighbours, with
+five shuffled, stratified train/test folds and the same split seed for every
+embedding. Balanced accuracy is the mean recall across classes, averaged
+over folds. It measures the separability of a fixed map, not the ability to
+embed unseen points. For an unsupervised comparison, fit all maps without
+labels. Report the two components separately; their arithmetic mean weights
+them equally.
+
+.. code-block:: python
+
+   from imste import embedding_knn_balanced_accuracy
+
+   accuracy = embedding_knn_balanced_accuracy(embedding[rows], labels[rows])
+   combined = (result.score + accuracy) / 2
+
+.. autofunction:: embedding_knn_balanced_accuracy
+
 .. autofunction:: class_rival_point_ranks
 
 .. autoclass:: ClassRivalPointRanks

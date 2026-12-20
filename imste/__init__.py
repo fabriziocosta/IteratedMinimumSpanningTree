@@ -20,6 +20,7 @@ from .metrics import (
     class_rival_order_pointwise,
     class_rival_point_ranks,
     class_rival_ranks,
+    embedding_knn_balanced_accuracy,
 )
 from .losses import (
     log_attraction_loss,
@@ -39,6 +40,7 @@ __all__ = [
     "ClassRivalPointOrderResult",
     "ClassRivalPointRanks",
     "class_rival_ranks",
+    "embedding_knn_balanced_accuracy",
     "ClassRivalOrderResult",
     "ClassRivalRanks",
     "log_attraction_loss",

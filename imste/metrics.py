@@ -10,8 +10,45 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.sparse import issparse
 from scipy.stats import rankdata
-from sklearn.neighbors import NearestNeighbors
+from sklearn.metrics import balanced_accuracy_score
+from sklearn.model_selection import StratifiedKFold
+from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
 from sklearn.utils.validation import check_array
+
+
+def embedding_knn_balanced_accuracy(
+    embedding, labels, *, n_neighbors: int = 5, n_splits: int = 5,
+    random_state: int = 0,
+) -> float:
+    """Mean stratified-fold balanced accuracy of Euclidean k-NN on a fixed map.
+
+    Rows of `embedding` and `labels` must be aligned. Use the same rows, row
+    order, fold count, and seed to compare maps. The classifier uses uniform
+    voting and never sees its test fold's labels. This evaluates label
+    separability on a precomputed map, not out-of-sample embedding quality.
+    Returns a fraction in [0, 1].
+    """
+    coordinates = check_array(embedding, dtype=np.float64)
+    y = np.asarray(labels)
+    if y.ndim != 1 or len(y) != len(coordinates):
+        raise ValueError("labels must be one-dimensional and align with embedding rows.")
+    if isinstance(n_splits, bool) or not isinstance(n_splits, Integral) or n_splits < 2:
+        raise ValueError("n_splits must be an integer of at least 2.")
+    if isinstance(n_neighbors, bool) or not isinstance(n_neighbors, Integral) or n_neighbors < 1:
+        raise ValueError("n_neighbors must be a positive integer.")
+    _, counts = np.unique(y, return_counts=True)
+    if len(counts) < 2 or counts.min() < n_splits:
+        raise ValueError("Need at least two classes and n_splits examples in each class.")
+    smallest_train = len(y) - (len(y) + n_splits - 1) // n_splits
+    if n_neighbors > smallest_train:
+        raise ValueError("n_neighbors cannot exceed the size of the smallest training fold.")
+    folds = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+    model = KNeighborsClassifier(n_neighbors=n_neighbors, algorithm="kd_tree")
+    scores = [
+        balanced_accuracy_score(y[test], model.fit(coordinates[train], y[train]).predict(coordinates[test]))
+        for train, test in folds.split(coordinates, y)
+    ]
+    return float(np.mean(scores))
 
 
 def _readonly(array: np.ndarray) -> np.ndarray:
