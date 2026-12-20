@@ -91,6 +91,24 @@ one-half and are counted separately.
 
 .. autofunction:: imste.visualization.plot_class_rival_order
 
+Optional display de-crowding
+----------------------------
+
+``decrowd_embedding`` returns a new set of 2D display coordinates. It never
+changes an estimator fit or a saved map. A short neighbour-repulsion pass
+uses an original-layout tether and a displacement cap. Optionally supply
+aligned feature rows to damp pushes between points that are also close in
+feature space. If there are only very small gains, keep the original map;
+check how the displayed coordinates affect the metrics that matter.
+
+.. code-block:: python
+
+   from imste.visualization import decrowd_embedding
+
+   display_coordinates = decrowd_embedding(embedding, X)
+
+.. autofunction:: imste.visualization.decrowd_embedding
+
 Pointwise rival order
 ---------------------
 
