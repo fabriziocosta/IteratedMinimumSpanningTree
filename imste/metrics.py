@@ -143,35 +143,132 @@ def _sample_rows(sample_indices, n_samples: int) -> np.ndarray:
     return rows
 
 
-def class_rival_ranks(
+@dataclass(frozen=True)
+class ClassRivalPointRanks:
+    """One rival ranking per sampled point, with columns ordered by `classes`.
+
+    The column for each point's own class is NaN. `sample_indices` maps
+    rows back to the original arrays. Use the same sample in both spaces.
+    """
+
+    classes: np.ndarray
+    ranks: np.ndarray
+    class_counts: np.ndarray
+    sample_indices: np.ndarray
+    sample_labels: np.ndarray
+    n_neighbors: int
+
+    def aggregate(self, aggregation: str = "mean") -> ClassRivalRanks:
+        """Pool point ranks by source class for the original class-level metric."""
+        if aggregation not in ("mean", "median"):
+            raise ValueError("aggregation must be 'mean' or 'median'.")
+        reduce = np.mean if aggregation == "mean" else np.median
+        ranks = np.stack([
+            reduce(self.ranks[self.sample_labels == label], axis=0)
+            for label in self.classes
+        ])
+        return ClassRivalRanks(
+            self.classes, _readonly(ranks), self.class_counts, self.sample_indices,
+            self.sample_labels, self.n_neighbors, aggregation,
+        )
+
+    def compare(
+        self, embedding: ClassRivalPointRanks, *, tie_tolerance: float = 1e-9
+    ) -> ClassRivalPointOrderResult:
+        """Compare rival pairs within each point before averaging by class."""
+        if not isinstance(embedding, ClassRivalPointRanks):
+            raise TypeError("embedding must be a ClassRivalPointRanks profile.")
+        if (
+            not np.array_equal(self.classes, embedding.classes)
+            or not np.array_equal(self.sample_indices, embedding.sample_indices)
+            or not np.array_equal(self.sample_labels, embedding.sample_labels)
+        ):
+            raise ValueError("Compare profiles with the same sampled rows and labels.")
+        if self.n_neighbors != embedding.n_neighbors:
+            raise ValueError("Compare profiles with the same n_neighbors.")
+        if (
+            not isinstance(tie_tolerance, Real)
+            or isinstance(tie_tolerance, (bool, np.bool_))
+            or not np.isfinite(tie_tolerance)
+            or tie_tolerance < 0
+        ):
+            raise ValueError("tie_tolerance must be finite and nonnegative.")
+
+        codes = np.searchsorted(self.classes, self.sample_labels)
+        points = np.full(len(codes), np.nan)
+        counts = np.zeros(len(codes), dtype=np.intp)
+        per_class = np.full(len(self.classes), np.nan)
+        left, right = np.triu_indices(len(self.classes) - 1, k=1)
+        columns = np.arange(len(self.classes))
+        # Limit temporary pair matrices independently of the sample size.
+        batch_size = max(1, 262_144 // len(left))
+        for c in columns:
+            rows = np.flatnonzero(codes == c)
+            rivals = columns[columns != c]
+            a, b = rivals[left], rivals[right]
+            for start in range(0, len(rows), batch_size):
+                idx = rows[start:start + batch_size]
+                sub = idx[:, None]
+                ref = self.ranks[sub, a] - self.ranks[sub, b]
+                low = embedding.ranks[sub, a] - embedding.ranks[sub, b]
+                valid = np.abs(ref) > tie_tolerance
+                tied = np.abs(low) <= tie_tolerance
+                counts[idx] = valid.sum(axis=1)
+                correct = (valid & ~tied & (np.sign(ref) == np.sign(low))).sum(axis=1)
+                credit = correct + .5 * (valid & tied).sum(axis=1)
+                keep = counts[idx] > 0
+                points[idx[keep]] = credit[keep] / counts[idx[keep]]
+            defined = rows[counts[rows] > 0]
+            if len(defined):
+                per_class[c] = points[defined].mean()
+        defined = np.isfinite(per_class)
+        return ClassRivalPointOrderResult(
+            float(per_class[defined].mean()) if defined.any() else float("nan"),
+            _readonly(per_class), _readonly(points), _readonly(counts), self, embedding,
+        )
+
+
+@dataclass(frozen=True)
+class ClassRivalPointOrderResult:
+    """Pointwise rival-order agreement and diagnostics.
+
+    `per_point_score` and `comparable_pairs` align with `reference.sample_indices`.
+    Scores for points with no comparable pairs are NaN and are excluded from
+    their class mean. `per_class_score` aligns with `classes`; `score` weights
+    each class with a defined score equally.
+    """
+
+    score: float
+    per_class_score: np.ndarray
+    per_point_score: np.ndarray
+    comparable_pairs: np.ndarray
+    reference: ClassRivalPointRanks
+    embedding: ClassRivalPointRanks
+
+    @property
+    def classes(self) -> np.ndarray:
+        """Labels in the order used by the per-class scores."""
+        return self.reference.classes
+
+
+def class_rival_point_ranks(
     X,
     labels,
     *,
     n_neighbors: int = 5,
     sample_indices=None,
-    aggregation: str = "mean",
     metric: str = "euclidean",
     n_jobs: int | None = None,
-) -> ClassRivalRanks:
-    """Calculate a directed class-rival rank profile.
+) -> ClassRivalPointRanks:
+    """Rank rivals per point by mean distance to their closest sampled members.
 
-    For each selected point, rank the other classes by mean distance to their
-    nearest `n_neighbors` selected members. Then take the mean (default) or
-    median rank for each ordered source–rival class pair. Use the same
-    `sample_indices` as both queries and references; nothing is sampled
-    implicitly. Each class in the input must be represented and have at least
-    `n_neighbors` selected points. At least three classes are needed.
-
-    Accepts dense and CSR-compatible sparse feature arrays and one-dimensional
-    string or finite numeric labels. `metric` is a scikit-learn neighbour
-    metric (e.g. "euclidean" or "cosine"); precomputed distances are not
-    supported. Searches are exact. They operate class by class without
-    retaining a full point-by-point distance matrix.
+    `n_neighbors` is the number of examples *per rival class*. The sample
+    serves as both queries and rival candidates. At least three classes and
+    at least `n_neighbors` sampled examples per class are required.
+    Dense and CSR-compatible feature arrays are supported. Searches are exact.
     """
     if not isinstance(n_neighbors, Integral) or isinstance(n_neighbors, (bool, np.bool_)) or n_neighbors < 1:
         raise ValueError("n_neighbors must be a positive integer.")
-    if aggregation not in ("mean", "median"):
-        raise ValueError("aggregation must be 'mean' or 'median'.")
     if not isinstance(metric, str) or metric == "precomputed":
         raise ValueError("metric must name a feature-space distance, not 'precomputed'.")
     if n_jobs is not None and (
@@ -221,18 +318,44 @@ def class_rival_ranks(
         distances[~rival, c] = d.reshape(-1, n_neighbors).mean(axis=1, dtype=np.float64)
 
     point_ranks = rankdata(distances, method="average", axis=1)
-    reduce = np.mean if aggregation == "mean" else np.median
-    ranks = np.stack([reduce(point_ranks[codes == c], axis=0) for c in range(len(classes))])
-    np.fill_diagonal(ranks, np.nan)
-    return ClassRivalRanks(
-        classes=_readonly(classes),
-        ranks=_readonly(ranks),
-        class_counts=_readonly(counts),
-        sample_indices=_readonly(rows),
-        sample_labels=_readonly(selected),
-        n_neighbors=n_neighbors,
-        aggregation=aggregation,
+    point_ranks[np.arange(len(rows)), codes] = np.nan
+    return ClassRivalPointRanks(
+        _readonly(classes), _readonly(point_ranks), _readonly(counts),
+        _readonly(rows), _readonly(selected), n_neighbors,
     )
+
+
+def class_rival_ranks(
+    X,
+    labels,
+    *,
+    n_neighbors: int = 5,
+    sample_indices=None,
+    aggregation: str = "mean",
+    metric: str = "euclidean",
+    n_jobs: int | None = None,
+) -> ClassRivalRanks:
+    """Calculate a directed class-rival rank profile.
+
+    For each selected point, rank the other classes by mean distance to their
+    nearest `n_neighbors` selected members. Then take the mean (default) or
+    median rank for each ordered source–rival class pair. Use the same
+    `sample_indices` as both queries and references; nothing is sampled
+    implicitly. Each class in the input must be represented and have at least
+    `n_neighbors` selected points. At least three classes are needed.
+
+    Accepts dense and CSR-compatible sparse feature arrays and one-dimensional
+    string or finite numeric labels. `metric` is a scikit-learn neighbour
+    metric (e.g. "euclidean" or "cosine"); precomputed distances are not
+    supported. Searches are exact. They operate class by class without
+    retaining a full point-by-point distance matrix.
+    """
+    if aggregation not in ("mean", "median"):
+        raise ValueError("aggregation must be 'mean' or 'median'.")
+    return class_rival_point_ranks(
+        X, labels, n_neighbors=n_neighbors, sample_indices=sample_indices,
+        metric=metric, n_jobs=n_jobs,
+    ).aggregate(aggregation)
 
 
 def class_rival_order(
@@ -264,4 +387,31 @@ def class_rival_order(
     )
     reference = class_rival_ranks(X, labels, metric=input_metric, **options)
     mapped = class_rival_ranks(embedding, labels, metric=embedding_metric, **options)
+    return reference.compare(mapped, tie_tolerance=tie_tolerance)
+
+
+def class_rival_order_pointwise(
+    X,
+    embedding,
+    labels,
+    *,
+    n_neighbors: int = 5,
+    sample_indices=None,
+    input_metric: str = "euclidean",
+    embedding_metric: str = "euclidean",
+    n_jobs: int | None = None,
+    tie_tolerance: float = 1e-9,
+) -> ClassRivalPointOrderResult:
+    """Measure whether individual points keep their rival-class order.
+
+    The arrays and labels must refer to the same points in the same order.
+    Reference rank ties are excluded, and embedding ties get half credit.
+    Average the scored points within each class, then average defined classes
+    equally. Unlike :func:`class_rival_order`, this compares each point before
+    averaging, so distinct local orders within a class can both be preserved.
+    Use :func:`class_rival_point_ranks` to reuse the reference across maps.
+    """
+    options = dict(n_neighbors=n_neighbors, sample_indices=sample_indices, n_jobs=n_jobs)
+    reference = class_rival_point_ranks(X, labels, metric=input_metric, **options)
+    mapped = class_rival_point_ranks(embedding, labels, metric=embedding_metric, **options)
     return reference.compare(mapped, tie_tolerance=tie_tolerance)

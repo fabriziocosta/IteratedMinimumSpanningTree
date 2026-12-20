@@ -71,6 +71,7 @@ settings. Older saved maps are unchanged.
 - [Getting started](docs/getting-started.md) and [documentation](https://imste.readthedocs.io/en/latest/)
 - [New rows with InductiveIMSTE](docs/inductive-guide.md)
 - [Preprocessing](docs/preprocessing-guide.md), [tuning](docs/tuning-guide.md), and [visualization](docs/visualization-guide.md)
+- [Class-rival benchmarks](docs/api.rst#class-rival-order): pooled and pointwise order agreement
 - [IMSTE Explorer](webapp/README.md): the standalone local browser app
 
 The public repository contains the installable library, documentation,

@@ -115,3 +115,52 @@ def test_rank_strips_use_given_axes_and_mark_ties():
             plot_class_rival_order({**results, "Other": other}, "a", ax=ax)
     finally:
         plt.close(fig)
+
+
+def test_pointwise_detects_swapped_local_orders_that_pooling_misses():
+    from imste import class_rival_order_pointwise
+
+    original = [[0], [10], [-1], [11]]
+    mapped = [[10], [0], [-1], [11]]
+    labels = ["a", "a", "b", "c"]
+    result = class_rival_order_pointwise(original, mapped, labels, n_neighbors=1)
+    np.testing.assert_array_equal(result.per_point_score, [0, 0, 1, 1])
+    np.testing.assert_array_equal(result.per_class_score, [0, 1, 1])
+    assert result.score == pytest.approx(2 / 3)  # class macro, not point micro
+    assert class_rival_order(original, mapped, labels, n_neighbors=1).score == 1
+
+
+def test_pointwise_sample_reuse_and_ties():
+    from imste import class_rival_point_ranks
+
+    x = np.array([[0], [1], [2], [10], [11], [12]])
+    y = np.array(["a", "b", "c", "a", "b", "c"])
+    ref = class_rival_point_ranks(x, y, sample_indices=[2, 0, 1], n_neighbors=1)
+    low = class_rival_point_ranks(x * 0, y, sample_indices=[0, 1, 2], n_neighbors=1)
+    result = ref.compare(low)
+    np.testing.assert_array_equal(result.reference.sample_indices, [0, 1, 2])
+    np.testing.assert_array_equal(result.comparable_pairs, [1, 0, 1])
+    np.testing.assert_allclose(result.per_point_score, [.5, np.nan, .5], equal_nan=True)
+    assert result.score == .5
+    assert np.isnan(low.compare(ref).score)
+    assert not result.per_point_score.flags.writeable
+    np.testing.assert_allclose(ref.aggregate().ranks,
+                               class_rival_ranks(x[:3], y[:3], n_neighbors=1).ranks,
+                               equal_nan=True)
+    other = class_rival_point_ranks(x, y, sample_indices=[3, 4, 5], n_neighbors=1)
+    with pytest.raises(ValueError, match="sampled rows and labels"):
+        ref.compare(other)
+    with pytest.raises(ValueError, match="tie_tolerance"):
+        ref.compare(low, tie_tolerance=-1)
+
+
+def test_pointwise_uses_mean_of_k_closest_per_rival():
+    from imste import class_rival_point_ranks
+
+    x = [[0], [.5], [1], [6], [100], [2], [3], [4]]
+    labels = ["a", "a", "b", "b", "b", "c", "c", "c"]
+    first = class_rival_point_ranks(x, labels, n_neighbors=1)
+    two = class_rival_point_ranks(x, labels, n_neighbors=2)
+    # At 0: B=1 vs C=2 for k=1; B=(1+6)/2 vs C=(2+3)/2 for k=2.
+    np.testing.assert_array_equal(first.ranks[0], [np.nan, 1, 2])
+    np.testing.assert_array_equal(two.ranks[0], [np.nan, 2, 1])

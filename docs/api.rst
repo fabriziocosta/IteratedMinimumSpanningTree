@@ -91,6 +91,59 @@ one-half and are counted separately.
 
 .. autofunction:: imste.visualization.plot_class_rival_order
 
+Pointwise rival order
+---------------------
+
+Use ``class_rival_order_pointwise`` when a class may contain several styles or
+blobs. It uses the same neighbour searches as ``class_rival_order``, but
+**compares each point first and averages second**. It never needs to find
+clusters or assign a single position to a class.
+
+For one handwritten 4, find the five closest 7s and average their distances;
+do the same for 9s and every other rival digit. If the average for 9 is smaller,
+9 ranks ahead of 7 for this 4. Repeat in the embedding, using the same query
+and candidate rows. The five closest members of each rival class may change:
+the score only asks whether 9 is still ahead of 7. A different 4 can have the
+opposite order and earn full credit for keeping it.
+
+Each point scores the fraction of comparable rival pairs whose order survives.
+Reference rank ties are excluded; a tie in the embedding receives half credit.
+Points with no comparable pairs are skipped. The resulting point scores are
+averaged within their source class, then all defined source classes get equal
+weight. An undefined point or class has a NaN score. The result gives the
+overall score, the per-class and per-point scores, and the number of comparable
+pairs per point. This is not the pooled score above: opposite orders can
+cancel when ranks are pooled before comparison.
+
+.. code-block:: python
+
+   from imste import class_rival_order_pointwise
+
+   result = class_rival_order_pointwise(
+       X, embedding, labels, sample_indices=rows, n_neighbors=5
+   )
+   print(f"{result.score:.1%}", result.per_class_score)
+   # Map point scores back to their source rows.
+   scores_by_row = dict(zip(result.reference.sample_indices, result.per_point_score))
+
+For several embeddings, use ``class_rival_point_ranks`` once on the original
+features and once per map. ``reference.compare(mapped)`` returns pointwise
+agreement; ``reference.aggregate().compare(mapped.aggregate())`` returns
+the existing mean-rank score without another neighbour search.
+The fit can use the whole dataset, even when evaluation uses a subset.
+A purity-biased sample describes that sample, not necessarily every point
+in the full dataset. Use the same sample for every method.
+
+.. autofunction:: class_rival_order_pointwise
+
+.. autofunction:: class_rival_point_ranks
+
+.. autoclass:: ClassRivalPointRanks
+   :members: compare, aggregate
+
+.. autoclass:: ClassRivalPointOrderResult
+   :members: classes
+
 Differentiable losses
 ---------------------
 
