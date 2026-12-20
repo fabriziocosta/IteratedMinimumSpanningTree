@@ -84,6 +84,12 @@ class IteratedMinimumSpanningTreeEmbedder(
         When ``pca_init=True`` and features are available, initialize the
         coarsest graph from PCA of its pooled group features; otherwise use a
         seeded random start at the coarsest level.
+    n_levels : int or None, default=None
+        Number of coarse levels to request. None uses automatic stopping
+        at the configured base size; 0 skips coarsening. A positive count
+        overrides the automatic stop and multilevel_init, but coarsening
+        can stop early if no further nontrivial contraction is possible. Explicit initial
+        coordinates still take precedence.
     multilevel_reduction_ratio : int, default=32
         Approximate reduction factor for each coarsening level.
     multilevel_base_size : int, default=512
@@ -237,6 +243,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         neighbor_repair_neighbors: int = 5,
         neighbor_repair_min_mutual: int = 2,
         use_n_clusters: int | None = None,
+        n_levels: int | None = None,
     ) -> None:
         self.n_msts = n_msts
         self.use_n_clusters = use_n_clusters
@@ -277,6 +284,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.pca_init_scaling = pca_init_scaling
         self.init_coordinates = init_coordinates
         self.multilevel_init = multilevel_init
+        self.n_levels = n_levels
         self.multilevel_reduction_ratio = multilevel_reduction_ratio
         self.multilevel_base_size = multilevel_base_size
         self.multilevel_epochs = multilevel_epochs
@@ -319,6 +327,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         multilevel_reduction_ratio = _positive_integer(
             "multilevel_reduction_ratio", self.multilevel_reduction_ratio
         )
+        n_levels = (None if self.n_levels is None else
+                    _positive_integer("n_levels", self.n_levels, allow_zero=True))
         multilevel_base_size = _positive_integer(
             "multilevel_base_size", self.multilevel_base_size
         )
@@ -443,7 +453,8 @@ class IteratedMinimumSpanningTreeEmbedder(
             "logistic_margin": logistic_margin,
             "logistic_temperature": logistic_temperature,
             "pca_init": bool(self.pca_init),
-            "multilevel_init": bool(self.multilevel_init),
+            "multilevel_init": bool(self.multilevel_init) if n_levels is None else n_levels > 0,
+            "n_levels": n_levels,
             "multilevel_reduction_ratio": multilevel_reduction_ratio,
             "multilevel_base_size": multilevel_base_size,
             "multilevel_epochs": multilevel_epochs,
@@ -532,6 +543,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         embedding_started = time.perf_counter()
         self.multilevel_initialization_time_ = 0.0
         self.hierarchy_grouping_levels_ = []
+        self.multilevel_level_sizes_ = []
         rng = np.random.RandomState(self.random_state)
         seed = int(rng.randint(0, np.iinfo(np.int32).max))
         pca_features = (
@@ -721,8 +733,10 @@ class IteratedMinimumSpanningTreeEmbedder(
             base_weights=base_weights,
             reduction_ratio=options["multilevel_reduction_ratio"],
             base_size=options["multilevel_base_size"],
+            n_levels=options["n_levels"],
             progress_callback=self._active_mst_progress_callback,
         )
+        self.multilevel_level_sizes_ = [int(labels.max()) + 1 for labels, _, _ in levels]
         if not levels:
             return None
         if self._progress_reporter is not None:

@@ -272,6 +272,10 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Coarse layout and cluster colours
 
+Under **Parameters**, leave **Hierarchy levels** blank for Auto, enter 0 to
+skip coarsening, or enter a positive number to request that many coarse levels.
+Explorer reports the actual sizes when the fit finishes.
+
 The standard multilevel layout applies the multiscale grouping loss on coarsened graphs
 before expanding them. There are no additional settings for the loss, and the
 full-resolution fit and existing saved map coordinates are unchanged by this change.

@@ -62,6 +62,7 @@ _run_controls: dict[str, "RunControl"] = {}
 _run_controls_lock = threading.Lock()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
 _excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
+_LEGACY_MULTILEVEL_OPTIONS = {"multilevel_init", "multilevel_base_size", "multilevel_reduction_ratio"}
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
     for name in ("n_msts", "n_epochs", "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
@@ -453,6 +454,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             # A lone item has no spanning tree or coordinates to optimize.
             coordinates_path = work_dir / "coordinates.npy"
             np.save(coordinates_path, np.zeros((1, 2), dtype=np.float32))
+            store.update_run_settings(run_id, {**settings, "multilevel_level_sizes": []})
             store.update_run(run_id, status="succeeded", stage="single point", progress=1.0,
                              feature_path=str(feature_path), coordinate_path=str(coordinates_path))
             return
@@ -552,7 +554,10 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 raise ValueError("Cluster assignments do not match the map rows.")
             save_run_clusters(coordinates_path, clusters)
             settings["bridge_cluster_count"] = int(clusters.max()) + 1
-            store.update_run_settings(run_id, settings)
+        level_sizes = getattr(estimator, "multilevel_level_sizes_", None)
+        if isinstance(level_sizes, list):
+            settings["multilevel_level_sizes"] = level_sizes
+        store.update_run_settings(run_id, settings)
         store.update_run(
             run_id,
             status="succeeded",
@@ -633,7 +638,7 @@ def graph_layouts() -> dict[str, Any]:
 def estimator_parameters() -> list[dict[str, Any]]:
     output = []
     for name, parameter in _estimator_signature.parameters.items():
-        if name in _excluded_params or _retired_estimator_option(name):
+        if name in _excluded_params or name in _LEGACY_MULTILEVEL_OPTIONS or _retired_estimator_option(name):
             continue
         default = _EXPLORER_FIT_DEFAULTS.get(name, parameter.default)
         if default is inspect.Parameter.empty:
@@ -1058,6 +1063,10 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
         raise HTTPException(400, "IMSTE settings must be an object.")
     supplied = _without_retired_passes(supplied)
     defaults = {item["name"]: item["default"] for item in estimator_parameters()}
+    defaults.update({name: _estimator_signature.parameters[name].default for name in _LEGACY_MULTILEVEL_OPTIONS})
+    n_levels = supplied.get("n_levels")
+    if n_levels is not None and (type(n_levels) is not int or n_levels < 0):
+        raise HTTPException(400, "Hierarchy levels must be Auto or a non-negative whole number.")
     unknown = set(supplied) - set(defaults)
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")

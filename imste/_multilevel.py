@@ -187,6 +187,7 @@ def build_multilevel_hierarchy(
     base_weights: np.ndarray | None = None,
     reduction_ratio: int = 4,
     base_size: int = 1024,
+    n_levels: int | None = None,
     progress_callback=None,
 ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """Build successive levels, each mapping previous nodes to its quotient."""
@@ -200,7 +201,9 @@ def build_multilevel_hierarchy(
     current_edges, current_weights = _canonical_edges(edges, initial_weights)
     current_nodes = n_nodes
     levels = []
-    while current_nodes > base_size:
+    while current_nodes > 1 and (
+        current_nodes > base_size if n_levels is None else len(levels) < n_levels
+    ):
         level_number = len(levels) + 1
 
         def report_level_progress(completed, total, _stage):
@@ -225,7 +228,8 @@ def build_multilevel_hierarchy(
             progress_callback=report_level_progress,
         )
         next_nodes = int(labels.max()) + 1 if labels.size else 0
-        if next_nodes >= current_nodes:
+        # In explicit-depth mode, a one-node quotient has no layout to preserve.
+        if next_nodes >= current_nodes or (n_levels is not None and next_nodes < 2):
             break
         levels.append((labels, current_edges, current_weights))
         current_nodes, current_edges, current_weights = (

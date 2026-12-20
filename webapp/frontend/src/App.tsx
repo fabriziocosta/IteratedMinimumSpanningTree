@@ -16,7 +16,7 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; row?: number; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
@@ -45,7 +45,7 @@ function pointCategory(point: Point, colorColumn: string) {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs',
+  'n_msts', 'n_epochs', 'n_levels',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
@@ -64,6 +64,7 @@ const PARAMETER_LABELS: Record<string, string> = {
 function displayedFitValue(values: Record<string, unknown>, parameter: Parameter) {
   const value = values[parameter.name]
   if (parameter.name === 'random_state' && value === null) return null
+  if (parameter.name === 'n_levels' && value === undefined && values.multilevel_init === false) return 0
   return values[parameter.name] ?? parameter.default
 }
 
@@ -917,7 +918,24 @@ function App() {
     }
   }, [run?.id, run?.status, view, viewBounds])
 
+  const invalidHierarchyLevels = estimator.n_levels != null &&
+    (!Number.isSafeInteger(estimator.n_levels) || Number(estimator.n_levels) < 0)
   const renderEstimatorField = (parameter: Parameter) => {
+    if (parameter.name === 'n_levels') return (
+      <label className="field" key={parameter.name}>
+        <span>Hierarchy levels</span>
+        <input type="number" min={0} step={1} placeholder="Auto" aria-invalid={invalidHierarchyLevels}
+          aria-describedby="hierarchy-levels-hint" value={String(displayedFitValue(estimator, parameter) ?? '')}
+          onChange={(event) => {
+            const raw = event.target.value
+            setEstimator(({ multilevel_init, multilevel_base_size, multilevel_reduction_ratio, ...current }) =>
+              ({ ...current, n_levels: raw === '' ? null : Number(raw) }))
+          }} />
+        <small id="hierarchy-levels-hint" className="intake-hint">{invalidHierarchyLevels
+          ? 'Enter a non-negative whole number.'
+          : 'Blank uses Auto. 0 skips coarsening.'}</small>
+      </label>
+    )
     if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
@@ -1217,6 +1235,15 @@ function App() {
     </section>
     <section id="workflow-fit" tabIndex={-1} className="settings-panel pipeline-step workflow-fit" data-collapsed={collapsedCards.has('imste')}>
       <StudioHeading icon="settings" caret={cardCaret('imste', '3. IMSTE parameters')}>3. IMSTE parameters</StudioHeading>
+      {run?.status === 'succeeded' && run.settings.multilevel_level_sizes && <p className="intake-hint">
+        {run.settings.multilevel_level_sizes.length === 0 ? 'This map used no coarse levels.' :
+          'This map used ' + run.settings.multilevel_level_sizes.length + ' coarse ' +
+          (run.settings.multilevel_level_sizes.length === 1 ? 'level' : 'levels') +
+          ' (' + run.settings.multilevel_level_sizes.map(size => size.toLocaleString()).join(' → ') + ' nodes).'}
+        {typeof run.settings.estimator.n_levels === 'number' &&
+          run.settings.estimator.n_levels > run.settings.multilevel_level_sizes.length &&
+          ' Requested ' + run.settings.estimator.n_levels + '.'}
+      </p>}
       {showingSavedMap ? <>
         <p className="intake-hint">Choose a saved input embedding or generate a new one to fit another map.</p>
         {run?.settings.preprocess_id && <button type="button" className="secondary-button" disabled={workflowBusy || restoringPipelineConfiguration} onClick={() => {
@@ -1236,7 +1263,7 @@ function App() {
         </details>
         <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
           <summary>Advanced Parameters</summary>
-          <div className="parameter-grid">{parameters.map(renderEstimatorField)}</div>
+          <div className="parameter-grid">{parameters.filter(parameter => parameter.name !== "n_levels").map(renderEstimatorField)}</div>
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>
@@ -1252,7 +1279,7 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || invalidHierarchyLevels || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
       </> : <div className="workflow-locked">
         <p className="intake-hint workflow-requirement">Select a dataset first.</p>

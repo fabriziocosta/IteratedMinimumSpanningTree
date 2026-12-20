@@ -17,7 +17,7 @@ The process has two phases:
 flowchart TD
     A[Build the ranked IMSTE graph] --> B{Explicit init_coordinates supplied?}
     B -- Yes --> C[Use those coordinates]
-    B -- No --> D{multilevel_init enabled?}
+    B -- No --> D{Coarse initialization requested?}
     D -- No --> E[Use existing PCA or random start]
     D -- Yes --> F[Coarsen the ranked graph]
     F --> G{Any level reduced the graph?}
@@ -33,10 +33,19 @@ flowchart TD
 
 | Setting | Default | Purpose |
 | --- | ---: | --- |
-| `multilevel_init` | `True` | Enable the multilevel starting layout |
+| `n_levels` | `None` | Automatically select depth; use 0 to skip coarsening or a positive count to request that depth |
+| `multilevel_init` | `True` | Enable automatic multilevel initialization when `n_levels=None` |
 | `multilevel_reduction_ratio` | `32` | Target roughly one group for every thirty-two current vertices per level |
-| `multilevel_base_size` | `512` | Stop coarsening when the graph has this many vertices or fewer |
+| `multilevel_base_size` | `512` | Automatic mode stops when the graph has this many vertices or fewer |
 | `multilevel_epochs` | `1` | Refine the layout for this many epochs at each coarse or expanded level |
+
+Choose `IteratedMinimumSpanningTreeEmbedder(n_levels=3)` to request three
+coarse levels without estimating a base size. An explicit count takes
+precedence over the automatic stopping size and the legacy enable switch.
+The reduction ratio still controls the size of each contraction. A graph
+that cannot contract further without collapsing to one node may produce fewer levels. Explicit starting
+coordinates bypass coarsening. After fitting, `multilevel_level_sizes_`
+lists the actual coarse sizes in order from finest to coarsest.
 
 The final optimization still uses the estimator's usual `n_epochs`, original ranked graph, and rank schedule. Multilevel epochs are additional work that prepares its initial coordinates.
 
