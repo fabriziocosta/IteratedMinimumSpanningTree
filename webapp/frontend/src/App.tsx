@@ -816,8 +816,11 @@ function App() {
       if (!activeDecrowdAnchor || decrowdFrame === null) return fallback
       const { coordinates, amount } = activeDecrowdAnchor
       const half = coordinates.length / 2
-      // Extrapolation is only a visual hint; cap it for a very small exact anchor.
-      const fraction = Math.min(3, decrowdFrame / amount)
+      // A small cached anchor should preview the whole slider range without
+      // either dead travel or wildly extrapolating a slight adjustment.
+      const fraction = amount < 1 && decrowdFrame > amount
+        ? 1 + 2 * (decrowdFrame - amount) / (3 - amount)
+        : decrowdFrame / amount
       return rows.map((row, i) => {
         const offset = (row ?? -1) * 2 + axis
         if (row === undefined || offset >= half) return fallback[i]
