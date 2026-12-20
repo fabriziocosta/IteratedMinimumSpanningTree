@@ -21,11 +21,9 @@ from ._visualization_class_geometry import (
 )
 from ._visualization_class_graph import plot_class_mixture_mst
 from ._visualization_rival_order import plot_class_rival_order
-from ._visualization_decrowd import decrowd_embedding
 
 __all__ = [
     "cross_validate_embedding_knn",
-    "decrowd_embedding",
     "interactive_force",
     "plot_class_mixture_mst",
     "plot_class_rival_order",

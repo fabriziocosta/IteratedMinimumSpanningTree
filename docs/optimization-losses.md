@@ -8,7 +8,7 @@ the final 2D display. The losses depend on the stage:
 | Coarse graph layout | Supernodes | Weighted edge attraction and sampled non-edge repulsion |
 | Coarse refinement, before each expansion | Supernodes | Feature-space distance order, multiscale grouping, and a tether to the current layout |
 | Full-resolution layout | Original points | Ranked edge attraction and sampled non-edge repulsion |
-| Post-fit display and evaluation | No changes to the fitted estimator | Evaluation scores do not enter any loss; display de-crowding, if enabled, is a separate pass |
+| Post-fit display and evaluation | No changes to the fitted estimator | Evaluation scores do not enter any loss |
 
 ## Edge attraction and non-edge repulsion
 

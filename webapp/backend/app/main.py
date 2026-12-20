@@ -31,9 +31,7 @@ from starlette.datastructures import UploadFile as FormFile
 
 from imste import IteratedMinimumSpanningTreeEmbedder, __version__ as imste_version
 from imste._preprocessing import fit_transform_input, make_preprocessor
-from imste.visualization import decrowd_embedding
 
-from .decrowding import AMOUNT as _DECROWD_SETTING, decrowd_options, normalize_decrowd_settings
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
@@ -70,7 +68,6 @@ _EXPLORER_FIT_DEFAULTS = {
                  "neighbor_repair_min_mutual")
 }
 _EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
-_EXPLORER_FIT_DEFAULTS[_DECROWD_SETTING] = 0.0
 
 
 class RunControl:
@@ -389,146 +386,6 @@ def _run_preprocess(preprocess_id: str, resume_after_restart: bool = False) -> N
                 _run_controls.pop(control_key, None)
 
 
-def _write_display_coordinates(run_id, control, work_dir, features, coordinates, amount, *, cached_only=False):
-    coordinates = np.asarray(coordinates, dtype=np.float32)
-    if amount > 0 and coordinates.shape[1] == 2:
-        stage = "de-crowding map"
-        start = 0.0 if cached_only else max(0.98, store.run(run_id)["progress"])
-        _operation_checkpoint(run_id, control, stage, start)
-        store.update_run(run_id, status="running", stage=stage, progress=start)
-        def report_step(step, total):
-            fraction = start + max(0, 0.999 - start) * step / total
-            detail = f"De-crowding step {step} of {total}"
-            _operation_checkpoint(run_id, control, detail, fraction)
-            store.update_run(run_id, stage=detail, progress=fraction)
-        np.save(work_dir / "coordinates_raw.npy", coordinates)
-        # Avoid densifying sparse text/graph features solely for a display pass.
-        display_features = None if issparse(features) else features
-        coordinates = decrowd_embedding(
-            coordinates, display_features, progress_callback=report_step, **decrowd_options(amount),
-        ).astype(np.float32, copy=False)
-        _operation_checkpoint(run_id, control, "finalizing map", 0.999)
-    coordinates_path = work_dir / "coordinates.npy"
-    np.save(coordinates_path, coordinates)
-    return coordinates_path
-
-
-def _decrowd_cache_path(source, dataset_id, requested):
-    """Only reuse unmodified coordinates of an otherwise identical full fit."""
-    if (not source or source["status"] != "succeeded" or source["dataset_id"] != dataset_id
-            or not source.get("coordinate_path") or not requested.get("preprocess_id")):
-        return None
-    old = source["settings"]
-    if any(old.get(key) or requested.get(key) for key in ("tuning", "tuning_results", "viewport_refit",
-                                                         "bridge_cluster_count")):
-        return None
-    if any(old.get(key) != requested.get(key) for key in ("preprocess_id", "vectorizer", "target_column")):
-        return None
-    try:
-        before = _fit_estimator_options(old.get("estimator", {}))
-        after = _fit_estimator_options(requested.get("estimator", {}))
-    except HTTPException:
-        return None
-    # The active fit used legacy bridge edges even though they are no longer shown.
-    original_options = old.get("estimator") or {}
-    if any(original_options.get(key) for key in ("use_n_clusters", "density_compaction",
-                                                  "recall_refinement", "stepwise_refinement",
-                                                  "gravity_strength", "mean_shift_iterations")):
-        return None
-    old_amount = before.pop(_DECROWD_SETTING)
-    new_amount = after.pop(_DECROWD_SETTING)
-    defaults = {item["name"]: item["default"] for item in estimator_parameters()
-                if item["name"] != _DECROWD_SETTING}
-    if (defaults | before) != (defaults | after) or old_amount == new_amount or after.get("n_components", 2) != 2:
-        return None
-    return _raw_decrowd_path(source, old_amount)
-
-
-def _raw_decrowd_path(run, amount):
-    original = Path(run["coordinate_path"])
-    if amount > 0:
-        original = original.with_name("coordinates_raw.npy")
-    return original if original.is_file() else None
-
-
-def _decrowd_family(run):
-    """Follow proven reuse, never a requested reuse that fell back to a fresh fit."""
-    current = run
-    seen = set()
-    while current["id"] not in seen:
-        seen.add(current["id"])
-        settings = current["settings"]
-        if settings.get("decrowd_root"):
-            return settings["decrowd_root"]
-        parent = settings.get("decrowd_cache_source") if settings.get("base_fit_reused") else None
-        if not parent:
-            return current["id"]
-        current = store.run(parent)
-        if not current:
-            return parent
-    return run["id"]
-
-
-def _decrowd_variant(source, amount):
-    root = _decrowd_family(source)
-    for candidate in store.runs(source["dataset_id"]):
-        if candidate["status"] != "succeeded" or not candidate.get("coordinate_path"):
-            continue
-        try:
-            setting = normalize_decrowd_settings(candidate["settings"].get("estimator", {}))[_DECROWD_SETTING]
-        except ValueError:
-            continue
-        if setting == amount and _decrowd_family(candidate) == root and Path(candidate["coordinate_path"]).is_file():
-            return candidate
-    return None
-
-
-@lru_cache(maxsize=4)
-def _quick_decrowd_anchor(path, modified):
-    raw = np.load(path, allow_pickle=False)
-    return decrowd_embedding(raw, n_neighbors=8, n_steps=3, strength=0.85)
-
-
-@app.get("/api/runs/{run_id}/decrowd-preview")
-def decrowd_preview(run_id: str):
-    run = store.run(run_id)
-    if not run or run["status"] != "succeeded":
-        raise HTTPException(404, "Saved map unavailable.")
-    settings = run["settings"]
-    current = normalize_decrowd_settings(settings.get("estimator", {}))[_DECROWD_SETTING]
-    # Apply the same eligibility rules as the exact cached pass.
-    requested = {**settings, "estimator": {**normalize_decrowd_settings(settings.get("estimator", {})),
-                                           _DECROWD_SETTING: 0 if current else 1}}
-    path = _decrowd_cache_path(run, run["dataset_id"], requested)
-    if path is None:
-        raise HTTPException(409, "This map cannot preview de-crowding without a fresh fit.")
-    raw = np.load(path, allow_pickle=False)
-    if raw.ndim != 2 or raw.shape[1] != 2:
-        raise HTTPException(409, "De-crowding requires a 2D map.")
-    exact = run if current else _decrowd_variant(run, 1)
-    anchor = _coordinates(exact) if exact else _quick_decrowd_anchor(str(path), path.stat().st_mtime_ns)
-    if anchor.shape != raw.shape:
-        raise HTTPException(409, "The preview does not match the saved map.")
-    # Two contiguous float32 XY matrices in the same row order as view_points.
-    values = np.concatenate((raw, anchor)).astype("<f4", copy=False)
-    return Response(values.tobytes(), media_type="application/octet-stream",
-                    headers={"X-Decrowd-Anchor": str(current or 1)})
-
-
-
-def _load_cached_decrowd_input(source, dataset_id, settings, feature_path):
-    cache = _decrowd_cache_path(source, dataset_id, settings)
-    if cache is not None and feature_path is not None and feature_path.is_file():
-        try:
-            raw = np.load(cache, allow_pickle=False)
-            features = _load_matrix(feature_path)
-        except (OSError, ValueError):
-            return None
-        if raw.shape == (len(store.item_ids(dataset_id)), 2) and raw.shape[0] == features.shape[0] and np.isfinite(raw).all():
-            return raw, features
-    return None
-
-
 def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     run = store.run(run_id)
     if not run:
@@ -546,35 +403,14 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     settings = run["settings"]
     local = settings.get("viewport_refit")
     try:
+        # Never turn a queued legacy display-only request into a full fit.
+        if settings.get("decrowd_cache_only"):
+            raise RunCancelled
         preprocess_id = settings.get("preprocess_id")
         preprocess = store.preprocess(preprocess_id) if preprocess_id else None
         if preprocess_id and (not preprocess or preprocess["status"] != "succeeded" or not preprocess.get("feature_path")):
             raise ValueError("Complete preprocessing before starting the IMSTE embedding.")
         feature_path = Path(preprocess["feature_path"]) if preprocess else (Path(run["feature_path"]) if run.get("feature_path") else None)
-        cache_source = settings.get("decrowd_cache_source")
-        if cache_source:
-            cached = _load_cached_decrowd_input(store.run(cache_source), dataset["id"], settings, feature_path)
-            if cached is not None:
-                raw, features = cached
-                stage = "reusing fitted map"
-                start = 0.0 if settings.get("decrowd_cache_only") else 0.95
-                _operation_checkpoint(run_id, control, stage, start)
-                store.update_run(run_id, status="running", stage=stage, progress=start)
-                amount = normalize_decrowd_settings(settings["estimator"])[_DECROWD_SETTING]
-                coordinates_path = _write_display_coordinates(
-                    run_id, control, work_dir, features, raw, amount,
-                    cached_only=bool(settings.get("decrowd_cache_only")),
-                )
-                store.update_run_settings(run_id, {**settings, "base_fit_reused": True,
-                                                   "decrowd_root": _decrowd_family(store.run(cache_source) or run)})
-                store.update_run(run_id, status="succeeded", stage="complete", progress=1.0,
-                                 feature_path=str(feature_path), coordinate_path=str(coordinates_path))
-                return
-            if settings.get("decrowd_cache_only"):
-                raise ValueError("The cached original fit is unavailable. Fit the map again first.")
-            # Ordinary fit requests can fall back if files were removed while queued.
-            settings.pop("decrowd_cache_source", None)
-            store.update_run_settings(run_id, settings)
         if local:
             items = _run_rows(run, store.summaries(dataset["id"]))
             if not feature_path or not feature_path.is_file():
@@ -621,8 +457,8 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                              feature_path=str(feature_path), coordinate_path=str(coordinates_path))
             return
 
-        estimator_options = normalize_decrowd_settings(_without_retired_passes(settings.get("estimator", {})))
-        decrowd_amount = estimator_options.pop(_DECROWD_SETTING)
+        estimator_options = _without_retired_passes(settings.get("estimator", {}))
+
         def report_optimization(done: int, total: int) -> None:
             progress = 0.1 + (0.99 - 0.1) * done / max(total, 1)
             _operation_checkpoint(run_id, control, "optimizing", progress)
@@ -694,8 +530,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 })
             else:
                 result_fields["best_accuracy"] = float(search.best_accuracy)
-            settings["estimator"] = {**estimator_options, **result_fields["best_params"],
-                                     _DECROWD_SETTING: decrowd_amount}
+            settings["estimator"] = {**estimator_options, **result_fields["best_params"]}
             settings["tuning_results"] = result_fields
             settings.pop("tuning_progress", None)
             store.update_run_settings(run_id, settings)
@@ -709,9 +544,8 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             })
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
-        coordinates_path = _write_display_coordinates(
-            run_id, control, work_dir, features, coordinates, decrowd_amount,
-        )
+        coordinates_path = work_dir / "coordinates.npy"
+        np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
         clusters = getattr(estimator, "bridge_clusters_", None)
         if isinstance(clusters, np.ndarray):
             if clusters.shape != (len(coordinates),):
@@ -768,7 +602,6 @@ def _clear_explorer_cache(remove_embeddings):
         raise HTTPException(409, str(exc)) from exc
     with _tree_lock:
         _trees.clear()
-    _quick_decrowd_anchor.cache_clear()
     _cached_graph_preview.cache_clear()
     _cached_graph_detail.cache_clear()
     _cached_graphviz_svg.cache_clear()
@@ -798,7 +631,7 @@ def graph_layouts() -> dict[str, Any]:
 
 @app.get("/api/estimator-parameters")
 def estimator_parameters() -> list[dict[str, Any]]:
-    output = [{"name": _DECROWD_SETTING, "default": 0.0, "kind": "float"}]
+    output = []
     for name, parameter in _estimator_signature.parameters.items():
         if name in _excluded_params or _retired_estimator_option(name):
             continue
@@ -1209,6 +1042,7 @@ def _retired_estimator_option(name: str) -> bool:
         or name in {
             "recall_refinement", "recall_k", "recall_steps",
             "stepwise_refinement", "intermediate_dimensions", "density_compaction", "use_n_clusters",
+            "decrowd_map", "decrowd_amount",
         }
     )
 
@@ -1222,18 +1056,13 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     """Treat blank required numeric controls like the defaults shown in Explorer."""
     if not isinstance(supplied, dict):
         raise HTTPException(400, "IMSTE settings must be an object.")
-    try:
-        supplied = normalize_decrowd_settings(_without_retired_passes(supplied))
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    supplied = _without_retired_passes(supplied)
     defaults = {item["name"]: item["default"] for item in estimator_parameters()}
     unknown = set(supplied) - set(defaults)
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
     options = {**_EXPLORER_FIT_DEFAULTS, **supplied}
     for name, value in supplied.items():
-        if name == _DECROWD_SETTING:
-            continue
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):
             options[name] = defaults[name]
@@ -1254,6 +1083,8 @@ def create_run(
     background_tasks: BackgroundTasks,
     settings: dict[str, Any],
 ) -> dict[str, Any]:
+    if settings.get("decrowd_cache_only") is True:
+        raise HTTPException(410, "This display adjustment was removed. Refresh Explorer.")
     dataset = store.dataset(dataset_id)
     if not dataset:
         raise HTTPException(404, "Dataset not found.")
@@ -1341,19 +1172,6 @@ def create_run(
         "target_column": target_column,
         "preprocess_id": preprocess_id,
     }
-    preferred = settings.get("reuse_base_run_id")
-    cache_only = settings.get("decrowd_cache_only") is True
-    if not settings.get("tuning") and isinstance(preferred, str):
-        candidate = store.run(preferred)
-        if _decrowd_cache_path(candidate, dataset_id, run_settings) is not None:
-            if cache_only:
-                cached = _decrowd_variant(candidate, estimator_options[_DECROWD_SETTING])
-                if cached is not None:
-                    return cached
-                run_settings["decrowd_cache_only"] = True
-            run_settings["decrowd_cache_source"] = preferred
-    if cache_only and "decrowd_cache_source" not in run_settings:
-        raise HTTPException(409, "The cached original fit is unavailable. Fit the map again first.")
     run = store.create_run(dataset_id, run_settings, run_name)
     _run_control(run["id"])
     background_tasks.add_task(_run_fit, run["id"])
@@ -1468,7 +1286,6 @@ def delete_dataset(dataset_id: str) -> dict[str, bool]:
     for preprocess_id in deleted["preprocess_ids"]:
         shutil.rmtree(store.runs_dir / "preprocessed" / preprocess_id, ignore_errors=True)
     shutil.rmtree(store.datasets_dir / dataset_id, ignore_errors=True)
-    _quick_decrowd_anchor.cache_clear()
     _cached_graph_preview.cache_clear()
     _cached_graph_detail.cache_clear()
     _cached_graphviz_svg.cache_clear()

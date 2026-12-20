@@ -280,24 +280,3 @@ See [Layout controls](../docs/layout-controls.md).
 In the map's **Display** controls, choose **Color: cluster** on saved maps
 that already have cluster assignments. New Explorer fits and refits do not
 build cluster bridges. The cluster legend can still hide groups.
-
-
-### De-crowding
-
-Set **De-crowding** under **Parameters** to adjust the presentation of a 2D fit.
-**0** (default) disables the pass. **1** reproduces the stronger Covertype
-notebook setting (96 neighbours, strength 1, 16 steps). **2** and **3** widen
-the radius and run more steps; neither guarantees a particular crowding score.
-The previous on/off control's enabled value is equivalent to **0.2**. The original coordinates are retained
-with the run and no existing map is changed. Tuning still evaluates the
-unmodified maps; this pass only runs on the final chosen coordinates. Sparse
-features are not densified for this display pass.
-
-On a fitted map, when the other fit settings are unchanged, dragging the
-**De-crowding** slider previews the change at the same zoom. The preview is
-approximate: it blends the original coordinates with a cached de-crowded map
-or uses a quick preview when no exact adjustment is cached. On release (or
-after a keyboard adjustment), Explorer applies only the exact final pass and tracks it in the main progress bar.
-Returning to a previously calculated amount reopens that saved variant; zero
-restores the original map. If you open a saved map, choose **Reuse this map’s
-fit settings** first. Changing other fit settings still requires a new fit.

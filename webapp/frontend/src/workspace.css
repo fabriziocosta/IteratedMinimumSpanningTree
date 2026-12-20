@@ -806,9 +806,3 @@ main.explorer-shell { --header-offset: var(--header-height); }
   border-radius: 0;
 }
 .explorer-views.has-neighborhood-rail .neighborhood-panel .card-caret:focus-visible { outline-offset: -3px; }
-
-.decrowding-slider { grid-column: 1 / -1; }
-.decrowding-slider-row { display: grid; grid-template-columns: minmax(0, 1fr) 2.2em; align-items: center; gap: 6px; }
-.parameters-sidebar .decrowding-slider input[type=range] { width: 100%; min-width: 0; height: 22px; min-height: 0; padding: 0; margin: 0; accent-color: var(--blue); }
-.decrowding-slider output { text-align: end; font-variant-numeric: tabular-nums; }
-.decrowd-fit-fields { border: 0; padding: 0; min-width: 0; }

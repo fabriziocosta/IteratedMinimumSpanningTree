@@ -43,17 +43,13 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 const number = (value: unknown, fallback: number, minimum: number, maximum: number) =>
   finite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback
 
-export function isRetiredCompactionParameter(name: string): boolean {
-  return name === 'density_compaction' || name.startsWith('density_compaction_')
+export function isRetiredFitOption(name: string): boolean {
+  return name === 'density_compaction' || name.startsWith('density_compaction_') ||
+    name === 'decrowd_map' || name === 'decrowd_amount'
 }
 
-export function withoutRetiredCompaction(estimator: Record<string, unknown>): Record<string, unknown> {
-  const result = Object.fromEntries(Object.entries(estimator).filter(([name]) => !isRetiredCompactionParameter(name)))
-  if (result.decrowd_amount === undefined && typeof result.decrowd_map === 'boolean') {
-    result.decrowd_amount = result.decrowd_map ? 0.2 : 0
-  }
-  delete result.decrowd_map
-  return result
+export function withoutRetiredFitOptions(estimator: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(estimator).filter(([name]) => !isRetiredFitOption(name)))
 }
 
 export function loadExplorerSession(): ExplorerSession {
@@ -89,7 +85,7 @@ export function loadExplorerSession(): ExplorerSession {
     startMode: stored.startMode === 'existing' ? 'existing' : 'pipeline',
     modality: stored.modality === 'image' || stored.modality === 'graph' ? stored.modality : 'text',
     preprocessId: datasetId ? string(stored.preprocessId) : '',
-    estimator: withoutRetiredCompaction(estimator),
+    estimator: withoutRetiredFitOptions(estimator),
     vectorizer: object(stored.vectorizer),
     targetColumn: datasetId ? string(stored.targetColumn) : '',
     colorColumn: datasetId ? string(stored.colorColumn) : '',
