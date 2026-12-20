@@ -280,3 +280,12 @@ See [Layout controls](../docs/layout-controls.md).
 In the map's **Display** controls, choose **Color: cluster** on saved maps
 that already have cluster assignments. New Explorer fits and refits do not
 build cluster bridges. The cluster legend can still hide groups.
+
+
+### De-crowd map
+
+Enable **De-crowd map** under **Parameters** to gently spread crowded points
+after a 2D fit. It is off by default. The original coordinates are retained
+with the run and no existing map is changed. Tuning still evaluates the
+unmodified maps; this pass only runs on the final chosen coordinates. Sparse
+features are not densified for this display pass.
