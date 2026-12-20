@@ -14,7 +14,8 @@ def test_cluster_colors_follow_point_ids_into_viewport_refits(tmp_path, monkeypa
     items = [{"id": str(i), "text": "sample", "metadata": {"label": "unchanged"}} for i in range(80)]
     dataset = store.create_dataset("Synthetic", "text", items)
     estimator = dict(device="cpu", n_msts=1, n_epochs=2, mst_method="prim",
-                     density_compaction=False, neighbor_repair=False, use_n_clusters=4)
+                     density_compaction=True, density_compaction_neighbors=5,
+                     neighbor_repair=False, use_n_clusters=4)
     run = store.create_run(dataset["id"], {"estimator": estimator}, "With bridges")
     feature_path = store.run_dir(run["id"]) / "features.npy"
     np.save(feature_path, np.random.default_rng(6).normal(size=(80, 4)))
@@ -39,6 +40,10 @@ def test_cluster_colors_follow_point_ids_into_viewport_refits(tmp_path, monkeypa
     kept = subset["settings"]["viewport_refit"]["rows"]
     assert set(map(str, kept)) == {i for i, cluster in points.items() if cluster != 1}
     assert "bridge_cluster_count" not in subset["settings"]
+    assert "density_compaction" not in subset["settings"]["estimator"]
+    assert "density_compaction_neighbors" not in subset["settings"]["estimator"]
+    assert store.run(run["id"])["settings"]["estimator"]["density_compaction"] is True
+    assert store.run(run["id"])["settings"]["estimator"]["density_compaction_neighbors"] == 5
 
     plain = store.create_run(dataset["id"], {"estimator": {}}, "No persisted labels")
     store.update_run(plain["id"], status="succeeded", coordinate_path=run["coordinate_path"])

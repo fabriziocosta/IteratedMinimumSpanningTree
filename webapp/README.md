@@ -108,13 +108,12 @@ again. Files selected but not yet imported need to be chosen again.
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
-   **Parameters** shows MSTs and epochs. **Advanced Parameters** also includes
-   negative ratio and density compaction. The sparse fraction and density
-   neighbours appear only when compaction is enabled.
-   New Explorer fits use 2 MSTs, 999 epochs, zero label strength and a negative
-   ratio of 2. Compaction is on by default for 2D fits with features.
+   **Parameters** shows MSTs, epochs, and optional cluster bridges.
+   **Advanced Parameters** also includes negative ratio. New Explorer fits
+   use the library layout defaults, with a negative ratio of 2.
    When opening an earlier map, **Reuse this map’s fit settings** restores
-   its feature selection and parameters for a new fit.
+   its feature selection and supported parameters for a new fit. Retired
+   density-compaction settings have no effect on a new fit.
 
 Select a point to see its neighborhood. Tiles in the current grid have red
 outlines on the global map; the center keeps its larger ring. Double-click
@@ -271,13 +270,12 @@ budget of sampled later-tree edges per epoch. Change this under Advanced
 Parameters. Saved maps keep their original coordinates and settings.
 
 
-### Optional density compaction
+### Coarse layout and cluster colours
 
-In **IMSTE parameters → Advanced Parameters**, turn off **Density compaction** to skip the pass.
-By default it considers the least dense 99% of rows, estimating density from
-the 10th feature-space neighbour. Each eligible point jumps once, all the way
-to the original position of its densest strictly denser direct tree neighbour.
-Saved maps are not modified. See [Layout controls](../docs/layout-controls.md).
+The standard multilevel layout applies the ordering loss on coarsened graphs
+before expanding them. There are no additional settings for the loss, and the
+full-resolution fit and existing saved map coordinates are unchanged by this change.
+See [Layout controls](../docs/layout-controls.md).
 
 In the map's **Display** controls, choose **Color: cluster** to see the groups
 assigned when Cluster bridges was used. This is independent of the dataset's

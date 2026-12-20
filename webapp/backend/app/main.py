@@ -64,8 +64,7 @@ _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
 _excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
-    for name in ("n_msts", "n_epochs", "label_strength", "density_compaction",
-                 "density_compaction_neighbors", "neighbor_repair", "neighbor_repair_neighbors",
+    for name in ("n_msts", "n_epochs", "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
                  "neighbor_repair_min_mutual", "use_n_clusters")
 }
 _EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
@@ -462,11 +461,6 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             store.update_run(run_id, status="running", stage="optimizing", progress=progress)
 
         def report_mst(done: int, total: int, detail: str) -> None:
-            if detail == "Density compaction":
-                progress = max(.99, float(store.run(run_id)["progress"]))
-                _operation_checkpoint(run_id, control, "density compaction", progress)
-                store.update_run(run_id, status="running", stage="density compaction", progress=progress)
-                return
             progress = min(0.1, 0.01 + 0.09 * done / max(total, 1))
             stage = f"building graph: {detail}"
             _operation_checkpoint(run_id, control, stage, progress)
@@ -635,7 +629,7 @@ def graph_layouts() -> dict[str, Any]:
 def estimator_parameters() -> list[dict[str, Any]]:
     output = []
     for name, parameter in _estimator_signature.parameters.items():
-        if name in _excluded_params:
+        if name in _excluded_params or _retired_estimator_option(name):
             continue
         default = _EXPLORER_FIT_DEFAULTS.get(name, parameter.default)
         if default is inspect.Parameter.empty:
@@ -1038,25 +1032,19 @@ def stop_preprocess(preprocess_id: str) -> dict[str, Any]:
     return store.preprocess(preprocess_id)
 
 
+def _retired_estimator_option(name: str) -> bool:
+    return (
+        name.startswith(("gravity_", "mean_shift_", "density_compaction_"))
+        or name in {
+            "recall_refinement", "recall_k", "recall_steps",
+            "stepwise_refinement", "intermediate_dimensions", "density_compaction",
+        }
+    )
+
+
 def _without_retired_passes(options: dict[str, Any]) -> dict[str, Any]:
     """Ignore retired options on old maps without mutating their saved settings."""
-    updated = {
-        name: value for name, value in options.items()
-        if not name.startswith(("gravity_", "mean_shift_"))
-        and name not in {
-            "recall_refinement", "recall_k", "recall_steps",
-            "stepwise_refinement", "intermediate_dimensions", "density_compaction_sparse_fraction",
-        }
-    }
-    # Old saved runs record a strength, not a toggle. Preserve the original
-    # settings on disk; only a fresh fit uses the new compaction operation.
-    legacy = updated.get("density_compaction")
-    if "density_compaction" in updated:
-        if legacy is None:
-            updated["density_compaction"] = False
-        elif type(legacy) in (int, float) and 0 < legacy <= 1:
-            updated["density_compaction"] = True
-    return updated
+    return {name: value for name, value in options.items() if not _retired_estimator_option(name)}
 
 
 def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
@@ -1073,11 +1061,6 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):
             options[name] = defaults[name]
-    if type(options["density_compaction"]) is not bool:
-        raise HTTPException(400, "density_compaction must be true or false.")
-    k = options["density_compaction_neighbors"]
-    if type(k) is not int or k < 1:
-        raise HTTPException(400, "Density neighbours must be a positive integer.")
     if type(options["neighbor_repair"]) is not bool:
         raise HTTPException(400, "neighbor_repair must be true or false.")
     repair_k, repair_min = options["neighbor_repair_neighbors"], options["neighbor_repair_min_mutual"]

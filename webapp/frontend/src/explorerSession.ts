@@ -43,6 +43,14 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 const number = (value: unknown, fallback: number, minimum: number, maximum: number) =>
   finite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback
 
+export function isRetiredCompactionParameter(name: string): boolean {
+  return name === 'density_compaction' || name.startsWith('density_compaction_')
+}
+
+export function withoutRetiredCompaction(estimator: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(estimator).filter(([name]) => !isRetiredCompactionParameter(name)))
+}
+
 export function loadExplorerSession(): ExplorerSession {
   let stored: Record<string, unknown> = {}
   try { stored = object(JSON.parse(sessionStorage.getItem(KEY) || '{}')) } catch { /* Storage is optional. */ }
@@ -65,13 +73,10 @@ export function loadExplorerSession(): ExplorerSession {
     estimator.n_msts === 3 && estimator.negative_ratio === 2 && estimator.n_epochs === 50
   if (!runId && (legacyDefaults || previousDefaults) &&
       estimator.density_compaction == null && (estimator.density_compaction_sparse_fraction ?? 0.25) === 0.25) {
-    delete estimator.density_compaction
     delete estimator.n_msts
     delete estimator.negative_ratio
     delete estimator.n_epochs
   }
-
-  delete estimator.density_compaction_sparse_fraction
 
   return {
     datasetId,
@@ -79,7 +84,7 @@ export function loadExplorerSession(): ExplorerSession {
     startMode: stored.startMode === 'existing' ? 'existing' : 'pipeline',
     modality: stored.modality === 'image' || stored.modality === 'graph' ? stored.modality : 'text',
     preprocessId: datasetId ? string(stored.preprocessId) : '',
-    estimator,
+    estimator: withoutRetiredCompaction(estimator),
     vectorizer: object(stored.vectorizer),
     targetColumn: datasetId ? string(stored.targetColumn) : '',
     colorColumn: datasetId ? string(stored.colorColumn) : '',

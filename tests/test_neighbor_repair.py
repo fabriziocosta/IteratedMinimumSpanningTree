@@ -36,12 +36,11 @@ def test_layout_top_k_ties_have_a_deterministic_order_and_exclude_self():
         assert not np.any(got == np.arange(len(xy))[:, None])
 
 
-def test_default_runs_after_compaction_and_off_skips_computation():
+def test_default_repair_and_off_skips_computation():
     x = np.random.default_rng(3).normal(size=(28, 4))
     model = IMSTE(n_epochs=2, n_msts=2, device="cpu")
     with patch("imste._neighbor_repair.centroid_repair", side_effect=lambda X, xy, **kw: (xy, 7)) as repair:
         model.fit(x)
-        assert model.density_compaction_candidates_ == len(x)
         assert model.neighbor_repair_moved_ == 7
         assert repair.call_args.kwargs["k"] == 5
         assert repair.call_args.kwargs["min_mutual"] == 2

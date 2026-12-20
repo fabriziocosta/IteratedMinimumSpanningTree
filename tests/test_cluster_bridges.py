@@ -21,7 +21,7 @@ def test_tree_partition_respects_group_bounds(star):
 def test_bridge_graph_keeps_original_edges_ranks_and_excludes_same_group():
     X = np.random.default_rng(42).normal(size=(90, 4))
     options = dict(n_msts=2, n_epochs=3, device="cpu", random_state=7,
-                   mst_method="prim", density_compaction=False, neighbor_repair=False)
+                   mst_method="prim", neighbor_repair=False)
     base = IMSTE(**options).fit(X)
     tuned = clone(IMSTE(**options, use_n_clusters=10)).fit(X)
     assert base.bridge_clusters_ is None and base.bridge_edge_count_ == 0

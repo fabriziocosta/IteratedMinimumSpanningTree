@@ -34,7 +34,7 @@ Choose a path
 * **New rows after fitting:** :doc:`inductive-guide`
 * **Text, images, or graph inputs:** :doc:`preprocessing-guide`
 * **A supplied sparse distance graph:** see :doc:`api`
-* **Sampling and optional density compaction:** :doc:`layout-controls`
+* **Sampling and coarse ordering:** :doc:`layout-controls`
 * **Faster initial layouts:** :doc:`multilevel-initialization`
 * **Parameter search and visualization:** :doc:`tuning-guide` and
   :doc:`visualization-guide`

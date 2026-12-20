@@ -97,16 +97,9 @@ class IteratedMinimumSpanningTreeEmbedder(
     mst_sampling_mode : {"edges", "trees"}, default="edges"
         Sample individual later-tree edges by default; "trees" uses the
         previous whole-tree sampler. The first tree remains active in either mode.
-    density_compaction : bool, default=True
-        Pull toward the densest strictly denser direct tree neighbour, stopping
-        at that target’s nearest distinct 2D neighbour distance.
-        Skipped for non-2D layouts or graph fits without features.
-    density_compaction_neighbors : int, default=10
-        Neighbour count k for density estimation in feature space. If there are
-        not k other rows, compaction is skipped.
     neighbor_repair : bool, default=True
         Move clear strays once toward the centroid of their coherent mutual
-        neighbours after 2D layout and optional compaction.
+        neighbours after 2D layout.
     neighbor_repair_neighbors : int, default=5
         Number of nearest neighbours used for reciprocal links in both spaces.
     neighbor_repair_min_mutual : int, default=2
@@ -240,8 +233,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         sampled_msts_per_epoch: int = 5,
         mst_sampling_mode: str = "edges",
         mst_later_edge_budget: float = 1.0,
-        density_compaction: bool = True,
-        density_compaction_neighbors: int = 10,
         neighbor_repair: bool = True,
         neighbor_repair_neighbors: int = 5,
         neighbor_repair_min_mutual: int = 2,
@@ -256,8 +247,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.sampled_msts_per_epoch = sampled_msts_per_epoch
         self.mst_sampling_mode = mst_sampling_mode
         self.mst_later_edge_budget = mst_later_edge_budget
-        self.density_compaction = density_compaction
-        self.density_compaction_neighbors = density_compaction_neighbors
         self.neighbor_repair = neighbor_repair
         self.neighbor_repair_neighbors = neighbor_repair_neighbors
         self.neighbor_repair_min_mutual = neighbor_repair_min_mutual
@@ -308,9 +297,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         if self.mst_sampling_mode not in ("edges", "trees"):
             raise ValueError("mst_sampling_mode must be 'edges' or 'trees'.")
         _finite_nonnegative("mst_later_edge_budget", self.mst_later_edge_budget)
-        if not isinstance(self.density_compaction, (bool, np.bool_)):
-            raise ValueError("density_compaction must be True or False.")
-        _positive_integer("density_compaction_neighbors", self.density_compaction_neighbors)
         if not isinstance(self.neighbor_repair, (bool, np.bool_)):
             raise ValueError("neighbor_repair must be True or False.")
         repair_k = _positive_integer("neighbor_repair_neighbors", self.neighbor_repair_neighbors)
@@ -545,6 +531,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         embedding_started = time.perf_counter()
         self.multilevel_initialization_time_ = 0.0
+        self.hierarchy_ordinal_levels_ = []
         rng = np.random.RandomState(self.random_state)
         seed = int(rng.randint(0, np.iinfo(np.int32).max))
         pca_features = (
@@ -789,6 +776,15 @@ class IteratedMinimumSpanningTreeEmbedder(
             optimizer = partial(
                 optimize_embedding_torch, device_type=resolved_device
             )
+        original_groups = []
+        # A hierarchy with no feature-space geometry still works as before.
+        # Cosine-normalized inputs use the original cosine ranking via their
+        # equivalent Euclidean chord distances.
+        if pca_features is not None and options["metric"] in {"euclidean", "cosine"}:
+            groups = np.arange(n_samples, dtype=np.intp)
+            for labels, _, _ in levels:
+                groups = labels[groups]
+                original_groups.append(groups)
         for level_index in range(len(levels), -1, -1):
             level_edges = quotient_edges if level_index == len(levels) else None
             level_weights = quotient_weights if level_index == len(levels) else None
@@ -847,6 +843,24 @@ class IteratedMinimumSpanningTreeEmbedder(
                         options["multilevel_epochs"],
                         f"Refined level {level_index + 1}",
                     )
+            if level_index and original_groups:
+                from ._hierarchy_ordinal import refine_quotient_order
+
+                if self._active_mst_progress_callback is not None:
+                    self._active_mst_progress_callback(
+                        0, 1, f"Preserving coarse order ({len(coordinates):,} nodes)"
+                    )
+                diagnostic = refine_quotient_order(
+                    coordinates, pca_features, original_groups[level_index - 1],
+                    random_state=None if self.random_state is None
+                    else self.random_state + len(levels) - level_index,
+                )
+                if diagnostic is not None:
+                    self.hierarchy_ordinal_levels_.append(diagnostic)
+                if self._active_mst_progress_callback is not None:
+                    self._active_mst_progress_callback(
+                        1, 1, f"Preserved coarse order ({len(coordinates):,} nodes)"
+                    )
         return coordinates
 
     def _apply_neighbor_repair(self, features):
@@ -868,28 +882,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.neighbor_repair_time_ = time.perf_counter() - started
         if callback is not None:
             callback(1, 1, "Centroid neighbour repair")
-
-    def _apply_density_compaction(self, features, edges):
-        self.density_compaction_time_ = 0.0
-        self.density_compaction_candidates_ = 0
-        self.density_compaction_moved_ = 0
-        if not self.density_compaction:
-            return
-        if features is None or self.n_components != 2:
-            return
-        from ._density_compaction import compact_layout
-
-        started = time.perf_counter()
-        if self._active_mst_progress_callback is not None:
-            self._active_mst_progress_callback(0, 1, "Density compaction")
-        self.embedding_, self.density_compaction_candidates_, self.density_compaction_moved_ = compact_layout(
-            features, self.embedding_, edges,
-            k=int(self.density_compaction_neighbors), metric=self.metric,
-            random_state=self.random_state,
-        )
-        self.density_compaction_time_ = time.perf_counter() - started
-        if self._active_mst_progress_callback is not None:
-            self._active_mst_progress_callback(1, 1, "Density compaction")
 
     def fit(self, X: object, y: object = None) -> "IteratedMinimumSpanningTreeEmbedder":
         """Fit the embedding and store coordinates for the input rows.
@@ -941,8 +933,8 @@ class IteratedMinimumSpanningTreeEmbedder(
                 raise ValueError("use_n_clusters must be between 2 and the number of input rows.")
             if issparse(X_checked) or options["metric"] != "euclidean":
                 raise ValueError("Cluster bridges require dense Euclidean features.")
-        # Keep density estimation on the original, potentially sparse features.
-        density_features = X_checked
+        # Keep optional neighbour repair on the original, potentially sparse features.
+        repair_features = X_checked
         if issparse(X_checked):
             X_checked = csr_matrix(X_checked)
             if self.mst_method == "famst":
@@ -994,7 +986,6 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         self.bridge_clusters_ = None
         self.bridge_edge_count_ = 0
-        mst_edges = edges
         tree_ranks = np.asarray(tree_ranks, dtype=np.int32)
         if options["include_knn_attraction"]:
             if not candidate_neighbor_edges:
@@ -1019,7 +1010,6 @@ class IteratedMinimumSpanningTreeEmbedder(
             appended_ranks = np.arange(1, options["n_msts"] + 1, dtype=np.int32)
             tree_ranks = np.r_[tree_ranks, np.repeat(tree_ranks.max() + appended_ranks, n_samples - 1)]
             edges = np.vstack((edges, bridges))
-            mst_edges = np.vstack((mst_edges, bridges))
         self.graph_construction_time_ = time.perf_counter() - graph_started
         if self._progress_reporter is not None:
             self._progress_reporter.phase_finished(
@@ -1047,8 +1037,7 @@ class IteratedMinimumSpanningTreeEmbedder(
                 }
             },
         )
-        self._apply_density_compaction(density_features, mst_edges)
-        self._apply_neighbor_repair(density_features)
+        self._apply_neighbor_repair(repair_features)
         self.fit_time_ = time.perf_counter() - fit_started
         if self._progress_reporter is not None:
             self._progress_reporter.finish()

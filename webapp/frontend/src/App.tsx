@@ -11,7 +11,7 @@ import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSetting
 import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor, contrastMarkerDiameter, SIZE_REFERENCE } from './plotlyAppearance'
 import type { Outline, PaletteId } from './plotlyAppearance'
 import { graphLabelColor } from './graphLabelColor'
-import { loadExplorerSession, saveExplorerSession } from './explorerSession'
+import { isRetiredCompactionParameter, loadExplorerSession, saveExplorerSession, withoutRetiredCompaction } from './explorerSession'
 import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
@@ -49,8 +49,6 @@ const PRIMARY_IMSTE_PARAMETERS = [
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
-  density_compaction: 'Density compaction',
-  density_compaction_neighbors: 'Density neighbours (k)',
   neighbor_repair: 'Centroid neighbour repair',
   neighbor_repair_neighbors: 'Repair neighbours (k)',
   neighbor_repair_min_mutual: 'Minimum original mutual neighbours',
@@ -65,10 +63,6 @@ const PARAMETER_LABELS: Record<string, string> = {
 
 function displayedFitValue(values: Record<string, unknown>, parameter: Parameter) {
   const value = values[parameter.name]
-  if (parameter.name === 'density_compaction') {
-    if (value === null) return false
-    if (typeof value === 'number') return value > 0
-  }
   if (parameter.name === 'random_state' && value === null) return null
   return values[parameter.name] ?? parameter.default
 }
@@ -344,8 +338,9 @@ function App() {
     void loadDatasets()
     api<{ imste_version: string; tuning_available?: string; cluster_colors_available?: string }>('/api/health').then((result) => { setImsteVersion(result.imste_version); setTuningAvailable(result.tuning_available === 'true'); setClusterColorsAvailable(result.cluster_colors_available === 'true') }).catch(() => {})
     api<Parameter[]>('/api/estimator-parameters').then((items) => {
-      setParameters(items)
-      setEstimator((current) => ({ ...Object.fromEntries(items.map((item) => [item.name, item.default])), ...current }))
+      const currentFields = items.filter((item) => !isRetiredCompactionParameter(item.name))
+      setParameters(currentFields)
+      setEstimator((current) => ({ ...Object.fromEntries(currentFields.map((item) => [item.name, item.default])), ...current }))
     }).catch((e) => setError(e.message))
   }, [loadDatasets])
 
@@ -377,7 +372,7 @@ function App() {
     const sequence = ++configurationRestoreSequence.current
     setRestoringPipelineConfiguration(true)
     setVectorizer(entry.settings.vectorizer || {})
-    setEstimator(entry.settings.estimator || {})
+    setEstimator(withoutRetiredCompaction(entry.settings.estimator || {}))
     setTargetColumn(entry.settings.target_column || '')
     if (!entry.settings.preprocess_id) { setPreprocess(null); setRestoringPipelineConfiguration(false); return }
     try {
@@ -611,7 +606,7 @@ function App() {
     setError(''); setFitting(true)
     const vectorizerOptions = preprocess.settings
     // Submit the same fallback values the two parameter panels display.
-    const fitParameters = { ...estimator }
+    const fitParameters = withoutRetiredCompaction(estimator)
     for (const parameter of parameters) fitParameters[parameter.name] = displayedFitValue(estimator, parameter)
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
@@ -921,8 +916,6 @@ function App() {
   }, [run?.id, run?.status, view, viewBounds])
 
   const renderEstimatorField = (parameter: Parameter) => {
-    if (parameter.name === 'density_compaction_neighbors' &&
-        (estimator.density_compaction === false || estimator.density_compaction === null)) return null
     if (parameter.name === 'use_n_clusters') {
       const count = displayedFitValue(estimator, parameter)
       return <label key={parameter.name} className="field">

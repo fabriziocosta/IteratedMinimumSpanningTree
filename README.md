@@ -59,12 +59,9 @@ to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
 
 New Python and Explorer fits use five trees, 999 epochs and zero label strength.
-For 2D layouts with reference features, density compaction considers the
-least-dense 99% of rows and moves eligible points directly onto their densest
-strictly denser tree neighbor. Density uses 10 feature-space neighbors by
-default. Set `density_compaction=False` to skip it.
-See [Layout controls](docs/layout-controls.md) for the algorithm and Explorer
-settings. Older saved maps are unchanged.
+The multilevel initializer preserves feature-space rival orders on the
+coarsened MST graphs before expanding them. The usual optimizer handles the
+full-resolution fit. There is no new setting and no post-fit density compaction.
 
 ## Documentation and Explorer
 
