@@ -6,7 +6,7 @@ export type ExplorerSession = {
   datasetId: string
   runId: string
   startMode: 'pipeline' | 'existing'
-  modality: 'text' | 'image' | 'graph'
+  modality: 'text' | 'image' | 'graph' | 'tabular'
   preprocessId: string
   estimator: Record<string, unknown>
   vectorizer: Record<string, unknown>
@@ -83,7 +83,7 @@ export function loadExplorerSession(): ExplorerSession {
     datasetId,
     runId,
     startMode: stored.startMode === 'existing' ? 'existing' : 'pipeline',
-    modality: stored.modality === 'image' || stored.modality === 'graph' ? stored.modality : 'text',
+    modality: stored.modality === 'image' || stored.modality === 'graph' || stored.modality === 'tabular' ? stored.modality : 'text',
     preprocessId: datasetId ? string(stored.preprocessId) : '',
     estimator: withoutRetiredFitOptions(estimator),
     vectorizer: object(stored.vectorizer),

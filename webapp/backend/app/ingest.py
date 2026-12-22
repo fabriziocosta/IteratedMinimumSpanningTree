@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import zipfile
 from pathlib import PurePosixPath
 from typing import Any
@@ -25,11 +26,76 @@ def parse_upload(
             return _parse_text(filename, payload, text_column, id_column)
         if modality == "image":
             return _parse_images(payload)
+        if modality == "tabular":
+            return _parse_tabular(filename, payload, id_column)
         if modality == "graph":
             return _parse_graphs(payload)
-    except (ValueError, KeyError, UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
+    except (ValueError, KeyError, UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, csv.Error) as exc:
         raise HTTPException(400, f"Could not read dataset: {exc}") from exc
-    raise HTTPException(400, "Modality must be text, image, or graph.")
+    raise HTTPException(400, "Modality must be text, image, graph, or tabular.")
+
+
+def _parse_tabular(filename: str, payload: bytes, id_column: str) -> list[dict[str, Any]]:
+    """Read finite numeric CSV features without treating labels as input."""
+    if not filename.lower().endswith(".csv"):
+        raise ValueError("Tabular data must be a UTF-8 CSV file.")
+    reader = csv.reader(io.StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
+    header = [name.strip() for name in next(reader, [])]
+    if not header or any(not name for name in header) or len(set(header)) != len(header):
+        raise ValueError("Use a header with unique, non-empty column names.")
+    rows = [row for row in reader if row]
+    if not rows:
+        raise ValueError("The table has no data rows.")
+    for index, row in enumerate(rows, 2):
+        if len(row) != len(header):
+            raise ValueError(f"CSV row {index} has {len(row)} values; expected {len(header)}.")
+    id_index = header.index(id_column) if id_column in header else None
+    declared = [i for i, name in enumerate(header) if i != id_index and name.startswith("feature:")]
+    reserved = {"id", "label", "labels", "class", "category", "target", "split", "name", "cell_type"}
+    def safe_float(value):
+        number = float(value)
+        if not math.isfinite(number) or abs(number) > 3.402823466e38:
+            raise ValueError("value is not finite or exceeds the supported number range")
+        return number
+    def numeric_column(i):
+        try:
+            return [safe_float(row[i]) for row in rows]
+        except ValueError:
+            return None
+    if declared:
+        features = declared
+        names = [header[i][len("feature:"):].strip() for i in features]
+        if not all(names) or len(set(names)) != len(names):
+            raise ValueError("Feature columns must have unique, non-empty names after feature:.")
+        try:
+            vectors = [[safe_float(row[i]) for i in features] for row in rows]
+        except ValueError as exc:
+            raise ValueError("All feature: columns must contain a finite number on every row.") from exc
+    else:
+        features, columns = [], []
+        for i, name in enumerate(header):
+            if i != id_index and name.lower() not in reserved and not name.startswith("meta:"):
+                values = numeric_column(i)
+                if values is not None:
+                    features.append(i)
+                    columns.append(values)
+        names = [header[i] for i in features]
+        vectors = [list(row) for row in zip(*columns)]
+    if not features:
+        raise ValueError("No numeric feature columns found. Use numeric columns or prefix them with feature:.")
+    if len(features) > 4096:
+        raise ValueError("Tabular uploads support at most 4,096 numeric features.")
+    excluded = set(features) | {id_index}
+    metadata_columns = [(i, name.removeprefix("meta:")) for i, name in enumerate(header) if i not in excluded]
+    metadata_names = [name for _, name in metadata_columns]
+    if not all(metadata_names) or len(set(metadata_names)) != len(metadata_names):
+        raise ValueError("Metadata columns must retain unique names after meta:.")
+    return [
+        {"id": (row[id_index].strip() if id_index is not None else "") or str(j + 1),
+         "vector": vector, "feature_names": names,
+         "metadata": {name: row[i] for i, name in metadata_columns}}
+        for j, (row, vector) in enumerate(zip(rows, vectors))
+    ]
 
 
 def _parse_text(filename: str, payload: bytes, text_column: str, id_column: str) -> list[dict[str, Any]]:

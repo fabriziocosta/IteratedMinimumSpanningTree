@@ -283,6 +283,28 @@ def _vectorize_dataset(
     options: dict[str, Any],
     report_progress,
 ) -> Any:
+    if dataset["modality"] == "tabular":
+        report_progress(0.01)
+        features = np.asarray([item["vector"] for item in items], dtype=np.float32)
+        normalization = options.get("normalization", "none")
+        if normalization == "standard":
+            from sklearn.preprocessing import StandardScaler
+
+            features = StandardScaler(copy=False).fit_transform(features)
+        elif normalization == "l2":
+            from sklearn.preprocessing import normalize
+
+            features = normalize(features, norm="l2", axis=1, copy=False)
+        if dimensions := options.get("pca_dimensions", 0):
+            from sklearn.decomposition import PCA
+
+            report_progress(0.5)
+            effective = min(dimensions, features.shape[0] - 1, features.shape[1])
+            if effective < 1:
+                raise ValueError("Tabular PCA needs at least two rows and one feature.")
+            features = PCA(n_components=effective, copy=False, random_state=0).fit_transform(features)
+        report_progress(0.96)
+        return features
     vectorizer_options = dict(options)
     image_method = vectorizer_options.pop("method", "embeddinggemma") if dataset["modality"] == "image" else None
     image_pca = vectorizer_options.pop("pca_dimensions", 0) if dataset["modality"] == "image" else 0
@@ -710,8 +732,8 @@ async def upload_dataset(
     metadata: UploadFile | None = File(None),
     folder_labels: bool = Form(False),
 ) -> dict[str, Any]:
-    if modality not in {"text", "image", "graph"}:
-        raise HTTPException(400, "Modality must be text, image, or graph.")
+    if modality not in {"text", "image", "graph", "tabular"}:
+        raise HTTPException(400, "Modality must be text, image, graph, or tabular.")
     filename = file.filename or "dataset"
     name = Path(filename).stem
     try:
@@ -728,7 +750,9 @@ async def upload_dataset(
             return await run_in_threadpool(_save_text_corpus, name, result, folder_labels)
         if metadata:
             raise ValueError("A separate metadata CSV is supported with text documents, folders or archives.")
-        contents = await file.read()
+        contents = await file.read(MAX_UPLOAD + 1) if modality == "tabular" else await file.read()
+        if modality == "tabular" and len(contents) > MAX_UPLOAD:
+            raise HTTPException(413, "The tabular CSV exceeds the upload limit.")
         if not contents:
             raise ValueError("Uploaded file is empty.")
         items = await run_in_threadpool(parse_upload, modality, filename, contents, text_column=text_column, id_column=id_column)
@@ -904,6 +928,10 @@ def _validated_vectorizer(dataset: dict[str, Any], value: Any) -> dict[str, Any]
                     raise HTTPException(400, f"TF-IDF {key} must be an integer from {low} to {high}.")
         else:
             allowed = {"method", "model_name", "batch_size", "device", "max_seq_length"}
+    elif dataset["modality"] == "tabular":
+        allowed = {"normalization", "pca_dimensions"}
+        if value.get("normalization", "none") not in ("none", "standard", "l2"):
+            raise HTTPException(400, "Tabular normalization must be none, standard, or l2.")
     elif dataset["modality"] == "image":
         allowed = {"method", "pixel_size", "pixel_color", "model_name", "batch_size", "device", "pca_dimensions"}
         if value.get("method") not in {None, "none", "pixels", "embeddinggemma"}:
@@ -1491,6 +1519,8 @@ def source_previews(dataset_id: str, payload: dict[str, Any]) -> list[dict[str, 
             preview["text"] = item.get("text", "")
         elif dataset["modality"] == "image":
             preview["asset_url"] = f"/api/datasets/{quote(dataset_id)}/asset?item_id={quote(item_id, safe='')}"
+        elif dataset["modality"] == "tabular":
+            preview["vector"] = item["vector"][:24]
         else:
             graph_view, node_count, edge_count = _cached_graph_preview(dataset_id, item_id)
             preview["graph_view"] = graph_view

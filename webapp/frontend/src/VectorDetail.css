@@ -1,0 +1,13 @@
+.vector-detail{height:100%;min-height:0;overflow:auto;padding:12px 14px;color:#41536d;font-size:12px}
+.vector-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#66768d;font-size:11px;margin-bottom:8px}
+.vector-heading button{border:1px solid #dbe4ef;background:#f7faff;color:#446589;border-radius:6px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.vector-values{list-style:none;margin:0;padding:0}
+.vector-values li{display:grid;grid-template-columns:minmax(36px,29%) minmax(16px,1fr) minmax(43px,auto);align-items:center;gap:7px;min-height:20px}
+.vector-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vector-track{position:relative;background:#f3f6fb;height:8px;border-radius:3px;overflow:hidden}
+.vector-zero,.vector-bar{display:block;position:absolute;height:100%;top:0}
+.vector-zero{width:1px;background:#aebed0;z-index:1}
+.vector-bar{background:#507daa}
+.vector-bar.negative{background:#ba795e}
+.vector-number{text-align:right;font-variant-numeric:tabular-nums;color:#53677f}
+.vector-thumbnail{width:85%;max-height:65%;min-height:12px}

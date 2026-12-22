@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import type { Data, Layout } from 'plotly.js'
+import { VectorDetail, VectorThumbnail } from './VectorDetail'
 import { ServerCard } from './ServerCard'
 import { MapAppearanceSlider } from './MapAppearanceSlider'
 import { ClassLegend } from './ClassLegend'
@@ -14,7 +15,7 @@ import { graphLabelColor } from './graphLabelColor'
 import { isRetiredFitOption, loadExplorerSession, saveExplorerSession, withoutRetiredFitOptions } from './explorerSession'
 import { version as explorerVersion } from '../package.json'
 
-type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
+type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph' | 'tabular'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
 type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
@@ -22,7 +23,7 @@ type Parameter = { name: string; default: unknown; kind: string }
 type Point = { id: string; row?: number; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
-type Item = { id: string; modality: string; text?: string; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
+type Item = { id: string; modality: string; text?: string; vector?: number[]; feature_names?: string[]; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
 type NeighborResponse = { center: { id: string; x: number; y: number; cluster?: number; word_count?: number; item_size?: number }; neighbors: Point[] }
 
@@ -77,6 +78,7 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
 function fileKind(modality: string) {
   if (modality === 'image') return '.zip'
   if (modality === 'graph') return '.json'
+  if (modality === 'tabular') return '.csv,text/csv'
   return '.csv,.json,.txt,.md,.tex,.zip,.tgz,.tar.gz'
 }
 
@@ -203,7 +205,7 @@ function App() {
       `hsl(${(i * 137.508 + 21) % 360} 55% ${42 + 12 * (i % 2)}%)`)]
   }, [plotAppearance.palette, coloringClusters, clusterCount])
   useEffect(() => { saveAppearance(plotAppearance) }, [plotAppearance])
-  const [modality, setModality] = useState<'text' | 'image' | 'graph'>(initialSession.modality)
+  const [modality, setModality] = useState<'text' | 'image' | 'graph' | 'tabular'>(initialSession.modality)
   const [textColumn, setTextColumn] = useState(initialSession.textColumn)
   const [idColumn, setIdColumn] = useState(initialSession.idColumn)
   const [upload, setUpload] = useState<File | null>(null)
@@ -623,6 +625,11 @@ function App() {
 
   const vectorizerSettings = () => {
     if (!dataset) return {}
+    if (dataset.modality === 'tabular') {
+      const normalization = vectorizer.normalization ?? 'none'
+      const pca_dimensions = Number(vectorizer.pca_dimensions ?? 0)
+      return { ...(normalization !== 'none' ? { normalization } : {}), ...(pca_dimensions ? { pca_dimensions } : {}) }
+    }
     const defaultImageMethod = 'none'
     const imageMethod = String(vectorizer.method || defaultImageMethod)
     return dataset.modality === 'graph'
@@ -793,8 +800,8 @@ function App() {
     const { groups, grouped, count } = plotGroups
     const scale = plotAppearance.dotSize / 100
     const size = (count > 3000 ? 5 : 8) * scale
-    const sizedMarkers = !!dataset
-    const reference = dataset ? SIZE_REFERENCE[dataset.modality] : 200
+    const sizedMarkers = !!dataset && dataset.modality !== 'tabular'
+    const reference = dataset && dataset.modality !== 'tabular' ? SIZE_REFERENCE[dataset.modality] : 200
     const pointSize = (value?: number) => contrastMarkerDiameter(value, reference, plotAppearance.sizeContrast, scale)
     const line = markerLine(plotAppearance.outline)
     const traces: Data[] = (grouped || count ? groups : []).map((group, index) => ({
@@ -967,18 +974,18 @@ function App() {
     return () => cancelAnimationFrame(frame)
   }, [neighborhoodRail])
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
-  const pcaInput = String(vectorizer.pca_dimensions ?? 50)
-  const invalidPca = (modality === 'image' || modality === 'text' && vectorizer.method === 'tfidf') &&
+  const pcaInput = String(vectorizer.pca_dimensions ?? (modality === 'tabular' ? 0 : 50))
+  const invalidPca = (modality === 'tabular' || modality === 'image' || modality === 'text' && vectorizer.method === 'tfidf') &&
     (!pcaInput.trim() || !Number.isSafeInteger(Number(pcaInput)) || Number(pcaInput) < 0)
   const pcaField = <label className="field preprocess-pca-field"><span>PCA dimensions</span>
       <input type="number" min={0} step={1} value={pcaInput} aria-describedby="preprocess-pca-hint" aria-invalid={invalidPca} onChange={(event) => {
         const pca_dimensions = event.target.value
         setVectorizer((current) => ({ ...current, pca_dimensions }))
       }} />
-      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a non-negative whole number.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : 'raw TF-IDF'}. The number of samples and features determines the actual maximum.`}</span>
+      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a non-negative whole number.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : modality === 'tabular' ? 'all numeric features' : 'raw TF-IDF'}. The number of samples and features determines the actual maximum.`}</span>
     </label>
   const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
-  const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'Text documents, ZIP/TGZ, CSV or JSON' : 'Graph JSON'
+  const fileFormat = modality === 'image' ? 'ZIP of images' : modality === 'text' ? 'Text documents, ZIP/TGZ, CSV or JSON' : modality === 'tabular' ? 'Numeric CSV' : 'Graph JSON'
   const prepActive = !!preprocess && runningStatus(preprocess.status)
   const fitUsesCurrentFeatures = ready && featuresReady && run?.settings.preprocess_id === preprocess?.id
   const fitWasTuned = !!run?.settings.tuning
@@ -987,7 +994,7 @@ function App() {
       || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(run.settings.estimator || {}, parameter)))
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
-  const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : 'documents'
+  const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : modality === 'tabular' ? 'rows' : 'documents'
   const inspectHint = 'Select a point, then double-click a neighborhood tile to inspect it.'
   const savedFeatures = savedInputs?.datasetId === datasetId ? savedInputs.entries : []
   const featureOptions = featuresReady && preprocess && !savedFeatures.some((entry) => entry.id === preprocess.id)
@@ -998,7 +1005,7 @@ function App() {
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
     const pca = settings.pca_dimensions ? ` + PCA (up to ${settings.pca_dimensions}D)` : ''
-    const description = modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · connector ${settings.connector ?? 0}${settings.use_simplex_features ? ` · simplex ≤ ${settings.simplex_feature_order ?? 2}` : ''} · ${settings.nbits ?? 12} bits`
+    const description = modality === 'tabular' ? `Numeric columns${settings.normalization === 'standard' ? ' · standardized' : settings.normalization === 'l2' ? ' · L2-normalized' : ''}${pca}` : modality === 'graph' ? `NSPPK · radius ${settings.radius ?? 2} · distance ${settings.distance ?? 3} · connector ${settings.connector ?? 0}${settings.use_simplex_features ? ` · simplex ≤ ${settings.simplex_feature_order ?? 2}` : ''} · ${settings.nbits ?? 12} bits`
       : modality === 'image' && (!settings.method || settings.method === 'none' || settings.method === 'pixels')
         ? `Pixels${pca} · ${settings.pixel_size ?? 28} px · ${settings.pixel_color ?? 'grayscale'}`
         : settings.method === 'tfidf'
@@ -1106,7 +1113,7 @@ function App() {
       <div className="dataset-fields">
         <label className="field"><span>Data type</span><select value={modality} disabled={workflowBusy} onChange={(e) => {
           chooseDataset(''); setModality(e.target.value as typeof modality); setUpload(null); setTextFolder(null); setTextMetadata(null); setImportNotice('')
-        }} aria-label="Data type"><option value="text">Text</option><option value="image">Images</option><option value="graph">Graphs</option></select></label>
+        }} aria-label="Data type"><option value="text">Text</option><option value="image">Images</option><option value="graph">Graphs</option><option value="tabular">Tabular</option></select></label>
         <label className="field" htmlFor="dataset-select"><span>Dataset</span><select id="dataset-select" value={datasetId} disabled={workflowBusy} onChange={(e) => chooseDataset(e.target.value)}>
           <option value="">Choose a dataset</option>{listedDatasets.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}
         </select></label>
@@ -1134,6 +1141,10 @@ function App() {
             <label className="field"><span>ID column (optional)</span><input value={idColumn} onChange={(e) => setIdColumn(e.target.value)} placeholder="id" /></label>
           </div>
         </details>}
+        {modality === 'tabular' && <>
+          <p className="intake-hint">One row per item. Numeric columns are features; labels stay as metadata. To choose features explicitly, prefix their names with <code>feature:</code>.</p>
+          <label className="field"><span>ID column (optional)</span><input value={idColumn} onChange={e => setIdColumn(e.target.value)} placeholder="id" /></label>
+        </>}
         {textCorpus && <details className="settings-disclosure">
           <summary>Text dataset metadata</summary>
           <p className="intake-hint">A root <code>metadata.csv</code> is detected automatically. Use a <code>path</code> column relative to the dataset root, plus <code>label</code>, <code>title</code>, <code>split</code> or other fields.</p>
@@ -1180,8 +1191,15 @@ function App() {
         {showingSavedMap ? <p className="intake-hint">Viewing saved coordinates. No feature generation or IMSTE fit is needed.</p>
           : featuresReady && preprocess ? <p className="intake-hint">Input embedding ready. IMSTE will use these features without regenerating them.</p>
           : <fieldset disabled={workflowBusy || restoringPipelineConfiguration} className="embedding-generator">
-      <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : 'Graph embedding'}</legend>
-      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? vectorizer.method === 'tfidf' ? 'Compare documents by the terms they share. No model download is needed.' : 'Use a text model to turn documents into vectors.' : 'NSPPK turns graph neighborhoods into features for IMSTE.'}</p>
+      <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : modality === 'tabular' ? 'Numeric features' : 'Graph embedding'}</legend>
+      <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? vectorizer.method === 'tfidf' ? 'Compare documents by the terms they share. No model download is needed.' : 'Use a text model to turn documents into vectors.' : modality === 'tabular' ? 'Use the CSV features as-is, or normalize them and optionally apply PCA.' : 'NSPPK turns graph neighborhoods into features for IMSTE.'}</p>
+      {modality === 'tabular' && <div className="pipeline-preprocess-fields primary-preprocess">
+        <label className="field"><span>Normalization</span><select value={String(vectorizer.normalization ?? 'none')} onChange={event => {
+          const normalization = event.target.value
+          setVectorizer(current => ({ ...current, normalization }))
+        }}><option value="none">None</option><option value="standard">Standardize columns</option><option value="l2">Unit-length rows (L2)</option></select></label>
+        {pcaField}
+      </div>}
       {modality === 'image' && <div className="pipeline-preprocess-fields primary-preprocess">
         <label className="field"><span>Image representation</span><select value={imageUsesPixels ? 'none' : 'embeddinggemma'} onChange={(event) => {
           const method = event.target.value
@@ -1198,7 +1216,7 @@ function App() {
       {modality === 'graph' && <div className="pipeline-preprocess-fields primary-preprocess">
         <label className="field"><span>Graph method</span><select defaultValue="nsppk"><option value="nsppk">NSPPK</option></select></label>
       </div>}
-      <details className="settings-disclosure advanced-preprocess" open={modality !== 'image' || undefined}>
+      {modality !== 'tabular' && <details className="settings-disclosure advanced-preprocess" open={modality !== 'image' || undefined}>
         <summary>{modality === 'graph' ? 'NSPPK settings' : imageUsesPixels ? 'Pixel settings' : vectorizer.method === 'tfidf' ? 'TF-IDF settings' : 'Model and input settings'}</summary>
         <div className="pipeline-preprocess-fields">
         {modality === 'image' ? <>
@@ -1224,10 +1242,10 @@ function App() {
           <Field label="Parallel" value={vectorizer.parallel ?? true} onChange={(value) => setVectorizer((v) => ({ ...v, parallel: value }))} kind="boolean" />
         </>}
       </div>
-      </details>
+      </details>}
       <div className="preprocess-next">
-        <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved inputs…' : prepActive ? 'See the progress above.' : 'Generate the inputs before fitting IMSTE.'}</span>
-        {!prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={dataset.item_count < 2 || invalidPca}><StudioIcon name="play" />{preprocessing ? 'Generating…' : 'Generate embedding'}</button>}
+        <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved inputs…' : prepActive ? 'See the progress above.' : modality === 'tabular' ? 'Prepare the numeric rows before fitting IMSTE.' : 'Generate the inputs before fitting IMSTE.'}</span>
+        {!prepActive && <button type="button" className={`primary-button${activeStage === 1 ? ' workflow-action-next' : ''}`} onClick={startPreprocess} disabled={dataset.item_count < 2 || invalidPca}><StudioIcon name="play" />{preprocessing ? 'Preparing…' : modality === 'tabular' ? 'Use numeric columns' : 'Generate embedding'}</button>}
       </div>
       {dataset.item_count < 2 && <p className="intake-hint">At least two items are required.</p>}
       {preprocess?.status === 'failed' && <div className="error-banner">Generation failed: {preprocess.error || preprocess.stage}</div>}
@@ -1308,14 +1326,14 @@ function App() {
           <section className="plot-appearance" aria-label="Map appearance">
             <MapAppearanceSlider label="Dot size" min={50} max={300} step={5} unit="%" value={plotAppearance.dotSize}
               valueText={`${plotAppearance.dotSize}%`} onChange={(dotSize) => setPlotAppearance((current) => ({ ...current, dotSize }))} />
-            <MapAppearanceSlider label="Size contrast" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast}
+            {dataset?.modality !== 'tabular' && <MapAppearanceSlider label="Size contrast" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast}
               title={dataset?.modality === 'image'
                 ? 'Size reflects original image width × height in pixels. Zero makes all dots equal.'
                 : dataset?.modality === 'graph'
                   ? 'Size reflects the number of nodes plus edges. Zero makes all dots equal.'
                   : 'Higher values make longer documents stand out. Zero makes all dots equal.'}
               valueText={plotAppearance.sizeContrast === 0 ? 'Equal sizes' : `Exponent ${plotAppearance.sizeContrast.toFixed(1)}`}
-              onChange={(sizeContrast) => setPlotAppearance((current) => ({ ...current, sizeContrast }))} />
+              onChange={(sizeContrast) => setPlotAppearance((current) => ({ ...current, sizeContrast }))} />}
             <MapAppearanceSlider label="Transparency" name="Point transparency" min={0} max={100} step={1} unit="%" value={plotAppearance.transparency}
               title="Make individual points fainter so overlapping points show density."
               valueText={`${plotAppearance.transparency}% transparent`}
@@ -1428,7 +1446,7 @@ function App() {
       <article className="panel detail-panel" data-collapsed={collapsedCards.has('item')}>
         <PanelHeading icon="file" title="Selected item" caret={cardCaret('item', 'Selected item')} trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
-          {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>{selectedId ? "Loading selected item…" : "Choose an item from the map or neighborhood."}</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : renderGraph()}
+          {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>{selectedId ? "Loading selected item…" : "Choose an item from the map or neighborhood."}</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p>{detail.text}</p></div> : detail.modality === 'tabular' ? <VectorDetail key={detail.id} values={detail.vector ?? []} names={detail.feature_names ?? []} /> : renderGraph()}
         </div>
         {detail && <div className="item-report" aria-label="Selected item information">
           <span><b>ID:</b><strong>{detail.id}</strong></span>
@@ -1533,6 +1551,7 @@ const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item
   if (!item) return <span className="preview-loading">…</span>
   if (item.modality === 'image') return <img className="neighbor-image" src={item.asset_url} alt={`Image ${item.id}`} loading="lazy" />
   if (item.modality === 'graph') return <MiniGraph graph={item.graph_view} label={item.id} />
+  if (item.modality === 'tabular') return <VectorThumbnail values={item.vector ?? []} />
   return <span className="neighbor-text" style={fontSize ? { fontSize: `${fontSize}px` } : undefined} title={item.text}>{item.text || 'Empty text'}</span>
 })
 

@@ -263,6 +263,20 @@ neighborhoods. Zoom and refit again at any depth. **Back one level** restores th
 viewport refits are saved separately; their source maps are not changed.
 
 
+### Tabular CSV
+
+Choose **Tabular**, import a UTF-8 CSV, then select **Use numeric columns**.
+Every row is one item. The selected ID column (default `id`) supplies row identifiers.
+Prefix feature headers with `feature:` to select them explicitly, for example
+`id,label,feature:PC 01,feature:PC 02`. Otherwise, fully numeric columns are used
+as features except conventional labels/IDs and fields prefixed with `meta:`.
+Feature values must be finite. Other columns are preserved as metadata for
+colouring, not used in the fit. Normalization (standardize columns or unit-length
+rows) and PCA are optional and off by default. If both are selected, normalization comes
+first. The bar chart always shows the imported CSV values. Double-click
+a neighbourhood tile to see a zero-centred bar chart of its signed numeric features
+in **Selected item**. It shows the largest 12 by magnitude, with **Show all** available.
+
 ### Sampling later MST edges
 
 Above ten trees, new fits keep every first-tree edge and use a fixed
