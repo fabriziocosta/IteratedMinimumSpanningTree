@@ -115,6 +115,19 @@ at aligned PCA centres before the unconstrained final optimizer starts.
 Set `neighbor_repair=True` to opt into a separate centroid repair pass.
 See [Layout controls](layout-controls.md) for details and tree sampling options.
 
+### Use the same defaults in Explorer
+
+Open **Advanced Parameters** and select **Reset defaults** to restore the
+current settings after loading an older run. Check that **One-time PCA group
+placement** is enabled and the hierarchy depth is 1. Explorer uses the CPU
+and leaves centroid neighbour repair off by default.
+
+To compare layouts with and without the initial placement, keep the same
+input and random seed, then turn off **One-time PCA group placement** for
+the second fit. This corresponds to `group_pca_init=False` in Python.
+It keeps the coarse graph and skips only the placement step. Setting
+`n_levels=0` skips coarsening as well.
+
 ## Training rows and new rows
 
 `IteratedMinimumSpanningTreeEmbedder` is transductive: its `transform` method
