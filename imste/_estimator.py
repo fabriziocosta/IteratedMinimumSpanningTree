@@ -84,6 +84,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         When ``pca_init=True`` and features are available, initialize the
         coarsest graph from PCA of its pooled group features; otherwise use a
         seeded random start at the coarsest level.
+    coarse_antifold_weight : float, default=0
+        Experimental weight for false-contact triplets on the finest coarse level.
+        Zero disables it; it never changes full-resolution optimization directly.
     n_levels : int or None, default=None
         Number of coarse levels to request. None uses automatic stopping
         at the configured base size; 0 skips coarsening. A positive count
@@ -244,6 +247,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         neighbor_repair_min_mutual: int = 2,
         use_n_clusters: int | None = None,
         n_levels: int | None = None,
+        coarse_antifold_weight: float = 0.0,
     ) -> None:
         self.n_msts = n_msts
         self.use_n_clusters = use_n_clusters
@@ -285,6 +289,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.init_coordinates = init_coordinates
         self.multilevel_init = multilevel_init
         self.n_levels = n_levels
+        self.coarse_antifold_weight = coarse_antifold_weight
         self.multilevel_reduction_ratio = multilevel_reduction_ratio
         self.multilevel_base_size = multilevel_base_size
         self.multilevel_epochs = multilevel_epochs
@@ -455,6 +460,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             "pca_init": bool(self.pca_init),
             "multilevel_init": bool(self.multilevel_init) if n_levels is None else n_levels > 0,
             "n_levels": n_levels,
+            "coarse_antifold_weight": _finite_nonnegative("coarse_antifold_weight", self.coarse_antifold_weight),
             "multilevel_reduction_ratio": multilevel_reduction_ratio,
             "multilevel_base_size": multilevel_base_size,
             "multilevel_epochs": multilevel_epochs,
@@ -868,6 +874,8 @@ class IteratedMinimumSpanningTreeEmbedder(
                     coordinates, pca_features, original_groups[level_index - 1],
                     random_state=None if self.random_state is None
                     else self.random_state + len(levels) - level_index,
+                    antifold_weight=options["coarse_antifold_weight"] if level_index == 1 else 0.0,
+                    edges=level_edges,
                 )
                 if diagnostic is not None:
                     self.hierarchy_grouping_levels_.append(diagnostic)

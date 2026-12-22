@@ -66,7 +66,7 @@ def _group_constraints(means, seed):
             else np.empty((0, 4), dtype=np.float64))
 
 
-def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=None):
+def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=None, antifold_weight=0.0, edges=None):
     """Preserve feature-space groups on coarse nodes without changing membership."""
     if len(coordinates) < 3 or len(groups) <= len(coordinates):
         return None
@@ -74,7 +74,12 @@ def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=Non
         return None
     means = aggregate_features_by_group(features, groups)
     grouping = _group_constraints(means, random_state)
-    if not len(grouping):
+    folds = np.empty((0, 4), dtype=np.float64)
+    if antifold_weight and edges is not None:
+        from ._coarse_antifold import coarse_contact_triplets
+
+        folds = coarse_contact_triplets(coordinates, means, edges)
+    if not len(grouping) and not len(folds):
         return None
 
     center = coordinates.mean(axis=0, dtype=np.float64)
@@ -88,21 +93,33 @@ def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=Non
     def objective(flat):
         z = flat.reshape(z0.shape)
         loss, grad = _loss_and_gradient(z, grouping, margin)
+        value, gradient = group_weight * loss, group_weight * grad
+        if len(folds):
+            fold_loss, fold_gradient = _loss_and_gradient(z, folds, margin)
+            value += antifold_weight * fold_loss
+            gradient += antifold_weight * fold_gradient
         delta = z - z0
-        return group_weight * loss + pull * np.square(delta).mean(), (
-            group_weight * grad + 2 * pull / z0.size * delta
+        return value + pull * np.square(delta).mean(), (
+            gradient + 2 * pull / z0.size * delta
         ).ravel()
 
     before, _ = _loss_and_gradient(z0, grouping, margin)
     after = before
-    if before > 0:
+    objective_before = objective(z0.ravel())[0] if len(folds) else group_weight * before
+    if objective_before > 0:
         result = minimize(
             objective, z0.ravel(), jac=True, method="L-BFGS-B",
             options={"maxiter": 100, "ftol": 1e-9},
         )
         delta = result.x.reshape(z0.shape)
-        if np.isfinite(delta).all() and np.isfinite(result.fun) and result.fun <= group_weight * before:
+        if np.isfinite(delta).all() and np.isfinite(result.fun) and result.fun <= objective_before:
             after, _ = _loss_and_gradient(delta, grouping, margin)
             coordinates[:] = delta * scale + center
-    return {"nodes": len(z0), "hierarchy_comparisons": len(grouping),
-            "hierarchy_before": float(before), "hierarchy_after": float(after)}
+    diagnostics = {"nodes": len(z0), "hierarchy_comparisons": len(grouping),
+                   "hierarchy_before": float(before), "hierarchy_after": float(after)}
+    if antifold_weight:
+        diagnostics["antifold_triplets"] = len(folds)
+        diagnostics["antifold_before"] = float(_loss_and_gradient(z0, folds, margin)[0])
+        fitted = (coordinates.astype(np.float64) - center) / scale
+        diagnostics["antifold_after"] = float(_loss_and_gradient(fitted, folds, margin)[0])
+    return diagnostics

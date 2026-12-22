@@ -47,6 +47,14 @@ that cannot contract further without collapsing to one node may produce fewer le
 coordinates bypass coarsening. After fitting, `multilevel_level_sizes_`
 lists the actual coarse sizes in order from finest to coarsest.
 
+Experimental `coarse_antifold_weight` (default `0.0`) adds sparse repulsive
+triplets to the existing hierarchy objective on the finest coarse level only.
+A candidate must be near in the current layout yet distant by both reciprocal
+feature-space neighborhood scales and quotient-graph hops. Disconnected
+components are not treated as distant observations. The hinge stops penalizing
+a contact once it is farther than a genuine neighbor by a small relative margin.
+No labels are used and the final optimization is unchanged.
+
 The final optimization still uses the estimator's usual `n_epochs`, original ranked graph, and rank schedule. Multilevel epochs are additional work that prepares its initial coordinates.
 
 ## Notation
