@@ -119,7 +119,7 @@ See [Layout controls](layout-controls.md) for details and tree sampling options.
 
 Open **Advanced Parameters** and select **Reset defaults** to restore the
 current settings after loading an older run. Check that **One-time PCA group
-placement** is enabled and the hierarchy depth is 1. Explorer uses the CPU
+placement** is enabled and **Hierarchy levels** is set to 1. Explorer uses the CPU
 and leaves centroid neighbour repair off by default.
 
 To compare layouts with and without the initial placement, keep the same

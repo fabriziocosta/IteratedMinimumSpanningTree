@@ -108,9 +108,9 @@ again. Files selected but not yet imported need to be chosen again.
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
-   **Parameters** shows MSTs, epochs, and optional cluster bridges.
-   **Advanced Parameters** also includes negative ratio. New Explorer fits
-   use the library layout defaults, with a negative ratio of 2.
+   **Parameters** shows MSTs and epochs.
+   **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
+   use the library layout defaults, with a negative ratio of 5.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and supported parameters for a new fit. Retired
    density-compaction settings have no effect on a new fit.
@@ -290,7 +290,7 @@ New Explorer fits default to **one hierarchy level, one-time PCA group placement
 5 MSTs, 3,000 epochs, and 5 negatives per positive**. They run on CPU with
 neighbour repair off. The PCA placement initializes the final fit; it does not
 constrain it.
-Under **Parameters**, clear **Hierarchy levels** for Auto, enter 0 to
+Under **Advanced Parameters**, clear **Hierarchy levels** for Auto, enter 0 to
 skip coarsening, or enter a positive number to request that many coarse levels.
 Explorer reports the actual sizes when the fit finishes.
 
@@ -300,5 +300,5 @@ full-resolution fit and existing saved map coordinates are unchanged by this cha
 See [Layout controls](../docs/layout-controls.md).
 
 In the map's **Display** controls, choose **Color: cluster** on saved maps
-that already have cluster assignments. New Explorer fits and refits do not
-build cluster bridges. The cluster legend can still hide groups.
+that already have cluster assignments.
+The cluster legend can still hide groups.

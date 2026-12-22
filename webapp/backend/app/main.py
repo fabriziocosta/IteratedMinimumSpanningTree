@@ -35,7 +35,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
-from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters, save_run_clusters
+from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters
 from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
                           read_files, read_tgz, read_zip, use_folder_labels)
 from .server_control import RestartGuard, ServerControl
@@ -571,12 +571,6 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
-        clusters = getattr(estimator, "bridge_clusters_", None)
-        if isinstance(clusters, np.ndarray):
-            if clusters.shape != (len(coordinates),):
-                raise ValueError("Cluster assignments do not match the map rows.")
-            save_run_clusters(coordinates_path, clusters)
-            settings["bridge_cluster_count"] = int(clusters.max()) + 1
         level_sizes = getattr(estimator, "multilevel_level_sizes_", None)
         if isinstance(level_sizes, list):
             settings["multilevel_level_sizes"] = level_sizes

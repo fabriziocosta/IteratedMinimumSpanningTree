@@ -91,10 +91,6 @@ class IteratedMinimumSpanningTreeEmbedder(
     n_msts : int, default=5
         Number of spanning-tree iterations to construct. Bottleneck edges may
         be reused, with their rank incremented each time.
-    use_n_clusters : int or None, default=None
-        Optional label-free density-tree bridges for dense Euclidean feature
-        fits. Cut the density tree into roughly equal groups and append
-        ``n_msts`` cross-cluster trees after the ordinary ranks. ``None`` skips it.
     n_components : int, default=2
         Number of embedding coordinates per sample.
     pca_init : bool, default=True
@@ -281,13 +277,11 @@ class IteratedMinimumSpanningTreeEmbedder(
         neighbor_repair: bool = False,
         neighbor_repair_neighbors: int = 5,
         neighbor_repair_min_mutual: int = 2,
-        use_n_clusters: int | None = None,
         n_levels: int | None = _DEFAULT_LEVEL_COUNT,
         coarse_antifold_weight: float = 0.0,
         group_pca_init: bool = True,
     ) -> None:
         self.n_msts = n_msts
-        self.use_n_clusters = use_n_clusters
         self.n_components = n_components
         self.n_epochs = n_epochs
         self.use_mst_sampling = use_mst_sampling
@@ -1006,13 +1000,6 @@ class IteratedMinimumSpanningTreeEmbedder(
             X, dtype=np.float64, ensure_2d=True, accept_sparse="csr"
         )
         n_samples = X_checked.shape[0]
-        cluster_count = None
-        if self.use_n_clusters is not None:
-            cluster_count = _positive_integer("use_n_clusters", self.use_n_clusters)
-            if not 2 <= cluster_count <= n_samples:
-                raise ValueError("use_n_clusters must be between 2 and the number of input rows.")
-            if issparse(X_checked) or options["metric"] != "euclidean":
-                raise ValueError("Cluster bridges require dense Euclidean features.")
         # Keep optional neighbour repair on the original, potentially sparse features.
         repair_features = X_checked
         if issparse(X_checked):
@@ -1064,8 +1051,6 @@ class IteratedMinimumSpanningTreeEmbedder(
             metric=options["metric"],
             candidate_edges_callback=candidate_edges_callback,
         )
-        self.bridge_clusters_ = None
-        self.bridge_edge_count_ = 0
         tree_ranks = np.asarray(tree_ranks, dtype=np.int32)
         if options["include_knn_attraction"]:
             if not candidate_neighbor_edges:
@@ -1079,17 +1064,6 @@ class IteratedMinimumSpanningTreeEmbedder(
                 candidate_neighbor_edges[-1],
                 n_samples,
             )
-        if cluster_count is not None:
-            from ._cluster_bridges import build_cluster_bridges
-
-            bridges, self.bridge_clusters_ = build_cluster_bridges(
-                metric_features, edges, cluster_count, options["n_msts"], self.random_state,
-                progress=self._active_mst_progress_callback,
-            )
-            self.bridge_edge_count_ = len(bridges)
-            appended_ranks = np.arange(1, options["n_msts"] + 1, dtype=np.int32)
-            tree_ranks = np.r_[tree_ranks, np.repeat(tree_ranks.max() + appended_ranks, n_samples - 1)]
-            edges = np.vstack((edges, bridges))
         self.graph_construction_time_ = time.perf_counter() - graph_started
         if self._progress_reporter is not None:
             self._progress_reporter.phase_finished(

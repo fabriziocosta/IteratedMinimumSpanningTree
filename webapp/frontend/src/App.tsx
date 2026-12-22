@@ -46,7 +46,7 @@ function pointCategory(point: Point, colorColumn: string) {
 }
 
 const PRIMARY_IMSTE_PARAMETERS = [
-  'n_msts', 'n_epochs', 'n_levels',
+  'n_msts', 'n_epochs',
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
@@ -1283,7 +1283,7 @@ function App() {
         </details>
         <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
           <summary>Advanced Parameters</summary>
-          <div className="parameter-grid">{parameters.filter(parameter => parameter.name !== "n_levels").map(renderEstimatorField)}</div>
+          <div className="parameter-grid">{parameters.map(renderEstimatorField)}</div>
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>

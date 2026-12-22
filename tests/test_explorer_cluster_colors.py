@@ -4,7 +4,7 @@ import numpy as np
 from fastapi import BackgroundTasks
 
 from webapp.backend.app import main
-from webapp.backend.app.run_clusters import CLUSTER_COLUMN, save_run_clusters
+from webapp.backend.app.run_clusters import CLUSTER_COLUMN
 from webapp.backend.app.store import Store
 
 
@@ -24,7 +24,7 @@ def test_cluster_colors_follow_point_ids_into_viewport_refits(tmp_path, monkeypa
     coordinates = np.random.default_rng(9).normal(size=(80, 2))
     coordinate_path = store.run_dir(run["id"]) / "coordinates.npy"
     np.save(coordinate_path, coordinates)
-    save_run_clusters(coordinate_path, np.arange(80) % 4)
+    np.save(coordinate_path.with_name("bridge_clusters.npy"), np.arange(80) % 4)
     store.update_run_settings(run["id"], {"estimator": estimator, "bridge_cluster_count": 4})
     store.update_run(run["id"], status="succeeded", coordinate_path=str(coordinate_path))
     run = store.run(run["id"])

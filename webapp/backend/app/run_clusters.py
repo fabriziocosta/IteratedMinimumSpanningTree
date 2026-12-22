@@ -2,26 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import numpy as np
 
 CLUSTER_COLUMN = "@imste/cluster"
-
-
-def save_run_clusters(coordinate_path, labels):
-    """Write atomically so readers see either a complete array or no colors."""
-    target = Path(coordinate_path).with_name("bridge_clusters.npy")
-    with NamedTemporaryFile(dir=target.parent, suffix=".npy", delete=False) as stream:
-        pending = Path(stream.name)
-        try:
-            np.save(stream, np.asarray(labels, dtype=np.int32), allow_pickle=False)
-            stream.flush()
-            os.replace(pending, target)
-        finally:
-            pending.unlink(missing_ok=True)
 
 
 def load_run_clusters(run, count):
