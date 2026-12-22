@@ -68,7 +68,7 @@ _EXPLORER_FIT_DEFAULTS = {
     for name in ("n_msts", "n_epochs", "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
                  "neighbor_repair_min_mutual")
 }
-_EXPLORER_FIT_DEFAULTS["negative_ratio"] = 2
+_EXPLORER_FIT_DEFAULTS.update(n_levels=3, n_epochs=1000, negative_ratio=2)
 
 
 class RunControl:
@@ -1071,6 +1071,8 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
     options = {**_EXPLORER_FIT_DEFAULTS, **supplied}
+    if "n_levels" not in supplied and _LEGACY_MULTILEVEL_OPTIONS.intersection(supplied):
+        options["n_levels"] = None
     for name, value in supplied.items():
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):

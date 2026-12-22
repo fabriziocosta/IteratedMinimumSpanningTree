@@ -55,7 +55,11 @@ def test_explorer_posts_depth_and_records_actual_sizes(tmp_path, monkeypatch):
     np.save(features, X)
     store.update_preprocess(prep["id"], status="succeeded", feature_path=str(features))
     parameters = {p["name"]: p for p in main.estimator_parameters()}
-    assert parameters["n_levels"]["default"] is None
+    assert parameters["n_levels"]["default"] == 3
+    assert main._fit_estimator_options({})["n_levels"] == 3
+    assert main._fit_estimator_options({"n_levels": None})["n_levels"] is None
+    assert main._fit_estimator_options({"n_levels": 0})["n_levels"] == 0
+    assert main._fit_estimator_options({"multilevel_init": False})["n_levels"] is None
     assert not main._LEGACY_MULTILEVEL_OPTIONS.intersection(parameters)
     assert main._fit_estimator_options({"multilevel_base_size": 16})["multilevel_base_size"] == 16
     for invalid in (-1, 1.5, "3", True):

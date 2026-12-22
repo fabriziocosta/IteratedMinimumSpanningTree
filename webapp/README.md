@@ -272,7 +272,8 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Coarse layout and cluster colours
 
-Under **Parameters**, leave **Hierarchy levels** blank for Auto, enter 0 to
+New Explorer fits default to **3 hierarchy levels, 5 MSTs, and 1,000 epochs**.
+Under **Parameters**, clear **Hierarchy levels** for Auto, enter 0 to
 skip coarsening, or enter a positive number to request that many coarse levels.
 Explorer reports the actual sizes when the fit finishes.
 

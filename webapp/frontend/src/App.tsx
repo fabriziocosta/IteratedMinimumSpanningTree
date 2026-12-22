@@ -63,7 +63,7 @@ const PARAMETER_LABELS: Record<string, string> = {
 
 function displayedFitValue(values: Record<string, unknown>, parameter: Parameter) {
   const value = values[parameter.name]
-  if (parameter.name === 'random_state' && value === null) return null
+  if ((parameter.name === 'random_state' || parameter.name === 'n_levels') && value === null) return null
   if (parameter.name === 'n_levels' && value === undefined && values.multilevel_init === false) return 0
   return values[parameter.name] ?? parameter.default
 }
@@ -373,7 +373,8 @@ function App() {
     const sequence = ++configurationRestoreSequence.current
     setRestoringPipelineConfiguration(true)
     setVectorizer(entry.settings.vectorizer || {})
-    setEstimator(withoutRetiredFitOptions(entry.settings.estimator || {}))
+    const settings = withoutRetiredFitOptions(entry.settings.estimator || {})
+    setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, n_epochs: 999, ...settings })
     setTargetColumn(entry.settings.target_column || '')
     if (!entry.settings.preprocess_id) { setPreprocess(null); setRestoringPipelineConfiguration(false); return }
     try {
