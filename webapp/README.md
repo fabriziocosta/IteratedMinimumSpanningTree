@@ -286,7 +286,10 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Coarse layout and cluster colours
 
-New Explorer fits default to **2 hierarchy levels, 5 MSTs, and 3,000 epochs**.
+New Explorer fits default to **one hierarchy level, one-time PCA group placement,
+5 MSTs, 3,000 epochs, and 5 negatives per positive**. They run on CPU with
+neighbour repair off. The PCA placement initializes the final fit; it does not
+constrain it.
 Under **Parameters**, clear **Hierarchy levels** for Auto, enter 0 to
 skip coarsening, or enter a positive number to request that many coarse levels.
 Explorer reports the actual sizes when the fit finishes.

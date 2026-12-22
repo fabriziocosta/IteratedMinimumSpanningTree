@@ -33,15 +33,24 @@ flowchart TD
 
 | Setting | Default | Purpose |
 | --- | ---: | --- |
-| `n_levels` | `None` | Automatically select depth; use 0 to skip coarsening or a positive count to request that depth |
-| `multilevel_init` | `True` | Enable automatic multilevel initialization when `n_levels=None` |
+| `n_levels` | `1` | Use one pass; None selects depth automatically, 0 skips coarsening, and positive counts request that depth |
+| `group_pca_init` | `True` | For one-level 2D fits with at least four groups and two input features, translate expanded groups once to their aligned PCA centres |
+| `multilevel_init` | `None` | Legacy switch: True selects automatic coarsening and False skips it when depth is omitted |
 | `multilevel_reduction_ratio` | `32` | Target roughly one group for every thirty-two current vertices per level |
 | `multilevel_base_size` | `512` | Automatic mode stops when the graph has this many vertices or fewer |
 | `multilevel_epochs` | `1` | Refine the layout for this many epochs at each coarse or expanded level |
 
+The one-time placement uses PCA of the group mean features, aligned to the expanded
+layout by a group-size-weighted similarity transform. Translation preserves the
+shape within each group. It requires `pca_init=True`, is bypassed by explicit
+initial coordinates, and adds no PCA penalty during the final optimizer. Set
+`group_pca_init=False` to disable only this placement.
+
 Choose `IteratedMinimumSpanningTreeEmbedder(n_levels=3)` to request three
 coarse levels without estimating a base size. An explicit count takes
 precedence over the automatic stopping size and the legacy enable switch.
+If you omit the depth, the legacy `multilevel_init=False` still skips coarsening,
+and `multilevel_init=True` or a non-default base size still selects automatic depth.
 The reduction ratio still controls the size of each contraction. A graph
 that cannot contract further without collapsing to one node may produce fewer levels. Explicit starting
 coordinates bypass coarsening. After fitting, `multilevel_level_sizes_`

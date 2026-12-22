@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy.sparse import csr_matrix, issparse
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.decomposition import PCA
 from sklearn.utils.validation import check_array
 
 from ._estimator_graph import _EstimatorGraphMethods
@@ -36,6 +37,36 @@ from .mst.prim import (
     _cosine_safe_normalize,
     iterated_prim_distance_edges as _iterated_mst_edges,
 )
+
+class _DefaultLevelCount(int):
+    """Distinguish an omitted depth from an explicitly requested single level."""
+
+
+_DEFAULT_LEVEL_COUNT = _DefaultLevelCount(1)
+
+
+def _place_expanded_groups(coordinates, features, groups, random_state):
+    """Match PCA centres to the current layout by a size-weighted similarity."""
+    pooled = aggregate_features_by_group(features, groups)
+    if issparse(pooled):
+        pooled = pooled.toarray()
+    target = PCA(n_components=2, random_state=random_state).fit_transform(pooled)
+    counts = np.bincount(groups)
+    weights = counts / counts.sum()
+    current = np.column_stack([
+        np.bincount(groups, weights=axis, minlength=len(counts)) / counts
+        for axis in coordinates.T
+    ])
+    target_mean = np.average(target, axis=0, weights=weights)
+    current_mean = np.average(current, axis=0, weights=weights)
+    centred = target - target_mean
+    u, singular, vt = np.linalg.svd(
+        (centred * weights[:, None]).T @ (current - current_mean)
+    )
+    scale = singular.sum() / max((weights[:, None] * np.square(centred)).sum(), 1e-12)
+    aligned = centred @ (u @ vt) * scale + current_mean
+    coordinates[:] += (aligned - current)[groups]
+
 
 if TYPE_CHECKING:
     from ._outliers import OutlierDetectionResult
@@ -77,8 +108,9 @@ class IteratedMinimumSpanningTreeEmbedder(
     init_coordinates : array-like of shape (n_samples, n_components), default=None
         Explicit starting coordinates for optimization. These take precedence
         over PCA and random initialization and must follow the input row order.
-    multilevel_init : bool, default=True
-        Initialize from a weighted multilevel coarsening of the fitted graph.
+    multilevel_init : bool or None, default=None
+        Legacy switch: True selects automatic coarsening and False skips it when
+        depth is omitted. None uses the default one-pass initialization.
         Explicit ``init_coordinates`` take precedence. If coarsening makes no
         progress, the configured PCA or seeded random initialization is used.
         When ``pca_init=True`` and features are available, initialize the
@@ -87,12 +119,16 @@ class IteratedMinimumSpanningTreeEmbedder(
     coarse_antifold_weight : float, default=0
         Experimental weight for false-contact triplets on the finest coarse level.
         Zero disables it; it never changes full-resolution optimization directly.
-    n_levels : int or None, default=None
+    n_levels : int or None, default=1
         Number of coarse levels to request. None uses automatic stopping
         at the configured base size; 0 skips coarsening. A positive count
         overrides the automatic stop and multilevel_init, but coarsening
         can stop early if no further nontrivial contraction is possible. Explicit initial
         coordinates still take precedence.
+    group_pca_init : bool, default=True
+        For a one-level 2D fit, translate expanded graph groups once to their
+        aligned PCA centres before the final optimizer. Requires PCA and at least
+        four groups with feature data. It adds no constraint to the final fit.
     multilevel_reduction_ratio : int, default=32
         Approximate reduction factor for each coarsening level.
     multilevel_base_size : int, default=512
@@ -106,7 +142,7 @@ class IteratedMinimumSpanningTreeEmbedder(
     mst_sampling_mode : {"edges", "trees"}, default="edges"
         Sample individual later-tree edges by default; "trees" uses the
         previous whole-tree sampler. The first tree remains active in either mode.
-    neighbor_repair : bool, default=True
+    neighbor_repair : bool, default=False
         Move clear strays once toward the centroid of their coherent mutual
         neighbours after 2D layout.
     neighbor_repair_neighbors : int, default=5
@@ -119,7 +155,7 @@ class IteratedMinimumSpanningTreeEmbedder(
     sampled_msts_per_epoch : int, default=5
         In "trees" mode, maximum rank groups used per epoch. Includes the first rank,
         which is always active; later ranks are drawn with inverse-rank preference.
-    n_epochs : int, default=999
+    n_epochs : int, default=3000
         Number of optimization epochs.
     batch_size : int, default=131072
         Maximum active edges per GPU update batch. Ignored by the CPU optimizer.
@@ -149,7 +185,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         Seed controlling initialization, edge ordering, and negative sampling.
     epsilon : float, default=1e-4
         Smoothing added to squared distances in the logarithmic attraction.
-    device : {'auto', 'cpu', 'mps', 'cuda'}, default='auto'
+    device : {'auto', 'cpu', 'mps', 'cuda'}, default='cpu'
         ``'auto'`` selects MPS on Apple Silicon, CUDA when available, and CPU
         otherwise. ``'cpu'`` selects the Numba optimizer; ``'mps'`` and
         ``'cuda'`` select their corresponding PyTorch GPU backends.
@@ -205,14 +241,14 @@ class IteratedMinimumSpanningTreeEmbedder(
         self,
         n_msts: int = 5,
         n_components: int = 2,
-        n_epochs: int = 999,
+        n_epochs: int = 3000,
         batch_size: int = 131072,
         learning_rate: float = 0.05,
         negative_ratio: int = 5,
         lambda_rep: float = 0.5,
         random_state: int | None = 42,
         epsilon: float = 1e-4,
-        device: str = "auto",
+        device: str = "cpu",
         logistic_margin: float = 1.0,
         logistic_temperature: float = 0.5,
         mst_method: str = "famst",
@@ -226,7 +262,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         pca_init: bool = True,
         pca_init_scaling: str = "global",
         init_coordinates: object | None = None,
-        multilevel_init: bool = True,
+        multilevel_init: bool | None = None,
         multilevel_reduction_ratio: int = 32,
         multilevel_base_size: int = 512,
         multilevel_epochs: int = 1,
@@ -242,12 +278,13 @@ class IteratedMinimumSpanningTreeEmbedder(
         sampled_msts_per_epoch: int = 5,
         mst_sampling_mode: str = "edges",
         mst_later_edge_budget: float = 1.0,
-        neighbor_repair: bool = True,
+        neighbor_repair: bool = False,
         neighbor_repair_neighbors: int = 5,
         neighbor_repair_min_mutual: int = 2,
         use_n_clusters: int | None = None,
-        n_levels: int | None = None,
+        n_levels: int | None = _DEFAULT_LEVEL_COUNT,
         coarse_antifold_weight: float = 0.0,
+        group_pca_init: bool = True,
     ) -> None:
         self.n_msts = n_msts
         self.use_n_clusters = use_n_clusters
@@ -290,6 +327,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.multilevel_init = multilevel_init
         self.n_levels = n_levels
         self.coarse_antifold_weight = coarse_antifold_weight
+        self.group_pca_init = group_pca_init
         self.multilevel_reduction_ratio = multilevel_reduction_ratio
         self.multilevel_base_size = multilevel_base_size
         self.multilevel_epochs = multilevel_epochs
@@ -332,8 +370,14 @@ class IteratedMinimumSpanningTreeEmbedder(
         multilevel_reduction_ratio = _positive_integer(
             "multilevel_reduction_ratio", self.multilevel_reduction_ratio
         )
-        n_levels = (None if self.n_levels is None else
-                    _positive_integer("n_levels", self.n_levels, allow_zero=True))
+        if isinstance(self.n_levels, _DefaultLevelCount):
+            if self.multilevel_init is not None:
+                n_levels = None if self.multilevel_init else 0
+            else:
+                n_levels = 1 if self.multilevel_base_size == 512 else None
+        else:
+            n_levels = (None if self.n_levels is None else
+                        _positive_integer("n_levels", self.n_levels, allow_zero=True))
         multilevel_base_size = _positive_integer(
             "multilevel_base_size", self.multilevel_base_size
         )
@@ -395,8 +439,10 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         if not isinstance(self.pca_init, (bool, np.bool_)):
             raise ValueError("pca_init must be a boolean.")
-        if not isinstance(self.multilevel_init, (bool, np.bool_)):
-            raise ValueError("multilevel_init must be a boolean.")
+        if not isinstance(self.group_pca_init, (bool, np.bool_)):
+            raise ValueError("group_pca_init must be a boolean.")
+        if self.multilevel_init is not None and not isinstance(self.multilevel_init, (bool, np.bool_)):
+            raise ValueError("multilevel_init must be a boolean or None.")
         if not isinstance(self.pca_init_scaling, str) or self.pca_init_scaling not in {
             "global",
             "none",
@@ -458,7 +504,9 @@ class IteratedMinimumSpanningTreeEmbedder(
             "logistic_margin": logistic_margin,
             "logistic_temperature": logistic_temperature,
             "pca_init": bool(self.pca_init),
-            "multilevel_init": bool(self.multilevel_init) if n_levels is None else n_levels > 0,
+            "group_pca_init": bool(self.group_pca_init),
+            "multilevel_init": (self.multilevel_init is None or bool(self.multilevel_init))
+            if n_levels is None else n_levels > 0,
             "n_levels": n_levels,
             "coarse_antifold_weight": _finite_nonnegative("coarse_antifold_weight", self.coarse_antifold_weight),
             "multilevel_reduction_ratio": multilevel_reduction_ratio,
@@ -883,6 +931,16 @@ class IteratedMinimumSpanningTreeEmbedder(
                     self._active_mst_progress_callback(
                         1, 1, f"Preserved coarse groups ({len(coordinates):,} nodes)"
                     )
+        if (
+            options["n_levels"] == 1
+            and options["group_pca_init"]
+            and options["pca_init"]
+            and n_components == 2
+            and n_nodes >= 4
+            and pca_features is not None
+            and pca_features.shape[1] >= 2
+        ):
+            _place_expanded_groups(coordinates, pca_features, levels[0][0], self.random_state)
         return coordinates
 
     def _apply_neighbor_repair(self, features):

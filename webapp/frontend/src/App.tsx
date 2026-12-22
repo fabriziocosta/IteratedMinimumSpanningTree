@@ -50,6 +50,7 @@ const PRIMARY_IMSTE_PARAMETERS = [
 ] as const
 
 const PARAMETER_LABELS: Record<string, string> = {
+  group_pca_init: 'One-time PCA group placement',
   neighbor_repair: 'Centroid neighbour repair',
   neighbor_repair_neighbors: 'Repair neighbours (k)',
   neighbor_repair_min_mutual: 'Minimum original mutual neighbours',

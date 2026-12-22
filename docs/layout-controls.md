@@ -1,8 +1,9 @@
 # Layout controls
 
-A default fit builds five spanning trees and optimizes the layout for 999
-epochs with zero label strength. Coarse grouping runs during multilevel initialization. Existing Explorer maps retain
-their coordinates.
+A default fit builds five spanning trees and optimizes for 3,000 epochs with
+five negatives per positive and zero label strength. The one coarse level is
+expanded, then its groups are placed once at aligned PCA centres before the final
+fit. Existing Explorer maps retain their coordinates.
 
 ## Sampling the later-tree edges
 
@@ -39,14 +40,14 @@ Saved Explorer maps are not re-embedded when opened.
 
 ## Centroid neighbour repair
 
-After a 2D fit, IMSTE runs one pass to
+When enabled, IMSTE runs one pass after a 2D fit to
 relocate clear strays. It compares mutual top-k neighbours in the input
 feature space with mutual top-k neighbours on the map. A pair is mutual if
 both points rank each other in their top k.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `neighbor_repair` | `True` | Enable the centroid repair pass. |
+| `neighbor_repair` | `False` | Enable the centroid repair pass. |
 | `neighbor_repair_neighbors` | `5` | Number of nearest neighbours in each space. |
 | `neighbor_repair_min_mutual` | `2` | Minimum original mutual neighbours, from 2 through k. |
 

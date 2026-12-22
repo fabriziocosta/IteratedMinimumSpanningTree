@@ -109,13 +109,10 @@ details.
 
 ## Layout settings
 
-The default fit uses five trees, 999 epochs and zero label strength.
-During multilevel initialization, IMSTE corrects clear rival-order reversals
-between the existing supernodes before expanding each coarse graph. No
-additional setting is required. Once the finest graph is reached, the normal
-optimizer takes over. Density compaction has been retired.
-A separate centroid repair pass then moves clear strays with coherent mutual
-neighbours. Set `neighbor_repair=False` to skip it.
+The default fit uses five trees, 3,000 epochs, five negatives per positive, and
+zero label strength. It coarsens the graph once, then places the expanded groups
+at aligned PCA centres before the unconstrained final optimizer starts.
+Set `neighbor_repair=True` to opt into a separate centroid repair pass.
 See [Layout controls](layout-controls.md) for details and tree sampling options.
 
 ## Training rows and new rows

@@ -156,7 +156,7 @@ embedding = mapper.embedding_
 initial Latin hypercube samples. Defaults are `n_samples=40`,
 `n_initial_points=20`, `k=5`, and `coverage_weight=0.4`; when the budget is
 smaller, all trials use the initial-point sampler. Each embedding fit uses the
-estimator's `n_epochs` setting, which defaults to 999. The estimator's
+estimator's `n_epochs` setting, which defaults to 3,000. The estimator's
 `random_state` seeds the search and the shuffled CV folds.
 
 Each configuration fits IMSTE once when the layout is unsupervised, or once per

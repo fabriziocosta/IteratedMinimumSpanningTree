@@ -12,12 +12,12 @@ from webapp.backend.app import main
 class SavedInputsTests(unittest.TestCase):
     def test_explorer_displays_and_applies_its_fit_defaults(self):
         defaults = {p["name"]: p["default"] for p in main.estimator_parameters()}
-        expected = {"n_msts": 5, "n_epochs": 3000, "n_levels": 2, "label_strength": 0.0}
+        expected = {"n_msts": 5, "n_epochs": 3000, "n_levels": 1, "label_strength": 0.0}
         options = main._fit_estimator_options({})
         for key, value in expected.items():
             self.assertEqual(defaults[key], value)
             self.assertEqual(options[key], value)
-        self.assertEqual(options["negative_ratio"], 2)
+        self.assertEqual(options["negative_ratio"], 5)
         self.assertEqual(main._estimator_signature.parameters["negative_ratio"].default, 5)
 
     def test_blank_numeric_fit_controls_use_displayed_defaults(self):

@@ -36,9 +36,9 @@ def test_layout_top_k_ties_have_a_deterministic_order_and_exclude_self():
         assert not np.any(got == np.arange(len(xy))[:, None])
 
 
-def test_default_repair_and_off_skips_computation():
+def test_opt_in_repair_and_off_skips_computation():
     x = np.random.default_rng(3).normal(size=(28, 4))
-    model = IMSTE(n_epochs=2, n_msts=2, device="cpu")
+    model = IMSTE(n_epochs=2, n_msts=2, device="cpu", neighbor_repair=True)
     with patch("imste._neighbor_repair.centroid_repair", side_effect=lambda X, xy, **kw: (xy, 7)) as repair:
         model.fit(x)
         assert model.neighbor_repair_moved_ == 7
@@ -66,7 +66,7 @@ def test_explorer_defaults_and_validation():
     from webapp.backend.app.main import estimator_parameters, _fit_estimator_options
 
     defaults = {p["name"]: p["default"] for p in estimator_parameters()}
-    expected = {"neighbor_repair": True, "neighbor_repair_neighbors": 5, "neighbor_repair_min_mutual": 2}
+    expected = {"neighbor_repair": False, "neighbor_repair_neighbors": 5, "neighbor_repair_min_mutual": 2}
     assert {key: defaults[key] for key in expected} == expected
     assert {key: _fit_estimator_options({})[key] for key in expected} == expected
     assert not _fit_estimator_options({"neighbor_repair": False})["neighbor_repair"]

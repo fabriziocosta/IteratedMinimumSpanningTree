@@ -65,10 +65,11 @@ _excluded_params = {"progress_callback", "mst_progress_callback", "input_preproc
 _LEGACY_MULTILEVEL_OPTIONS = {"multilevel_init", "multilevel_base_size", "multilevel_reduction_ratio"}
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
-    for name in ("n_msts", "n_epochs", "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
+    for name in ("n_msts", "n_epochs", "n_levels", "negative_ratio", "device", "group_pca_init",
+                 "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
                  "neighbor_repair_min_mutual")
 }
-_EXPLORER_FIT_DEFAULTS.update(n_msts=5, n_levels=2, n_epochs=3000, negative_ratio=2)
+_EXPLORER_FIT_DEFAULTS["n_levels"] = int(_EXPLORER_FIT_DEFAULTS["n_levels"])
 
 
 class RunControl:
@@ -1105,6 +1106,8 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):
             options[name] = defaults[name]
+    if type(options["group_pca_init"]) is not bool:
+        raise HTTPException(400, "group_pca_init must be true or false.")
     if type(options["neighbor_repair"]) is not bool:
         raise HTTPException(400, "neighbor_repair must be true or false.")
     repair_k, repair_min = options["neighbor_repair_neighbors"], options["neighbor_repair_min_mutual"]

@@ -58,7 +58,11 @@ default. The later batches favour early ranks. Use `mst_later_edge_budget`
 to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
 
-New Python and Explorer fits use five trees, 999 epochs and zero label strength.
+New Python and Explorer fits use five trees, 3,000 epochs, five negatives per positive,
+and zero label strength. The default makes one graph-coarsening pass (32× target),
+places the expanded groups at aligned PCA centres once, and then runs the normal
+unconstrained final fit on CPU. Neighbour repair is off by default. See
+[Multilevel initialization](docs/multilevel-initialization.md) for overrides.
 The multilevel initializer encourages feature-space distance order and
 nested grouping on coarsened MST graphs before expanding them. The usual optimizer handles the
 full-resolution fit. There is no new setting and no post-fit density compaction.
