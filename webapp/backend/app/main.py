@@ -68,7 +68,7 @@ _EXPLORER_FIT_DEFAULTS = {
     for name in ("n_msts", "n_epochs", "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
                  "neighbor_repair_min_mutual")
 }
-_EXPLORER_FIT_DEFAULTS.update(n_levels=3, n_epochs=1000, negative_ratio=2)
+_EXPLORER_FIT_DEFAULTS.update(n_msts=5, n_levels=2, n_epochs=3000, negative_ratio=2)
 
 
 class RunControl:
