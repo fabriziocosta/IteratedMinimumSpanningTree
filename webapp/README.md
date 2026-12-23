@@ -26,7 +26,7 @@ to suppress automatic browser opening.
 
 Then open <http://localhost:8000>. Dataset files, vectorized features, run
 coordinates, and SQLite metadata are stored in `webapp/workspace/` on the host.
-The default text and image preset downloads `google/embeddinggemma-2` the first
+The default text preset and optional image model download `google/embeddinggemma-2` the first
 time it runs. For graphs, choose **NSPPK** under **Graph method**. Set
 radius, distance and connector (0 disables connector summaries). **Use
 simplex features** enables **Max simplex order**; order 2 includes
@@ -100,17 +100,17 @@ again. Files selected but not yet imported need to be chosen again.
    representation or **NSPPK** graph embedding. Text supports **EmbeddingGemma 2** and
    **TF-IDF**. TF-IDF runs locally without a model download. New TF-IDF
    embeddings use centered PCA with up to 50 dimensions by default. Change
-   **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Image inputs
-   also use centered PCA with up to 50 dimensions by default, for either pixels
-   or model features. Set **PCA dimensions** to 0 to keep the original image
-   vectors. Requests are limited only by the available samples and features.
+   **PCA dimensions**, or set it to 0 to keep raw sparse TF-IDF. Image pixel
+   inputs default to 28×28 grayscale without PCA. Optional image model features
+   still default to centered PCA with up to 50 dimensions. Requests are limited only by the available samples and features.
    Previously saved inputs are unchanged. With raw TF-IDF on large corpora, selecting
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
    **Parameters** shows MSTs and epochs.
    **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
-   use the library layout defaults, with a negative ratio of 5.
+   use the matching Explorer defaults. New image fits use 2,000 epochs, 2 MSTs,
+   one hierarchy level, and one-time PCA group placement.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and supported parameters for a new fit. Retired
    density-compaction settings have no effect on a new fit.
@@ -310,6 +310,13 @@ point false-neighbour repair. Open **Advanced Parameters** to adjust the landmar
 local chart and repair settings. Clear **Hierarchy levels** for Auto or set it
 to 0 to skip coarsening. The older centroid repair is a different option and
 remains off.
+
+Explorer overrides these settings for new **image** runs: raw 28×28 grayscale
+pixels without PCA, 2 MSTs, 2,000 epochs, one hierarchy level, PCA group placement,
+learning rate 0.05, 5 negatives per positive and repulsion weight 0.5. The landmark
+layout and point repair are disabled for this provisional image recipe. All other
+modalities and the standalone Python estimator retain their existing defaults.
+The three-MNIST benchmark does not yet show this recipe beating UMAP on every metric.
 
 Existing maps keep their coordinates. Reusing an old map's fit settings
 preserves the settings it was fit with; select **Reset defaults** to apply

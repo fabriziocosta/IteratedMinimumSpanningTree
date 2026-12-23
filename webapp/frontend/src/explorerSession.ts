@@ -79,6 +79,17 @@ export function loadExplorerSession(): ExplorerSession {
     delete estimator.n_epochs
   }
 
+  // Migrate only an unmodified image draft; saved maps and custom drafts retain their settings.
+  if (!runId && stored.modality === 'image' && stored.fitDefaultsVersion === 4) {
+    const previousImageFit = {
+      n_msts: 5, n_epochs: 30, negative_ratio: 2, learning_rate: .005, lambda_rep: .15,
+      coarse_landmark_layout: true, point_false_neighbor_repair: true,
+    }
+    if (Object.entries(previousImageFit).every(([key, value]) => estimator[key] === value)) {
+      for (const key of Object.keys(previousImageFit)) delete estimator[key]
+    }
+  }
+
   return {
     datasetId,
     runId,
@@ -118,5 +129,5 @@ export function loadExplorerSession(): ExplorerSession {
 }
 
 export function saveExplorerSession(session: ExplorerSession) {
-  try { sessionStorage.setItem(KEY, JSON.stringify({ ...session, fitDefaultsVersion: 4 })) } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(KEY, JSON.stringify({ ...session, fitDefaultsVersion: 5 })) } catch { /* Storage is optional. */ }
 }

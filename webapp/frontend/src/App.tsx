@@ -185,7 +185,9 @@ function App() {
   const [preprocessing, setPreprocessing] = useState(false)
   const [restoringPipelineConfiguration, setRestoringPipelineConfiguration] = useState(false)
   const run = runs.find((entry) => entry.id === runId)
-  const [parameters, setParameters] = useState<Parameter[]>([])
+  const [generalParameters, setGeneralParameters] = useState<Parameter[]>([])
+  const [imageParameters, setImageParameters] = useState<Parameter[]>([])
+  const parameters = dataset?.modality === 'image' ? imageParameters : generalParameters
   const [estimator, setEstimator] = useState<Record<string, unknown>>(initialSession.estimator)
   const [vectorizer, setVectorizer] = useState<Record<string, unknown>>(initialSession.vectorizer)
   const [targetColumn, setTargetColumn] = useState(initialSession.targetColumn)
@@ -376,11 +378,11 @@ function App() {
   useEffect(() => {
     void loadDatasets()
     api<{ imste_version: string; tuning_available?: string; cluster_colors_available?: string }>('/api/health').then((result) => { setImsteVersion(result.imste_version); setTuningAvailable(result.tuning_available === 'true'); setClusterColorsAvailable(result.cluster_colors_available === 'true') }).catch(() => {})
-    api<Parameter[]>('/api/estimator-parameters').then((items) => {
-      const currentFields = items.filter((item) => !isRetiredFitOption(item.name))
-      setParameters(currentFields)
-      setEstimator((current) => ({ ...Object.fromEntries(currentFields.map((item) => [item.name, item.default])), ...current }))
-    }).catch((e) => setError(e.message))
+    const loadParameters = (url: string, set: (items: Parameter[]) => void) =>
+      api<Parameter[]>(url).then((items) => set(items.filter((item) => !isRetiredFitOption(item.name))))
+        .catch((e) => setError(e.message))
+    void loadParameters('/api/estimator-parameters', setGeneralParameters)
+    void loadParameters('/api/estimator-parameters?modality=image', setImageParameters)
   }, [loadDatasets])
 
   useEffect(() => {
@@ -674,7 +676,7 @@ function App() {
           use_simplex_features: vectorizer.use_simplex_features ?? false,
           ...(vectorizer.use_simplex_features ? { simplex_feature_order: vectorizer.simplex_feature_order ?? 2 } : {}) }
       : dataset.modality === 'image'
-        ? { pca_dimensions: Number(vectorizer.pca_dimensions ?? 50), ...(['none', 'pixels'].includes(imageMethod)
+        ? { pca_dimensions: Number(vectorizer.pca_dimensions ?? (imageMethod === 'embeddinggemma' ? 50 : 0)), ...(['none', 'pixels'].includes(imageMethod)
           ? { method: 'none', pixel_size: Number(vectorizer.pixel_size ?? 28), pixel_color: String(vectorizer.pixel_color || 'grayscale') }
           : { method: imageMethod, model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto' }) }
         : vectorizer.method === 'tfidf'
@@ -970,6 +972,10 @@ function App() {
     return v != null && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)
   }
   const invalidFalseNeighborSettings = falseNeighborFields.some(invalidFalseNeighborValue)
+  const fitValueFor = (name: string) => {
+    const parameter = parameters.find((entry) => entry.name === name)
+    return parameter ? displayedFitValue(estimator, parameter) : estimator[name]
+  }
   const renderEstimatorField = (parameter: Parameter) => {
     if (parameter.name === 'coarse_false_neighbor_weight' || parameter.name === 'coarse_false_neighbor_radius_multiplier') {
       const name = parameter.name
@@ -1005,12 +1011,12 @@ function App() {
           : 'Blank uses Auto. 0 skips coarsening.'}</small>
       </label>
     )
-    if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
-    if (parameter.name === 'group_pca_init' && estimator.coarse_landmark_layout !== false) return null
+    if (parameter.name.startsWith('neighbor_repair_') && fitValueFor('neighbor_repair') === false) return null
+    if (parameter.name === 'group_pca_init' && fitValueFor('coarse_landmark_layout') !== false) return null
     if ((parameter.name.startsWith('coarse_landmark_') && parameter.name !== 'coarse_landmark_layout')
-        && estimator.coarse_landmark_layout === false) return null
+        && fitValueFor('coarse_landmark_layout') === false) return null
     if (parameter.name.startsWith('point_false_neighbor_') && parameter.name !== 'point_false_neighbor_repair'
-        && estimator.point_false_neighbor_repair === false) return null
+        && fitValueFor('point_false_neighbor_repair') === false) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
         value={displayedFitValue(estimator, parameter)} kind={parameter.kind}
@@ -1040,7 +1046,7 @@ function App() {
     return () => cancelAnimationFrame(frame)
   }, [neighborhoodRail])
   const completedRuns = runs.filter((entry) => entry.status === 'succeeded')
-  const pcaInput = String(vectorizer.pca_dimensions ?? (modality === 'tabular' ? 0 : 50))
+  const pcaInput = String(vectorizer.pca_dimensions ?? (modality === 'tabular' || imageUsesPixels ? 0 : 50))
   const invalidPca = (modality === 'tabular' || modality === 'image' || modality === 'text' && vectorizer.method === 'tfidf') &&
     (!pcaInput.trim() || !Number.isSafeInteger(Number(pcaInput)) || Number(pcaInput) < 0)
   const pcaField = <label className="field preprocess-pca-field"><span>PCA dimensions</span>
@@ -1085,7 +1091,7 @@ function App() {
     setStartMode('pipeline'); setSavedInputs(null); setPreprocess(null)
     setRuns([]); setRunId(''); setSelectedId(''); setSelectedPoint(null)
     setNeighborCenter(null); setViewBounds(null); setVectorizer({})
-    setEstimator(Object.fromEntries(parameters.map((entry) => [entry.name, entry.default])))
+    setEstimator({})
   }
   const chooseDataset = (id: string) => {
     invalidateWorkflow()
@@ -1342,6 +1348,7 @@ function App() {
       <p className="intake-hint workflow-requirement">{busy || fitting ? 'See fit progress above.' : fitMatches ? 'Your map is ready to explore.' : featuresReady ? 'Use the defaults or adjust the fit below.' : 'Select or generate an input embedding to enable fitting.'}</p>
       {featuresReady && preprocess?.settings.method === 'tfidf' && !preprocess.settings.pca_dimensions && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
       <div className="settings-content">
+        {modality === 'image' && <p className="vectorizer-note">New image fits default to 2,000 epochs and 2 MSTs.</p>}
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure basic-fit" id="imste-default-parameters" open>
           <summary>Parameters</summary>
@@ -1360,7 +1367,7 @@ function App() {
             {parameters.filter((entry) => entry.name !== 'coarse_false_neighbor_weight' &&
               entry.name !== 'coarse_false_neighbor_radius_multiplier').map(renderEstimatorField)}
           </div>
-          <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
+          <button className="reset-button" type="button" onClick={() => setEstimator({})}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>
       </div>

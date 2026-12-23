@@ -23,7 +23,7 @@ def image_items(count=60):
 
 
 class ImagePcaTests(unittest.TestCase):
-    def test_new_jobs_default_to_50_and_cache_separately_from_raw_vectors(self):
+    def test_new_jobs_default_to_raw_and_cache_separately_from_pca(self):
         with tempfile.TemporaryDirectory() as workspace:
             store = Store(Path(workspace))
             dataset_id = store.create_dataset("Images", "image", list(image_items()))["id"]
@@ -42,17 +42,21 @@ class ImagePcaTests(unittest.TestCase):
                     self.assertEqual(operation["status"], "succeeded", operation["error"])
                     return operation, np.load(operation["feature_path"])
 
-                default, scores = generate(opts)
-                self.assertEqual(default["settings"]["pca_dimensions"], 50)
+                default, raw_default = generate(opts)
+                self.assertEqual(default["settings"]["pca_dimensions"], 0)
+                self.assertEqual(raw_default.shape, (60, 784))
+                np.testing.assert_array_equal(raw_default, np.load(store.preprocess(legacy["id"])["feature_path"]))
+                reduced50, scores = generate({**opts, "pca_dimensions": 50})
                 self.assertEqual(scores.shape, (60, 50))
                 np.testing.assert_allclose(scores.mean(axis=0), 0, atol=1e-5)
                 self.assertEqual(scores.dtype, np.float32)
-                self.assertEqual(generate({**opts, "pca_dimensions": 50})[0]["id"], default["id"])
+                self.assertEqual(generate({**opts, "pca_dimensions": 50})[0]["id"], reduced50["id"])
                 custom, reduced = generate({**opts, "pca_dimensions": 12})
                 self.assertEqual(reduced.shape, (60, 12))
                 raw, features = generate({**opts, "pca_dimensions": 0})
                 self.assertEqual(features.shape, (60, 784))
-                self.assertEqual(len({legacy["id"], default["id"], custom["id"], raw["id"]}), 4)
+                self.assertEqual(raw["id"], default["id"])
+                self.assertEqual(len({legacy["id"], default["id"], custom["id"], reduced50["id"]}), 4)
                 self.assertEqual(store.preprocess(legacy["id"])["settings"], opts)
                 for bad in (-1, True, 1.5, "50"):
                     with self.subTest(bad=bad), self.assertRaises(HTTPException) as error:

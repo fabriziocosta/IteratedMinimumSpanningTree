@@ -75,6 +75,23 @@ _EXPLORER_FIT_DEFAULTS = {
                  "point_false_neighbor_min_distance", "point_false_neighbor_max_samples")
 }
 _EXPLORER_FIT_DEFAULTS["n_levels"] = int(_EXPLORER_FIT_DEFAULTS["n_levels"])
+# Provisional shared image recipe; the general IMSTE defaults remain unchanged.
+_EXPLORER_IMAGE_FIT_DEFAULTS = {
+    **_EXPLORER_FIT_DEFAULTS,
+    "n_msts": 2,
+    "n_levels": 1,
+    "n_epochs": 2000,
+    "negative_ratio": 5,
+    "learning_rate": .05,
+    "lambda_rep": .5,
+    "group_pca_init": True,
+    "coarse_landmark_layout": False,
+    "point_false_neighbor_repair": False,
+}
+
+
+def _explorer_fit_defaults(modality=None):
+    return _EXPLORER_IMAGE_FIT_DEFAULTS if modality == "image" else _EXPLORER_FIT_DEFAULTS
 
 
 class RunControl:
@@ -657,12 +674,13 @@ def graph_layouts() -> dict[str, Any]:
 
 
 @app.get("/api/estimator-parameters")
-def estimator_parameters() -> list[dict[str, Any]]:
+def estimator_parameters(modality: str | None = None) -> list[dict[str, Any]]:
+    defaults = _explorer_fit_defaults(modality)
     output = []
     for name, parameter in _estimator_signature.parameters.items():
         if name in _excluded_params or name in _LEGACY_MULTILEVEL_OPTIONS or _retired_estimator_option(name):
             continue
-        default = _EXPLORER_FIT_DEFAULTS.get(name, parameter.default)
+        default = defaults.get(name, parameter.default)
         if default is inspect.Parameter.empty:
             continue
         output.append({
@@ -991,7 +1009,11 @@ def start_preprocess(
     if dataset["item_count"] < 2:
         raise HTTPException(400, "At least two items are required to preprocess a dataset.")
     vectorizer = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
-    if dataset["modality"] == "image" or vectorizer.get("method") == "tfidf":
+    if dataset["modality"] == "image":
+        if vectorizer.get("method") is None:
+            vectorizer["method"] = "none"
+        vectorizer.setdefault("pca_dimensions", DEFAULT_PCA_DIMENSIONS if vectorizer["method"] == "embeddinggemma" else 0)
+    elif vectorizer.get("method") == "tfidf":
         vectorizer.setdefault("pca_dimensions", DEFAULT_PCA_DIMENSIONS)
     if dataset["modality"] == "graph":
         vectorizer.setdefault("parallel", True)
@@ -1085,12 +1107,12 @@ def _without_retired_passes(options: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in options.items() if not _retired_estimator_option(name)}
 
 
-def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
+def _fit_estimator_options(supplied: Any, modality: str | None = None) -> dict[str, Any]:
     """Treat blank required numeric controls like the defaults shown in Explorer."""
     if not isinstance(supplied, dict):
         raise HTTPException(400, "IMSTE settings must be an object.")
     supplied = _without_retired_passes(supplied)
-    defaults = {item["name"]: item["default"] for item in estimator_parameters()}
+    defaults = {item["name"]: item["default"] for item in estimator_parameters(modality)}
     defaults.update({name: _estimator_signature.parameters[name].default for name in _LEGACY_MULTILEVEL_OPTIONS})
     n_levels = supplied.get("n_levels")
     if n_levels is not None and (type(n_levels) is not int or n_levels < 0):
@@ -1098,7 +1120,7 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     unknown = set(supplied) - set(defaults)
     if unknown:
         raise HTTPException(400, f"Unknown estimator settings: {sorted(unknown)}")
-    options = {**_EXPLORER_FIT_DEFAULTS, **supplied}
+    options = {**_explorer_fit_defaults(modality), **supplied}
     if "n_levels" not in supplied and _LEGACY_MULTILEVEL_OPTIONS.intersection(supplied):
         options["n_levels"] = None
     for name, value in supplied.items():
@@ -1149,7 +1171,7 @@ def create_run(
     if len(store.items(dataset_id)) < 2:
         raise HTTPException(400, "At least two items are required to fit IMSTE.")
     vectorizer_options = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
-    estimator_options = _fit_estimator_options(settings.get("estimator", {}))
+    estimator_options = _fit_estimator_options(settings.get("estimator", {}), dataset["modality"])
     target_column = settings.get("target_column")
     label_strength = float(estimator_options.get("label_strength") or 0)
     target_strength = float(estimator_options.get("target_strength") or 0)
