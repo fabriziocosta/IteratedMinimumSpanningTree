@@ -36,6 +36,7 @@ from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .store import Store
 from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters
+from .run_quality import class_columns_default, evaluate_run_quality
 from .text_corpus import (MAX_EXPANDED, MAX_MEMBER, MAX_MEMBERS, MAX_UPLOAD, corpus_filename,
                           read_files, read_tgz, read_zip, use_folder_labels)
 from .server_control import RestartGuard, ServerControl
@@ -1355,6 +1356,44 @@ def get_run(run_id: str) -> dict[str, Any]:
     if not run:
         raise HTTPException(404, "Run not found.")
     return run
+
+
+@lru_cache(maxsize=64)
+def _saved_run_quality(run_id, column):
+    run = store.run(run_id)
+    coordinates = _xy(_coordinates(run))
+    source = Path(run["feature_path"]) if run.get("feature_path") else None
+    try:
+        features = _load_matrix(source) if source and source.is_file() else None
+    except (OSError, ValueError):
+        features = None
+    labels = None
+    if column:
+        items = _run_rows(run, store.summaries(run["dataset_id"]))
+        if len(items) == len(coordinates):
+            labels = [item.get("metadata", {}).get(column) for item in items]
+    options = run["settings"].get("estimator") or {}
+    return evaluate_run_quality(features, coordinates, labels, label_column=column,
+                                metric=options.get("metric", "euclidean"))
+
+
+@app.get("/api/runs/{run_id}/quality")
+def run_quality(run_id: str, column: str | None = None) -> dict[str, Any]:
+    run = get_run(run_id)
+    if run["status"] != "succeeded":
+        raise HTTPException(409, "Quality measures are available after the fit finishes.")
+    columns = store.dataset(run["dataset_id"])["metadata_columns"]
+    if column and column not in columns:
+        raise HTTPException(400, "Choose a class column from the dataset metadata.")
+    if not column:
+        options = run["settings"]
+        target = options.get("target_column")
+        is_regression = (float((options.get("estimator") or {}).get("target_strength") or 0) > 0
+                         or (options.get("tuning_results") or {}).get("task") == "regression")
+        column = (target if target in columns and not is_regression else class_columns_default(columns))
+        if column == target and is_regression:
+            column = None
+    return _saved_run_quality(run_id, column)
 
 
 @app.post("/api/runs/{run_id}/pause")

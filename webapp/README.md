@@ -250,6 +250,23 @@ The same panel can show the hidden datasets again. Newly imported datasets
 appear normally.
 
 
+### Run quality measures
+
+After a map is ready, the completion header reports **hierarchy agreement** (higher is better),
+**false-neighbor rate** (lower is better), and **5-NN balanced accuracy** (higher is better).
+Explorer scores up to 3,000 fixed points and shows the sample size and class column.
+Class scores use the selected metadata color column, falling back to a categorical fit target
+or a conventional label column. They do not feed back into the fit. Hover over a score to
+see how it is calculated or why it is unavailable.
+
+Hierarchy agreement compares the first merge in triples of source-defined groups; a
+class can form two well-separated source groups. False neighbors are directed 2D
+neighbor links whose original distance exceeds three times the source neighborhood
+radius (both neighborhoods use up to 10 points, within the scored sample). 5-NN
+measures class-balanced accuracy across five stratified folds on the fixed 2D map,
+not the accuracy of embedding unseen points. Imported layouts without input features
+can report 5-NN but cannot report the two source-space comparisons.
+
 ### Refit a viewport
 
 Zoom or pan the **Global view**, then choose **Refit viewport** to fit IMSTE

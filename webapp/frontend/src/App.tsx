@@ -5,7 +5,7 @@ import { VectorDetail, VectorThumbnail } from './VectorDetail'
 import { ServerCard } from './ServerCard'
 import { MapAppearanceSlider } from './MapAppearanceSlider'
 import { ClassLegend } from './ClassLegend'
-import { StudioProgress } from './StudioProgress'
+import { StudioProgress, RunQualitySummary, type RunQuality } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
 import { ForceGraphDetail } from './ForceGraphDetail'
 import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSettings'
@@ -203,6 +203,20 @@ function App() {
     && (coloringClusters || categoryValues.length <= CLASS_PALETTE.length)
   const columns = dataset?.metadata_columns ?? []
   const neighborhoodLabelColumn = [colorColumn, targetColumn, conventionalLabelColumn(columns)].find((column) => column && columns.includes(column)) ?? ''
+  const qualityColumn = columns.includes(colorColumn) ? colorColumn : ''
+  const qualityUrl = run?.status === 'succeeded'
+    ? `/api/runs/${encodeURIComponent(run.id)}/quality${qualityColumn ? `?column=${encodeURIComponent(qualityColumn)}` : ''}`
+    : ''
+  const [quality, setQuality] = useState<{ url: string; data?: RunQuality } | null>(null)
+  useEffect(() => {
+    if (!qualityUrl) return
+    let live = true
+    api<RunQuality>(qualityUrl)
+      .then((data) => { if (live) setQuality({ url: qualityUrl, data }) })
+      .catch(() => { if (live) setQuality({ url: qualityUrl }) })
+    return () => { live = false }
+  }, [qualityUrl])
+
   const neighborhoodLabelKey = JSON.stringify([dataset?.id, neighborhoodLabelColumn])
   const [fallbackLabels, setFallbackLabels] = useState<{ key: string; categories: string[] } | null>(null)
   const neighborhoodCategories = neighborhoodLabelColumn === colorColumn ? categoryValues
@@ -1148,6 +1162,10 @@ function App() {
         status: ready ? 'succeeded' as const : run.status === 'cancelled' ? 'cancelled' as const : 'failed' as const,
         fraction: run.progress,
         elapsed: Number.isFinite(elapsed) ? formatDuration(elapsed) : undefined,
+        quality: ready && qualityUrl ? <RunQualitySummary
+          loading={quality?.url !== qualityUrl}
+          data={quality?.url === qualityUrl ? quality.data : undefined}
+        /> : undefined,
       }
     }
   })()

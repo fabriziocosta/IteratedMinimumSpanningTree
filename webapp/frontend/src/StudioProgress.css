@@ -98,3 +98,21 @@
 @media (prefers-reduced-motion: reduce) {
   .studio-progress__track > span { transition: none; }
 }
+
+.run-quality {
+  margin-block-start: .40rem;
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+}
+.run-quality dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .2rem .55rem;
+  margin: 0;
+}
+.run-quality dt { line-height: 1.05rem; }
+.run-quality dd { color: var(--ink); font-weight: 650; margin: 0; }
+.run-quality small { display: block; margin-block-start: .12rem; font-size: .69rem; }
+@media (max-width: 540px) {
+  .studio-progress-slot { block-size: 9.55rem; }
+}
