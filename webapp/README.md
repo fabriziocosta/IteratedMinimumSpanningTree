@@ -113,7 +113,8 @@ again. Files selected but not yet imported need to be chosen again.
    related fit parameters without using labels. Other settings and saved maps are
    unchanged. Refit and read the run scores to see the effect on that dataset.
    The slider sets the fitting strategy, not guaranteed values for the scores.
-   Editing one of its parameters manually shows **Custom**. The same panel
+   Editing one of its parameters manually shows **Custom**, with no slider
+   thumb selected and a button to apply the modality’s default preset. The same panel
    shows MSTs and epochs.
    **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
    use the matching Explorer defaults. New image fits use 2,000 epochs, 2 MSTs,

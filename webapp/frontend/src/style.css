@@ -407,3 +407,14 @@ main.app-shell>.panels:not(.resized-panels){grid-template-columns:repeat(2,minma
 .fit-emphasis-heading output { color: var(--ink); font-weight: 600; }
 .fit-emphasis input[type="range"] { width: 100%; accent-color: var(--blue); }
 .fit-emphasis-ends { color: var(--muted); font-size: .72rem; }
+
+/* A custom fit is outside the preset scale: show the track, but no selected thumb. */
+.fit-emphasis[data-custom="true"] input[type="range"] {
+  appearance: none; -webkit-appearance: none;
+  height: 7px; margin-block: 10px; background: #d9e2ed; border-radius: 1rem;
+}
+.fit-emphasis[data-custom="true"] input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; opacity: 0;
+}
+.fit-emphasis[data-custom="true"] input[type="range"]::-moz-range-thumb { opacity: 0; }
+.fit-emphasis-custom { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; }

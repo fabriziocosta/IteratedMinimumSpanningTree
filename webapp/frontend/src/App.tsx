@@ -1361,16 +1361,33 @@ function App() {
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure basic-fit" id="imste-default-parameters" open>
           <summary>Parameters</summary>
-          {fitEmphasis.length > 0 && <div className="fit-emphasis field">
+          {fitEmphasis.length > 0 && <div className="fit-emphasis field" data-custom={!currentEmphasis}>
             <div className="fit-emphasis-heading"><label htmlFor="fit-emphasis">Fit emphasis</label>
               <output htmlFor="fit-emphasis" aria-live="polite">{currentEmphasis?.label ?? 'Custom'}</output></div>
             <input id="fit-emphasis" type="range" min={0} max={100} step={25}
-              value={currentEmphasis?.value ?? (modality === 'image' ? 100 : 0)}
-              aria-valuetext={currentEmphasis?.label ?? 'Custom settings'}
+              value={currentEmphasis?.value ?? 50}
+              aria-valuetext={currentEmphasis?.label ?? 'Custom settings; no preset selected'}
               aria-describedby="fit-emphasis-note" disabled={workflowBusy || restoringPipelineConfiguration}
-              onChange={(event) => applyFitEmphasis(event.currentTarget.valueAsNumber)} />
+              onChange={(event) => applyFitEmphasis(event.currentTarget.valueAsNumber)}
+              onPointerUp={(event) => {
+                if (!currentEmphasis) applyFitEmphasis(event.currentTarget.valueAsNumber)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Home' || event.key === 'End') {
+                  event.preventDefault()
+                  applyFitEmphasis(event.key === 'Home' ? 0 : 100)
+                }
+              }} />
             <div className="fit-emphasis-ends" aria-hidden="true"><span>Hierarchy</span><span>Local neighbors</span></div>
-            <small id="fit-emphasis-note" className="intake-hint">Applies a fit preset. Refit to measure the scores; the effect varies by dataset.</small>
+            {!currentEmphasis
+              ? <div className="fit-emphasis-custom">
+                <small id="fit-emphasis-note" className="intake-hint">No preset selected. Apply one, then refit.</small>
+                <button type="button" className="reset-button" disabled={workflowBusy || restoringPipelineConfiguration}
+                  onClick={() => applyFitEmphasis(modality === 'image' ? 100 : 0)}>
+                  {modality === 'image' ? 'Apply Local neighbors' : 'Apply Hierarchy'}
+                </button>
+              </div>
+              : <small id="fit-emphasis-note" className="intake-hint">Refit to measure the scores; the effect varies by dataset.</small>}
           </div>}
           <div className="parameter-grid">{PRIMARY_IMSTE_PARAMETERS.flatMap((name) => {
             const parameter = parameters.find((entry) => entry.name === name)
