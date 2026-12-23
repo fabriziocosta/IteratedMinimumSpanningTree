@@ -6,4 +6,5 @@ pandas>=2.0
 pillow>=10.0
 networkx>=3.2
 pydot>=2.0
+openTSNE==1.0.4
 git+https://github.com/Xfcosta/NSPPK.git

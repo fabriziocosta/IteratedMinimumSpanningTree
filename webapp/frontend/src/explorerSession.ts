@@ -63,6 +63,7 @@ export function loadExplorerSession(): ExplorerSession {
   const tuningSamples = Math.round(number(stored.tuningSamples, 10, 1, 100))
   const gridRadius = Math.round((number(stored.gridSize, 7, 3, 19) - 1) / 2)
   const estimator = { ...object(stored.estimator) }
+  if (runId && !Object.hasOwn(estimator, 'local_refinement')) estimator.local_refinement = false
   // Existing runs keep their settings. Upgrade older, unmodified fit drafts.
   if (!runId && stored.fitDefaultsVersion === 3 &&
       estimator.n_msts === 2 && estimator.n_epochs === 999 && estimator.negative_ratio === 2) {

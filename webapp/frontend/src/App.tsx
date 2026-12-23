@@ -18,7 +18,7 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph' | 'tabular'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { local_refinement_result?: { applied: boolean; seconds: number }; bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type FitEmphasis = { value: number; label: string; estimator: Record<string, unknown> }
@@ -76,13 +76,14 @@ const PARAMETER_LABELS: Record<string, string> = {
   target_strength: 'regression_target_strength',
 }
 
-function savedFitOptions(values: Record<string, unknown> = {}) {
+function savedFitOptions(values: Record<string, unknown> = {}): Record<string, unknown> {
   // Runs predating the landmark recipe did not record these old implicit defaults.
-  return Object.hasOwn(values, 'coarse_landmark_layout') ? values : {
+  const recorded = { local_refinement: false, ...values }
+  return Object.hasOwn(values, 'coarse_landmark_layout') ? recorded : {
     coarse_landmark_layout: false, coarse_landmark_patch_scale: 0,
     point_false_neighbor_repair: false, coarse_false_neighbor_weight: 0,
     n_epochs: 999, negative_ratio: 5, learning_rate: .05, lambda_rep: .5,
-    ...values,
+    ...recorded,
   }
 }
 
@@ -1002,14 +1003,11 @@ function App() {
   }
   const currentEmphasis = fitEmphasis.find((profile) =>
     Object.entries(profile.estimator).every(([name, value]) => fitValueFor(name) === value))
-  const applyFitEmphasis = (value: number) => {
-    const profile = fitEmphasis.find((entry) => entry.value === value)
-    if (!profile) return
-    const next = { ...estimator, ...profile.estimator }
+  const applyFitSettings = (next: Record<string, unknown>) => {
     setEstimator(next)
     if (!dataset || !featuresReady || !preprocess || !parameters.length ||
         startMode !== 'pipeline' || fitMode !== 'fit' || workflowBusy || restoringPipelineConfiguration) return
-    const cached = findSavedFit(runs, dataset.id, preprocess.id, targetColumn, effectiveFitOptions(next), effectiveFitOptions)
+    const cached = findSavedFit(runs, dataset.id, preprocess.id, targetColumn, effectiveFitOptions(next), (saved) => effectiveFitOptions(savedFitOptions(saved)))
     if (!cached || cached.id === runId) return
     if (refreshTimer.current !== undefined) {
       window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
@@ -1019,6 +1017,10 @@ function App() {
     setPickedCount(cachedView?.visible_count ?? 0)
     setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null); setDetailOpen(false)
     setError('')
+  }
+  const applyFitEmphasis = (value: number) => {
+    const profile = fitEmphasis.find((entry) => entry.value === value)
+    if (profile) applyFitSettings({ ...estimator, ...profile.estimator })
   }
   const renderEstimatorField = (parameter: Parameter) => {
     if (parameter.name === 'coarse_false_neighbor_weight' || parameter.name === 'coarse_false_neighbor_radius_multiplier') {
@@ -1205,10 +1207,14 @@ function App() {
     }
     if (run && terminal) {
       const elapsed = run.updated_at && run.stage !== 'imported' ? (Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000 : NaN
+      const refinement = run.settings.local_refinement_result
+      const refinementNote = refinement?.applied
+        ? `Local refinement: ${refinement.seconds < 10 ? `${refinement.seconds.toFixed(1)}s` : formatDuration(refinement.seconds)}. `
+        : refinement ? 'Local refinement skipped: not enough distinct 2D structure. ' : ''
       return {
-        title: ready ? run.stage === 'imported' ? 'Layout ready' : run.stage === 'single point' ? 'Single point ready' : 'Embedding complete' : run.status === 'cancelled' ? 'Embedding stopped' : 'Embedding failed',
+        title: ready ? run.stage === 'imported' ? 'Layout ready' : run.stage === 'single point' ? 'Single point ready' : `Embedding complete${Number.isFinite(elapsed) ? ` · ${formatDuration(elapsed)}` : ''}` : run.status === 'cancelled' ? 'Embedding stopped' : 'Embedding failed',
         label: run.stage === 'imported' ? 'Layout' : 'Overall fit',
-        description: ready ? startMode === 'pipeline' && !fitMatches ? `Previous embedding. ${inspectHint}` : inspectHint : run.error || run.stage,
+        description: ready ? `${startMode === 'pipeline' && !fitMatches ? 'Previous embedding. ' : ''}${refinementNote}${inspectHint}` : run.error || run.stage,
         status: ready ? 'succeeded' as const : run.status === 'cancelled' ? 'cancelled' as const : 'failed' as const,
         fraction: run.progress,
         elapsed: Number.isFinite(elapsed) ? formatDuration(elapsed) : undefined,
@@ -1424,6 +1430,12 @@ function App() {
               </div>
               : <small id="fit-emphasis-note" className="intake-hint">Reopens a matching saved map. If none exists, click Fit embedding.</small>}
           </div>}
+          {parameters.some((entry) => entry.name === 'local_refinement') && <div className="field">
+            <label className="field boolean-field"><span>Local refinement</span><span className="boolean-control"><input type="checkbox" checked={fitValueFor('local_refinement') === true}
+              disabled={workflowBusy || restoringPipelineConfiguration} aria-describedby="local-refinement-hint"
+              onChange={(event) => applyFitSettings({ ...estimator, local_refinement: event.currentTarget.checked })} /></span></label>
+            <small className="intake-hint" id="local-refinement-hint">Refines neighbours with OpenTSNE after IMSTE. Turn off for plain IMSTE.</small>
+          </div>}
           <div className="parameter-grid">{PRIMARY_IMSTE_PARAMETERS.flatMap((name) => {
             const parameter = parameters.find((entry) => entry.name === name)
             return parameter ? [renderEstimatorField(parameter)] : []
@@ -1436,7 +1448,7 @@ function App() {
               const parameter = parameters.find((entry) => entry.name === name)
               return parameter ? [renderEstimatorField(parameter)] : []
             })}
-            {parameters.filter((entry) => entry.name !== 'coarse_false_neighbor_weight' &&
+            {parameters.filter((entry) => entry.name !== 'local_refinement' && entry.name !== 'coarse_false_neighbor_weight' &&
               entry.name !== 'coarse_false_neighbor_radius_multiplier').map(renderEstimatorField)}
           </div>
           <button className="reset-button" type="button" onClick={() => setEstimator({})}>Reset defaults</button>

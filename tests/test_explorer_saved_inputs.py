@@ -24,6 +24,7 @@ class SavedInputsTests(unittest.TestCase):
     def test_explorer_default_payload_fits_with_group_placement(self):
         payload = {p["name"]: p["default"] for p in main.estimator_parameters()}
         options = main._fit_estimator_options(payload)
+        self.assertTrue(options.pop("local_refinement"))
         model = main.IteratedMinimumSpanningTreeEmbedder(**options)
         self.assertTrue(model.coarse_landmark_layout)
         self.assertTrue(model.point_false_neighbor_repair)

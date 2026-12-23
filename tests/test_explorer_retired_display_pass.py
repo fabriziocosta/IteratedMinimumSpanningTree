@@ -18,7 +18,7 @@ def test_retired_display_settings_are_ignored_without_mutating_history(tmp_path,
     feature_path = store.preprocess_dir(prep["id"]) / "features.npy"
     np.save(feature_path, features)
     store.update_preprocess(prep["id"], status="succeeded", feature_path=str(feature_path))
-    fit = {"n_msts": 1, "n_epochs": 2, "device": "cpu", "random_state": 0, "neighbor_repair": False}
+    fit = {"n_msts": 1, "n_epochs": 2, "device": "cpu", "random_state": 0, "neighbor_repair": False, "local_refinement": False}
     legacy = dict(fit, decrowd_map=True, decrowd_amount=0.25)
     request = dict(vectorizer=vectorizer, estimator=legacy, preprocess_id=prep["id"])
     saved = store.create_run(dataset["id"], request, "Saved display map")
@@ -33,7 +33,9 @@ def test_retired_display_settings_are_ignored_without_mutating_history(tmp_path,
     new = store.run(new["id"])
     assert new["status"] == "succeeded", new["error"]
     assert new["settings"]["estimator"] == main._fit_estimator_options(fit)
-    expected = main.IteratedMinimumSpanningTreeEmbedder(**new["settings"]["estimator"]).fit_transform(features)
+    params = dict(new["settings"]["estimator"])
+    assert params.pop("local_refinement") is False
+    expected = main.IteratedMinimumSpanningTreeEmbedder(**params).fit_transform(features)
     np.testing.assert_array_equal(np.load(new["coordinate_path"]), expected.astype(np.float32))
     assert not Path(new["coordinate_path"]).with_name("coordinates_raw.npy").exists()
     assert path.read_bytes() == old_bytes

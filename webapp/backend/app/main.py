@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +35,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
+from .local_refinement import refine_local_map
 from .store import Store
 from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters
 from .run_quality import class_columns_default, evaluate_run_quality
@@ -74,6 +76,7 @@ _EXPLORER_FIT_DEFAULTS = {
                  "coarse_landmark_patch_scale", "point_false_neighbor_repair",
                  "point_false_neighbor_min_distance", "point_false_neighbor_max_samples")
 }
+_EXPLORER_FIT_DEFAULTS["local_refinement"] = True
 _EXPLORER_FIT_DEFAULTS["n_levels"] = int(_EXPLORER_FIT_DEFAULTS["n_levels"])
 # Provisional shared image recipe; the general IMSTE defaults remain unchanged.
 _EXPLORER_IMAGE_FIT_DEFAULTS = {
@@ -505,9 +508,11 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             return
 
         estimator_options = _without_retired_passes(settings.get("estimator", {}))
+        local_refinement = estimator_options.pop("local_refinement", False)
+        fit_end = 0.82 if local_refinement else 0.99
 
         def report_optimization(done: int, total: int) -> None:
-            progress = 0.1 + (0.99 - 0.1) * done / max(total, 1)
+            progress = 0.1 + (fit_end - 0.1) * done / max(total, 1)
             _operation_checkpoint(run_id, control, "optimizing", progress)
             store.update_run(run_id, status="running", stage="optimizing", progress=progress)
 
@@ -534,7 +539,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             def report_trial(trial: dict[str, Any]) -> None:
                 completed = int(trial["trial"])
                 total = int(tuning["n_samples"])
-                progress = 0.1 + 0.8 * completed / max(total, 1)
+                progress = 0.1 + (min(0.9, fit_end) - 0.1) * completed / max(total, 1)
                 stage = f"tuning trial {completed}/{total}"
                 _operation_checkpoint(run_id, control, stage, progress)
                 current_settings = dict(settings)
@@ -559,7 +564,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 trial_callback=report_trial,
                 verbose=False,
             )
-            _operation_checkpoint(run_id, control, "finalizing best embedding", 0.95)
+            _operation_checkpoint(run_id, control, "finalizing best embedding", min(0.95, fit_end))
             result_fields = {
                 "task": tuning["task"],
                 "scoring": search.scoring,
@@ -577,7 +582,8 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 })
             else:
                 result_fields["best_accuracy"] = float(search.best_accuracy)
-            settings["estimator"] = {**estimator_options, **result_fields["best_params"]}
+            settings["estimator"] = {**estimator_options, **result_fields["best_params"],
+                                     "local_refinement": local_refinement}
             settings["tuning_results"] = result_fields
             settings.pop("tuning_progress", None)
             store.update_run_settings(run_id, settings)
@@ -590,6 +596,22 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 "mst_progress_callback": report_mst,
             })
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
+        if local_refinement:
+            started = time.perf_counter()
+
+            def report_local(detail: str, fraction: float) -> None:
+                stage = f"local refinement: {detail}"
+                progress = fit_end + (0.99 - fit_end) * fraction
+                _operation_checkpoint(run_id, control, stage, progress)
+                store.update_run(run_id, status="running", stage=stage, progress=progress)
+
+            report_local("starting", 0.0)
+            refined = refine_local_map(features, coordinates, seed=estimator.random_state, report=report_local)
+            settings["local_refinement_result"] = {
+                "applied": refined is not None, "seconds": time.perf_counter() - started,
+            }
+            if refined is not None:
+                coordinates = refined
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
         np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
@@ -723,6 +745,7 @@ def estimator_parameters(modality: str | None = None) -> list[dict[str, Any]]:
                 type(default).__name__
             ),
         })
+    output.append({"name": "local_refinement", "default": defaults["local_refinement"], "kind": "bool"})
     return output
 
 
@@ -1156,6 +1179,8 @@ def _fit_estimator_options(supplied: Any, modality: str | None = None) -> dict[s
     if "n_levels" not in supplied and _LEGACY_MULTILEVEL_OPTIONS.intersection(supplied):
         options["n_levels"] = None
     for name, value in supplied.items():
+        if name == "local_refinement":
+            continue
         annotation = _estimator_signature.parameters[name].annotation
         if value is None and annotation in (int, float, "int", "float"):
             options[name] = defaults[name]
@@ -1170,7 +1195,7 @@ def _fit_estimator_options(supplied: Any, modality: str | None = None) -> dict[s
         value = options[name]
         if type(value) not in (int, float) or not np.isfinite(value) or value < 0:
             raise HTTPException(400, f"{name} must be a finite non-negative number.")
-    for name in ("coarse_landmark_layout", "point_false_neighbor_repair"):
+    for name in ("coarse_landmark_layout", "point_false_neighbor_repair", "local_refinement"):
         if type(options[name]) is not bool:
             raise HTTPException(400, f"{name} must be true or false.")
     for name in ("coarse_landmark_power", "coarse_landmark_fade", "coarse_landmark_patch_scale",

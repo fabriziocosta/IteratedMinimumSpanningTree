@@ -119,6 +119,14 @@ again. Files selected but not yet imported need to be chosen again.
    newest saved full map when the prepared inputs, metadata target and all fit
    parameters match. On a cache miss the previous map remains visible; no new
    fit is started until you click **Fit embedding**.
+   **Parameters → Local refinement** is on by default for new fits. After IMSTE,
+   OpenTSNE runs a label-free pass weighted toward input neighbours (80%) and
+   IMSTE spanning-tree links (20%). It adds computation and can change hierarchy;
+   it does not guarantee higher scores. Turn it off for plain IMSTE. The toggle
+   is independent of Fit emphasis. Refined and plain maps are cached separately;
+   old maps are not changed, and viewport refits inherit the source setting.
+   Degenerate maps and maps with fewer than four points skip refinement.
+   The completion title shows total runtime, with refinement time reported below.
    **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
    use the matching Explorer defaults. New image fits use 2,000 epochs, 2 MSTs,
    one hierarchy level, and one-time PCA group placement.
@@ -326,7 +334,8 @@ Explorer overrides these settings for new **image** runs: raw 28×28 grayscale
 pixels without PCA, 2 MSTs, 2,000 epochs, one hierarchy level, PCA group placement,
 learning rate 0.05, 5 negatives per positive and repulsion weight 0.5. The landmark
 layout and point repair are disabled for this provisional image recipe. All other
-modalities and the standalone Python estimator retain their existing defaults.
+modalities retain their existing base fit defaults. The optional OpenTSNE pass
+is an Explorer feature and does not change the standalone Python estimator.
 The three-MNIST benchmark does not yet show this recipe beating UMAP on every metric.
 
 Existing maps keep their coordinates. Reusing an old map's fit settings

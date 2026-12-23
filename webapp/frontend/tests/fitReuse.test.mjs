@@ -34,3 +34,14 @@ test('never substitutes another dataset, prepared input, target, tuned fit, or v
   ]
   assert.equal(find(excluded), undefined)
 })
+
+test('plain and locally refined fits are distinct cache entries', () => {
+  const plain = fit('pre-refinement saved map')
+  const hybrid = fit('hybrid', { settings: { estimator: { ...options, local_refinement: true } } })
+  const match = (local) => findSavedFit([hybrid, plain], 'mnist', 'raw-pixels', '',
+    { ...options, local_refinement: local }, x => ({ local_refinement: false, ...x }))
+  assert.equal(match(false), plain)
+  assert.equal(match(true), hybrid)
+  assert.equal(findSavedFit([plain], 'mnist', 'raw-pixels', '',
+    { ...options, local_refinement: true }, x => ({ local_refinement: false, ...x })), undefined)
+})
