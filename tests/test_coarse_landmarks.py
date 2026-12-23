@@ -45,7 +45,7 @@ def test_fade_shifts_whole_groups_only_and_stops_early():
 def test_mst_hierarchy_is_unchanged_and_only_experimental_layout_skips_pca_placement():
     X=np.random.default_rng(5).normal(size=(144,5))
     basic=IMSTE(n_msts=1,n_levels=1,n_epochs=30,multilevel_reduction_ratio=8,
-                device="cpu",random_state=2)
+                device="cpu",random_state=2,coarse_landmark_layout=False,point_false_neighbor_repair=False)
     with patch("imste._estimator._place_expanded_groups",wraps=_place_expanded_groups) as original:
         basic.fit(X)
         assert original.call_count==1

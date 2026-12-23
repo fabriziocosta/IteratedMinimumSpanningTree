@@ -5,9 +5,9 @@ from imste import IteratedMinimumSpanningTreeEmbedder as IMSTE
 from imste._estimator import _place_expanded_groups
 
 
-def test_default_places_groups_once_before_unrestricted_final_fit():
+def test_legacy_places_groups_once_before_unrestricted_final_fit():
     x = np.random.default_rng(4).normal(size=(256, 5))
-    model = IMSTE()
+    model = IMSTE(coarse_landmark_layout=False, n_epochs=3000, negative_ratio=5)
     assert (model.n_levels, model.n_msts, model.n_epochs, model.negative_ratio,
             model.multilevel_reduction_ratio, model.device, model.neighbor_repair) == (
                 1, 5, 3000, 5, 32, "cpu", False)

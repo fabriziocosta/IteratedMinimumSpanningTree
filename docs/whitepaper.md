@@ -257,6 +257,8 @@ frequency; `graph_weights_` remains available as the corresponding $1/r$
 diagnostic. `optimization_edge_weights_` reports the normalized effective
 weights used by optimization.
 
+The following parameter table describes an earlier optimizer configuration, not the current release defaults. See [Layout controls](layout-controls.md) for current defaults.
+
 | Parameter | Default | Role |
 | --- | ---: | --- |
 | `n_msts` | 5 | Number of spanning-tree iterations; bottleneck edges can be reused with increased rank |

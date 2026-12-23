@@ -1,9 +1,11 @@
 # Layout controls
 
-A default fit builds five spanning trees and optimizes for 3,000 epochs with
-five negatives per positive and zero label strength. The one coarse level is
-expanded, then its groups are placed once at aligned PCA centres before the final
-fit. Existing Explorer maps retain their coordinates.
+The default layout fits five MSTs and coarsens once. It places the MST groups
+with landmark distances, opens a local 2D chart inside each eligible group,
+and optimizes for 30 epochs with two negatives per positive, learning rate
+0.005 and repulsion weight 0.15. Fading is off. A bounded final pass repairs
+false neighbours on eligible 2D landmark feature fits. Saved maps retain their
+coordinates and settings.
 
 ## Sampling the later-tree edges
 

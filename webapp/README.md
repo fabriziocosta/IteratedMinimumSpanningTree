@@ -286,20 +286,18 @@ Parameters. Saved maps keep their original coordinates and settings.
 
 ### Coarse layout and cluster colours
 
-New Explorer fits default to **one hierarchy level, one-time PCA group placement,
-5 MSTs, 3,000 epochs, and 5 negatives per positive**. They run on CPU with
-neighbour repair off. The PCA placement initializes the final fit; it does not
-constrain it.
-Under **Advanced Parameters**, clear **Hierarchy levels** for Auto, enter 0 to
-skip coarsening, or enter a positive number to request that many coarse levels.
-Explorer reports the actual sizes when the fit finishes.
+New fits use **one hierarchy level, MST landmark placement and local charts**,
+5 MSTs, 30 epochs, two negatives per positive, learning rate 0.005 and
+repulsion weight 0.15. Fading is off; eligible 2D feature fits use bounded
+point false-neighbour repair. Open **Advanced Parameters** to adjust the landmark,
+local chart and repair settings. Clear **Hierarchy levels** for Auto or set it
+to 0 to skip coarsening. The older centroid repair is a different option and
+remains off.
 
-The standard multilevel layout applies the multiscale grouping loss on coarsened graphs
-before expanding them. New fits also enable the coarse false-neighbour penalty.
-Under Advanced Parameters, use **Coarse false-neighbour weight** (default 0.10;
-0 disables it) and **False-neighbour radius multiplier** (default 3). The loss
-acts only on coarse groups with source features and does not change saved maps.
-See [Layout controls](../docs/layout-controls.md).
+Existing maps keep their coordinates. Reusing an old map's fit settings
+preserves the settings it was fit with; select **Reset defaults** to apply
+the new recipe. The 1,000 km cutoff in the Nations notebook is a globe-specific
+great-circle threshold, not a general Explorer default.
 
 In the map's **Display** controls, choose **Color: cluster** on saved maps
 that already have cluster assignments.

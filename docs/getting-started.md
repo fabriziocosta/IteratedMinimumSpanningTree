@@ -109,24 +109,19 @@ details.
 
 ## Layout settings
 
-The default fit uses five trees, 3,000 epochs, five negatives per positive, and
-zero label strength. It coarsens the graph once, then places the expanded groups
-at aligned PCA centres before the unconstrained final optimizer starts.
-Set `neighbor_repair=True` to opt into a separate centroid repair pass.
-See [Layout controls](layout-controls.md) for details and tree sampling options.
+The default uses one MST landmark level and local 2D charts, with five trees,
+30 epochs, two negatives per positive and zero label strength. Group
+translation during the final fit is off. Point false-neighbour repair is
+enabled for eligible new feature fits; the separate centroid neighbour repair
+remains off. See [Layout controls](layout-controls.md).
 
 ### Use the same defaults in Explorer
 
-Open **Advanced Parameters** and select **Reset defaults** to restore the
-current settings after loading an older run. Check that **One-time PCA group
-placement** is enabled and **Hierarchy levels** is set to 1. Explorer uses the CPU
-and leaves centroid neighbour repair off by default.
-
-To compare layouts with and without the initial placement, keep the same
-input and random seed, then turn off **One-time PCA group placement** for
-the second fit. This corresponds to `group_pca_init=False` in Python.
-It keeps the coarse graph and skips only the placement step. Setting
-`n_levels=0` skips coarsening as well.
+Open **Advanced Parameters** and select **Reset defaults** after reusing an
+older fit. The new options include **MST landmark layout**, **Local chart
+scale** and **Repair false neighbours after fitting**. Set hierarchy levels to
+0 to skip coarse initialization, or turn off MST landmark layout to return to
+the one-time PCA group placement. Saved coordinates are not refitted.
 
 ## Training rows and new rows
 

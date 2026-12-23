@@ -89,3 +89,19 @@ coarse_false_neighbor_radius_multiplier. Both are under Advanced Parameters
 in Explorer. The penalty is skipped when coarsening is disabled, explicit
 starting coordinates are supplied, or source features for Euclidean/cosine
 coarse geometry are unavailable.
+
+## Final point repair
+
+The default landmark recipe adds a separate point-level repair after the
+normal edge optimizer on eligible 2D Euclidean and cosine fits. At most
+80 passes move false contacts past the local safe neighbour radius. Each
+pass tethers motion to its input layout. The best result is audited again
+with false_neighbor_rate before returning. The map is not accepted with
+more false links than it started with, although hierarchy and other scores
+can change. This is distinct from the coarse loss and from the optional
+centroid neighbour repair.
+
+Set point_false_neighbor_repair=False to skip the pass, or change its
+10,000-row limit with point_false_neighbor_max_samples. The general absolute
+floor is zero; the Nations example instead uses an explicit 1,000 km floor
+with great-circle distances.

@@ -28,6 +28,7 @@ from .metrics import (
     hierarchy_profile,
     hierarchy_preservation,
 )
+from ._point_false_neighbors import FalseNeighborRepairResult, repair_false_neighbors
 from .losses import (
     log_attraction_loss,
     logistic_repulsion_loss,
@@ -48,6 +49,8 @@ __all__ = [
     "class_rival_ranks",
     "embedding_knn_balanced_accuracy",
     "FalseNeighborResult",
+    "FalseNeighborRepairResult",
+    "repair_false_neighbors",
     "false_neighbor_rate",
     "HierarchyProfile",
     "HierarchyPreservationResult",

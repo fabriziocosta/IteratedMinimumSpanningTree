@@ -13,32 +13,35 @@ from webapp.backend.app import main
 class SavedInputsTests(unittest.TestCase):
     def test_explorer_displays_and_applies_its_fit_defaults(self):
         defaults = {p["name"]: p["default"] for p in main.estimator_parameters()}
-        expected = {"n_msts": 5, "n_epochs": 3000, "n_levels": 1, "label_strength": 0.0, "group_pca_init": True}
+        expected = {"n_msts": 5, "n_epochs": 30, "n_levels": 1, "label_strength": 0.0, "group_pca_init": True}
         options = main._fit_estimator_options({})
         for key, value in expected.items():
             self.assertEqual(defaults[key], value)
             self.assertEqual(options[key], value)
-        self.assertEqual(options["negative_ratio"], 5)
-        self.assertEqual(main._estimator_signature.parameters["negative_ratio"].default, 5)
+        self.assertEqual(options["negative_ratio"], 2)
+        self.assertEqual(main._estimator_signature.parameters["negative_ratio"].default, 2)
 
     def test_explorer_default_payload_fits_with_group_placement(self):
         payload = {p["name"]: p["default"] for p in main.estimator_parameters()}
         options = main._fit_estimator_options(payload)
         model = main.IteratedMinimumSpanningTreeEmbedder(**options)
-        self.assertIs(model.group_pca_init, True)
+        self.assertTrue(model.coarse_landmark_layout)
+        self.assertTrue(model.point_false_neighbor_repair)
         data = np.random.default_rng(4).normal(size=(256, 5))
         layout = model.fit_transform(data)
         self.assertEqual(len(model.multilevel_level_sizes_), 1)
         self.assertEqual(layout.shape, (256, 2))
         self.assertTrue(np.isfinite(layout).all())
         self.assertGreater(np.ptp(layout), 0)
+        self.assertGreater(model.landmark_local_charts_, 0)
+        self.assertIsNotNone(model.point_false_neighbor_repair_)
 
     def test_blank_numeric_fit_controls_use_displayed_defaults(self):
         options = main._fit_estimator_options({
             "n_epochs": None, "negative_ratio": 1,
             "gravity_strength": 0, "mean_shift_iterations": 0, "random_state": None,
         })
-        self.assertEqual(options["n_epochs"], 3000)
+        self.assertEqual(options["n_epochs"], 30)
         self.assertEqual(options["negative_ratio"], 1)
         self.assertNotIn("gravity_strength", options)
         self.assertNotIn("mean_shift_iterations", options)

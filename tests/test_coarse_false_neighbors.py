@@ -41,7 +41,7 @@ def test_fold_mining_gradient_and_unfolded_control():
 def test_loss_only_uses_coarse_nodes_and_can_be_disabled():
     x = np.random.default_rng(2).normal(size=(256, 4))
     options = dict(n_levels=3, n_msts=1, n_epochs=1, multilevel_reduction_ratio=4,
-                   device="cpu", random_state=2)
+                   device="cpu", random_state=2, coarse_landmark_layout=False)
     estimator = IMSTE(**options)
     assert estimator.coarse_false_neighbor_weight == .10
     seen = []
@@ -64,7 +64,7 @@ def test_one_pass_applies_after_pca_centroid_placement():
     x = np.random.default_rng(2).normal(size=(128, 4))
     with patch("imste._coarse_false_neighbors.refine_aligned_centres", wraps=refine_aligned_centres) as refine:
         model = IMSTE(n_levels=1, n_msts=1, n_epochs=1, multilevel_reduction_ratio=8,
-                      coarse_false_neighbor_weight=.1, device="cpu", random_state=2)
+                      coarse_false_neighbor_weight=.1, coarse_landmark_layout=False, device="cpu", random_state=2)
         model.fit(x)
     refine.assert_called_once()
     assert max(model.hierarchy_grouping_levels_[0]["nodes"], 0) == 16

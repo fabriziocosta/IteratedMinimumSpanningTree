@@ -242,3 +242,28 @@ This function is an evaluation tool, independent of the coarse training loss.
 .. autofunction:: false_neighbor_rate
 .. autoclass:: FalseNeighborResult
    :members:
+
+To apply the bounded point-level repair explicitly, including custom source
+units such as haversine radians:
+
+.. code-block:: python
+
+   from imste import repair_false_neighbors
+
+   repaired = repair_false_neighbors(
+       lat_lon_radians, embedding, metric="haversine",
+       min_source_distance=1000 / 6371.0088,
+   )
+   print(repaired.before, repaired.after)
+   Y = repaired.embedding
+
+The default estimator repair operates in its existing Euclidean or cosine
+feature metric, without a domain-specific absolute distance floor. It applies
+only to eligible 2D landmark fits with at most 10,000 rows. Use
+point_false_neighbor_repair=False to disable it. The explicit API returns the
+lowest audited false-link count from its bounded passes; neither API guarantees
+zero false links or preserves every other score.
+
+.. autofunction:: repair_false_neighbors
+.. autoclass:: FalseNeighborRepairResult
+   :members:

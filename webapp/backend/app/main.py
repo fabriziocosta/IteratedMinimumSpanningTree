@@ -68,7 +68,10 @@ _EXPLORER_FIT_DEFAULTS = {
     for name in ("n_msts", "n_epochs", "n_levels", "negative_ratio", "device", "group_pca_init",
                  "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
                  "neighbor_repair_min_mutual", "coarse_false_neighbor_weight",
-                 "coarse_false_neighbor_radius_multiplier")
+                 "coarse_false_neighbor_radius_multiplier", "learning_rate", "lambda_rep",
+                 "coarse_landmark_layout", "coarse_landmark_power", "coarse_landmark_fade",
+                 "coarse_landmark_patch_scale", "point_false_neighbor_repair",
+                 "point_false_neighbor_min_distance", "point_false_neighbor_max_samples")
 }
 _EXPLORER_FIT_DEFAULTS["n_levels"] = int(_EXPLORER_FIT_DEFAULTS["n_levels"])
 
@@ -1112,6 +1115,19 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
         value = options[name]
         if type(value) not in (int, float) or not np.isfinite(value) or value < 0:
             raise HTTPException(400, f"{name} must be a finite non-negative number.")
+    for name in ("coarse_landmark_layout", "point_false_neighbor_repair"):
+        if type(options[name]) is not bool:
+            raise HTTPException(400, f"{name} must be true or false.")
+    for name in ("coarse_landmark_power", "coarse_landmark_fade", "coarse_landmark_patch_scale",
+                 "point_false_neighbor_min_distance"):
+        value = options[name]
+        if type(value) not in (int, float) or not np.isfinite(value) or value < 0:
+            raise HTTPException(400, f"{name} must be a finite non-negative number.")
+    if options["coarse_landmark_power"] == 0 or options["coarse_landmark_fade"] > 1:
+        raise HTTPException(400, "Landmark power must be positive and landmark fade must be between 0 and 1.")
+    max_repair = options["point_false_neighbor_max_samples"]
+    if type(max_repair) is not int or max_repair < 0:
+        raise HTTPException(400, "Point repair sample limit must be a nonnegative whole number.")
     epochs = options["n_epochs"]
     if type(epochs) is not int or epochs < 0:
         raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")

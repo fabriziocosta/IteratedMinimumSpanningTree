@@ -51,6 +51,16 @@ const PRIMARY_IMSTE_PARAMETERS = [
 
 const PARAMETER_LABELS: Record<string, string> = {
   group_pca_init: 'One-time PCA group placement',
+  coarse_landmark_layout: 'MST landmark layout',
+  coarse_landmark_power: 'Landmark distance power',
+  coarse_landmark_fade: 'Landmark fade fraction',
+  coarse_landmark_patch_scale: 'Local chart scale',
+  point_false_neighbor_repair: 'Repair false neighbours after fitting',
+  point_false_neighbor_min_distance: 'Point repair distance floor',
+  point_false_neighbor_max_samples: 'Point repair row limit',
+  negative_ratio: 'Negatives per positive',
+  learning_rate: 'Learning rate',
+  lambda_rep: 'Repulsion weight',
   coarse_antifold_weight: 'Legacy anti-fold weight',
   neighbor_repair: 'Centroid neighbour repair',
   neighbor_repair_neighbors: 'Repair neighbours (k)',
@@ -62,6 +72,16 @@ const PARAMETER_LABELS: Record<string, string> = {
   sampled_msts_per_epoch: 'Trees per epoch (tree mode only)',
   label_strength: 'classification_target_strength',
   target_strength: 'regression_target_strength',
+}
+
+function savedFitOptions(values: Record<string, unknown> = {}) {
+  // Runs predating the landmark recipe did not record these old implicit defaults.
+  return Object.hasOwn(values, 'coarse_landmark_layout') ? values : {
+    coarse_landmark_layout: false, coarse_landmark_patch_scale: 0,
+    point_false_neighbor_repair: false, coarse_false_neighbor_weight: 0,
+    n_epochs: 999, negative_ratio: 5, learning_rate: .05, lambda_rep: .5,
+    ...values,
+  }
 }
 
 function displayedFitValue(values: Record<string, unknown>, parameter: Parameter) {
@@ -377,8 +397,8 @@ function App() {
     const sequence = ++configurationRestoreSequence.current
     setRestoringPipelineConfiguration(true)
     setVectorizer(entry.settings.vectorizer || {})
-    const settings = withoutRetiredFitOptions(entry.settings.estimator || {})
-    setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, n_epochs: 999, coarse_false_neighbor_weight: 0, ...settings })
+    const settings = savedFitOptions(withoutRetiredFitOptions(entry.settings.estimator || {}))
+    setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, ...settings })
     setTargetColumn(entry.settings.target_column || '')
     if (!entry.settings.preprocess_id) { setPreprocess(null); setRestoringPipelineConfiguration(false); return }
     try {
@@ -972,6 +992,11 @@ function App() {
       </label>
     )
     if (parameter.name.startsWith('neighbor_repair_') && estimator.neighbor_repair === false) return null
+    if (parameter.name === 'group_pca_init' && estimator.coarse_landmark_layout !== false) return null
+    if ((parameter.name.startsWith('coarse_landmark_') && parameter.name !== 'coarse_landmark_layout')
+        && estimator.coarse_landmark_layout === false) return null
+    if (parameter.name.startsWith('point_false_neighbor_') && parameter.name !== 'point_false_neighbor_repair'
+        && estimator.point_false_neighbor_repair === false) return null
     return (
       <Field key={parameter.name} label={PARAMETER_LABELS[parameter.name] || parameter.name}
         value={displayedFitValue(estimator, parameter)} kind={parameter.kind}
@@ -1018,7 +1043,7 @@ function App() {
   const fitWasTuned = !!run?.settings.tuning
   const fitUsesCurrentSettings = !!run && parameters.every((parameter) =>
     (fitWasTuned && Object.hasOwn(run.settings.tuning_results?.best_params || {}, parameter.name))
-      || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue({ coarse_false_neighbor_weight: 0, ...run.settings.estimator }, parameter)))
+      || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(savedFitOptions(run.settings.estimator), parameter)))
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : modality === 'tabular' ? 'rows' : 'documents'

@@ -128,19 +128,27 @@ class IteratedMinimumSpanningTreeEmbedder(
         overrides the automatic stop and multilevel_init, but coarsening
         can stop early if no further nontrivial contraction is possible. Explicit initial
         coordinates still take precedence.
-    coarse_landmark_layout : bool, default=False
+    coarse_landmark_layout : bool, default=True
         Use the native MST groups as anchors in a multi-range distance fit at
         each coarse level, instead of one-time PCA group placement.
-    coarse_landmark_power : float, default=0.65
+    coarse_landmark_power : float, default=1
         Power on scaled source distances in the landmark layout. Values below
         one allocate more room to nearby groups.
-    coarse_landmark_fade : float, default=0.2
+    coarse_landmark_fade : float, default=0
         Early fraction of the final fit during which whole groups are briefly
         shifted towards the coarse landmark arrangement. Zero disables shifts.
-    coarse_landmark_patch_scale : float, default=0
+    coarse_landmark_patch_scale : float, default=1.1
         Experimental local chart initialization inside MST groups when landmark
         placement is enabled. Zero preserves the usual expansion offsets.
         Positive values scale each group's local chart relative to coarse spacing.
+    point_false_neighbor_repair : bool, default=True
+        On eligible 2D feature fits with a landmark layout, repair distant map
+        neighbours after optimization. It keeps the best audited result, not
+        a guarantee of zero false links.
+    point_false_neighbor_min_distance : float, default=0
+        Additional absolute cutoff in the source metric's units.
+    point_false_neighbor_max_samples : int, default=10000
+        Skip exact point repair above this size; set to zero to disable it.
     group_pca_init : bool, default=True
         For a one-level 2D fit, translate expanded graph groups once to their
         aligned PCA centres before the final optimizer. Requires PCA and at least
@@ -171,15 +179,15 @@ class IteratedMinimumSpanningTreeEmbedder(
     sampled_msts_per_epoch : int, default=5
         In "trees" mode, maximum rank groups used per epoch. Includes the first rank,
         which is always active; later ranks are drawn with inverse-rank preference.
-    n_epochs : int, default=3000
+    n_epochs : int, default=30
         Number of optimization epochs.
     batch_size : int, default=131072
         Maximum active edges per GPU update batch. Ignored by the CPU optimizer.
-    learning_rate : float, default=0.05
+    learning_rate : float, default=0.005
         Base SGD step size; updates are sample-scaled and decay linearly by epoch.
-    negative_ratio : int, default=5
+    negative_ratio : int, default=2
         Number of sampled non-neighbors per endpoint of each positive edge.
-    lambda_rep : float, default=0.5
+    lambda_rep : float, default=0.15
         Repulsion share in the objective, from zero to one.
     label_strength : float, default=0.0
         Optional supervised edge reweighting strength. Same-class edges are
@@ -257,11 +265,11 @@ class IteratedMinimumSpanningTreeEmbedder(
         self,
         n_msts: int = 5,
         n_components: int = 2,
-        n_epochs: int = 3000,
+        n_epochs: int = 30,
         batch_size: int = 131072,
-        learning_rate: float = 0.05,
-        negative_ratio: int = 5,
-        lambda_rep: float = 0.5,
+        learning_rate: float = 0.005,
+        negative_ratio: int = 2,
+        lambda_rep: float = 0.15,
         random_state: int | None = 42,
         epsilon: float = 1e-4,
         device: str = "cpu",
@@ -302,10 +310,13 @@ class IteratedMinimumSpanningTreeEmbedder(
         coarse_false_neighbor_weight: float = 0.10,
         coarse_false_neighbor_radius_multiplier: float = 3.0,
         group_pca_init: bool = True,
-        coarse_landmark_layout: bool = False,
-        coarse_landmark_power: float = 0.65,
-        coarse_landmark_fade: float = 0.2,
-        coarse_landmark_patch_scale: float = 0.0,
+        coarse_landmark_layout: bool = True,
+        coarse_landmark_power: float = 1.0,
+        coarse_landmark_fade: float = 0.0,
+        coarse_landmark_patch_scale: float = 1.1,
+        point_false_neighbor_repair: bool = True,
+        point_false_neighbor_min_distance: float = 0.0,
+        point_false_neighbor_max_samples: int = 10000,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
@@ -354,6 +365,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.coarse_landmark_power = coarse_landmark_power
         self.coarse_landmark_fade = coarse_landmark_fade
         self.coarse_landmark_patch_scale = coarse_landmark_patch_scale
+        self.point_false_neighbor_repair = point_false_neighbor_repair
+        self.point_false_neighbor_min_distance = point_false_neighbor_min_distance
+        self.point_false_neighbor_max_samples = point_false_neighbor_max_samples
         self.multilevel_reduction_ratio = multilevel_reduction_ratio
         self.multilevel_base_size = multilevel_base_size
         self.multilevel_epochs = multilevel_epochs
@@ -465,6 +479,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         if not isinstance(self.pca_init, (bool, np.bool_)):
             raise ValueError("pca_init must be a boolean.")
+        if not isinstance(self.point_false_neighbor_repair, (bool, np.bool_)):
+            raise ValueError("point_false_neighbor_repair must be a boolean.")
         if not isinstance(self.coarse_landmark_layout, (bool, np.bool_)):
             raise ValueError("coarse_landmark_layout must be a boolean.")
         landmark_power = _finite_nonnegative(
@@ -539,6 +555,13 @@ class IteratedMinimumSpanningTreeEmbedder(
             "logistic_temperature": logistic_temperature,
             "pca_init": bool(self.pca_init),
             "group_pca_init": bool(self.group_pca_init),
+            "point_false_neighbor_repair": bool(self.point_false_neighbor_repair),
+            "point_false_neighbor_min_distance": _finite_nonnegative(
+                "point_false_neighbor_min_distance", self.point_false_neighbor_min_distance,
+            ),
+            "point_false_neighbor_max_samples": _positive_integer(
+                "point_false_neighbor_max_samples", self.point_false_neighbor_max_samples, allow_zero=True,
+            ),
             "coarse_landmark_layout": bool(self.coarse_landmark_layout),
             "coarse_landmark_power": landmark_power,
             "coarse_landmark_fade": landmark_fade,
@@ -646,6 +669,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self._landmark_target = None
         self.landmark_translation_updates_ = 0
         self.landmark_local_charts_ = 0
+        self.point_false_neighbor_repair_ = None
         self.multilevel_level_sizes_ = []
         rng = np.random.RandomState(self.random_state)
         seed = int(rng.randint(0, np.iinfo(np.int32).max))
@@ -759,6 +783,7 @@ class IteratedMinimumSpanningTreeEmbedder(
             )
         final_optimization_started = time.perf_counter()
         landmark_callback = None
+        used_landmarks = self._landmark_target is not None
         if self._landmark_target is not None and options["coarse_landmark_fade"]:
             from ._coarse_landmarks import FadingGroupTranslations
 
@@ -786,6 +811,27 @@ class IteratedMinimumSpanningTreeEmbedder(
                 max(options["n_epochs"], 1),
                 "Final embedding optimization",
             )
+
+        if (used_landmarks and X_checked is not None and n_components == 2
+                and options["n_epochs"] > 0 and options["point_false_neighbor_repair"]
+                and 3 <= n_samples <= options["point_false_neighbor_max_samples"]
+                and options["metric"] in {"euclidean", "cosine"}):
+            from ._point_false_neighbors import repair_false_neighbors
+
+            if self._active_mst_progress_callback is not None:
+                self._active_mst_progress_callback(0, 1, "Repairing false neighbours")
+            repaired = repair_false_neighbors(
+                X_checked, coordinates, n_neighbors=min(10, n_samples-1),
+                metric=options["metric"],
+                radius_multiplier=options["coarse_false_neighbor_radius_multiplier"],
+                min_source_distance=options["point_false_neighbor_min_distance"],
+            )
+            coordinates = repaired.embedding.copy()
+            self.point_false_neighbor_repair_ = {
+                "before": repaired.before, "after": repaired.after, "passes": repaired.passes,
+            }
+            if self._active_mst_progress_callback is not None:
+                self._active_mst_progress_callback(1, 1, "Repaired false neighbours")
 
         self.embedding_optimization_time_ = time.perf_counter() - embedding_started
         self.optimizer_negative_sampling_time_ = optimizer_profile["negative_sampling"]

@@ -58,15 +58,13 @@ default. The later batches favour early ranks. Use `mst_later_edge_budget`
 to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
 
-New Python and Explorer fits use five trees, 3,000 epochs, five negatives per positive,
-and zero label strength. The default makes one graph-coarsening pass (32× target),
-places the expanded groups at aligned PCA centres once, and then runs the normal
-unconstrained final fit on CPU. Neighbour repair is off by default. See
-[Multilevel initialization](docs/multilevel-initialization.md) for overrides.
-The multilevel initializer encourages feature-space distance order and
-nested grouping on coarsened MST graphs before expanding them. The usual optimizer handles the
-full-resolution fit. A small coarse false-neighbour penalty is on by default;
-set coarse_false_neighbor_weight=0 to disable it.
+New Python and Explorer fits use **one MST landmark level**, local 2D charts,
+five trees, 30 epochs, two negatives per positive, learning rate 0.005 and
+repulsion weight 0.15. Whole-group fading is off. Eligible 2D feature fits use
+bounded point-level false-neighbour repair after the final fit. Existing Explorer
+maps are not changed. These settings were selected on the Nations globe, not
+claimed to outperform the prior defaults on every dataset.
+See [Layout controls](docs/layout-controls.md) for all settings and bypasses.
 
 ## Documentation and Explorer
 
