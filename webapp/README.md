@@ -295,8 +295,10 @@ skip coarsening, or enter a positive number to request that many coarse levels.
 Explorer reports the actual sizes when the fit finishes.
 
 The standard multilevel layout applies the multiscale grouping loss on coarsened graphs
-before expanding them. There are no additional settings for the loss, and the
-full-resolution fit and existing saved map coordinates are unchanged by this change.
+before expanding them. New fits also enable the coarse false-neighbour penalty.
+Under Advanced Parameters, use **Coarse false-neighbour weight** (default 0.10;
+0 disables it) and **False-neighbour radius multiplier** (default 3). The loss
+acts only on coarse groups with source features and does not change saved maps.
 See [Layout controls](../docs/layout-controls.md).
 
 In the map's **Display** controls, choose **Color: cluster** on saved maps

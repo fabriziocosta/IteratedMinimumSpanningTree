@@ -66,7 +66,10 @@ def _group_constraints(means, seed):
             else np.empty((0, 4), dtype=np.float64))
 
 
-def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=None, antifold_weight=0.0, edges=None):
+def refine_quotient_hierarchy(
+    coordinates, features, groups, *, random_state=None, antifold_weight=0.0, edges=None,
+    false_neighbor_weight=0.0, false_neighbor_radius_multiplier=3.0,
+):
     """Preserve feature-space groups on coarse nodes without changing membership."""
     if len(coordinates) < 3 or len(groups) <= len(coordinates):
         return None
@@ -79,13 +82,22 @@ def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=Non
         from ._coarse_antifold import coarse_contact_triplets
 
         folds = coarse_contact_triplets(coordinates, means, edges)
-    if not len(grouping) and not len(folds):
+    if not len(grouping) and not len(folds) and not false_neighbor_weight:
         return None
 
     center = coordinates.mean(axis=0, dtype=np.float64)
     z0 = coordinates.astype(np.float64) - center
     scale = max(float(np.sqrt(np.square(z0).mean())), 1e-6)
     z0 /= scale
+    false_pairs = None
+    if false_neighbor_weight:
+        from ._coarse_false_neighbors import coarse_false_neighbor_loss, coarse_false_neighbor_pairs
+
+        candidates = coarse_false_neighbor_pairs(z0, means, radius_multiplier=false_neighbor_radius_multiplier)
+        if len(candidates[0]):
+            false_pairs = candidates
+    if not len(grouping) and not len(folds) and false_pairs is None:
+        return None
     pull = .35
     group_weight = .25
     margin = .10
@@ -98,6 +110,10 @@ def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=Non
             fold_loss, fold_gradient = _loss_and_gradient(z, folds, margin)
             value += antifold_weight * fold_loss
             gradient += antifold_weight * fold_gradient
+        if false_pairs is not None:
+            false_loss, false_gradient = coarse_false_neighbor_loss(z, false_pairs)
+            value += false_neighbor_weight * false_loss
+            gradient += false_neighbor_weight * false_gradient
         delta = z - z0
         return value + pull * np.square(delta).mean(), (
             gradient + 2 * pull / z0.size * delta
@@ -105,7 +121,7 @@ def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=Non
 
     before, _ = _loss_and_gradient(z0, grouping, margin)
     after = before
-    objective_before = objective(z0.ravel())[0] if len(folds) else group_weight * before
+    objective_before = objective(z0.ravel())[0] if len(folds) or false_pairs is not None else group_weight * before
     if objective_before > 0:
         result = minimize(
             objective, z0.ravel(), jac=True, method="L-BFGS-B",
@@ -122,4 +138,12 @@ def refine_quotient_hierarchy(coordinates, features, groups, *, random_state=Non
         diagnostics["antifold_before"] = float(_loss_and_gradient(z0, folds, margin)[0])
         fitted = (coordinates.astype(np.float64) - center) / scale
         diagnostics["antifold_after"] = float(_loss_and_gradient(fitted, folds, margin)[0])
+    if false_neighbor_weight:
+        diagnostics["false_neighbor_pairs"] = 0 if false_pairs is None else len(false_pairs[0])
+        diagnostics["false_neighbor_before"] = 0.0
+        diagnostics["false_neighbor_after"] = 0.0
+        if false_pairs is not None:
+            fitted = (coordinates.astype(np.float64) - center) / scale
+            diagnostics["false_neighbor_before"] = coarse_false_neighbor_loss(z0, false_pairs)[0]
+            diagnostics["false_neighbor_after"] = coarse_false_neighbor_loss(fitted, false_pairs)[0]
     return diagnostics

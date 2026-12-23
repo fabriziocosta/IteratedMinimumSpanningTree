@@ -69,3 +69,23 @@ coarsening, or when reference features are unavailable. Inspect
 
 See [Multilevel initialization](multilevel-initialization.md), [Layout
 controls](layout-controls.md), and the [API reference](api.rst).
+
+## Coarse false neighbours
+
+New fits use a small false-neighbour loss on the graph quotients. It mines
+nearby mapped supernodes that are farther than three local neighbour radii
+in the source space. Unlike the older experimental anti-fold triplets, this
+loss only pushes the mined pair apart; it does not pull a third point inward.
+During each coarse refinement it freezes the candidate pairs and their local
+clearance distances, then minimizes a squared hinge on shortfalls in mapped
+distance, with a tether to avoid unnecessary motion. For the one-pass
+layout, the penalty runs on the aligned PCA group centres so its shifts are
+not overwritten by PCA placement. It does not act in the final pointwise
+fit. This is a heuristic and does not guarantee a better final map score.
+
+Set coarse_false_neighbor_weight to 0 to disable it. The default is 0.10.
+The source radius multiplier defaults to 3 and is configurable via
+coarse_false_neighbor_radius_multiplier. Both are under Advanced Parameters
+in Explorer. The penalty is skipped when coarsening is disabled, explicit
+starting coordinates are supplied, or source features for Euclidean/cosine
+coarse geometry are unavailable.

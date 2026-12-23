@@ -571,3 +571,162 @@ def hierarchy_preservation(
     """
     kwargs = dict(cluster_counts=cluster_counts, sample_indices=sample_indices, method=method)
     return hierarchy_profile(X, **kwargs).compare(hierarchy_profile(embedding, **kwargs))
+
+
+@dataclass(frozen=True)
+class FalseNeighborResult:
+    """Directed false-neighbour diagnostics indexed by original row ID.
+
+    Array rows follow anchor_indices. embedding_neighbors contains the
+    original row IDs of neighbours found in the embedding. source_distances
+    and false_mask describe those links. source_radii and thresholds are
+    one value per anchor. Arrays are read-only.
+    """
+
+    anchor_indices: np.ndarray
+    embedding_neighbors: np.ndarray
+    source_distances: np.ndarray
+    source_radii: np.ndarray
+    thresholds: np.ndarray
+    false_mask: np.ndarray
+
+    @property
+    def rate(self) -> float:
+        """Fraction of evaluated links that are false; lower is better."""
+        return float(self.false_mask.mean())
+
+    @property
+    def per_point_counts(self) -> np.ndarray:
+        """Number of false links leaving each evaluated anchor."""
+        return self.false_mask.sum(axis=1)
+
+    @property
+    def per_point_rate(self) -> np.ndarray:
+        """Fraction of false links leaving each evaluated anchor."""
+        return self.false_mask.mean(axis=1)
+
+
+def _false_neighbour_count(value, name, n):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral) or not 1 <= value < n:
+        raise ValueError(f"{name} must be an integer from 1 to n_samples - 1.")
+    return int(value)
+
+
+def _false_distance_option(value, name):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, Real)
+            or not np.isfinite(value) or value < 0):
+        raise ValueError(f"{name} must be finite and nonnegative.")
+    return float(value)
+
+
+def _nonself_neighbors(index, X, rows, count):
+    # Exact duplicate rows remain candidates. A tied query may not return itself.
+    ids = index.kneighbors(X[rows], n_neighbors=count + 1, return_distance=False)
+    positions = np.broadcast_to(np.arange(count + 1), ids.shape)
+    keep = np.sort(np.where(ids == rows[:, None], count + 1, positions), axis=1)[:, :count]
+    return np.take_along_axis(ids, keep, axis=1)
+
+
+def _false_pair_distances(X, left, right, metric, params):
+    """Measure selected pairs, without an all-pairs feature distance matrix."""
+    if metric == "precomputed":
+        return X[left, right]
+
+    from sklearn.preprocessing import normalize
+
+    values = np.empty(len(left), dtype=np.float64)
+    step = min(8192, max(1, 1_000_000 // X.shape[1]))
+    aliases = {"l2": "euclidean", "cityblock": "manhattan", "l1": "manhattan"}
+    pair_metric = aliases.get(metric, metric) if isinstance(metric, str) else metric
+    for start in range(0, len(left), step):
+        stop = start + step
+        a, b = X[left[start:stop]], X[right[start:stop]]
+        if not params and pair_metric in ("euclidean", "manhattan"):
+            delta = a - b
+            if pair_metric == "euclidean":
+                d = (np.sqrt(np.asarray(delta.multiply(delta).sum(axis=1)).ravel())
+                     if issparse(delta) else np.linalg.norm(delta, axis=1))
+            else:
+                d = np.asarray(abs(delta).sum(axis=1)).ravel()
+        elif not params and metric == "cosine":
+            # sklearn pairwise cosine assigns distance 1 to distinct zero vectors.
+            a, b = normalize(a), normalize(b)
+            dots = a.multiply(b).sum(axis=1) if issparse(a) else np.einsum("ij,ij->i", a, b)
+            d = np.clip(1 - np.asarray(dots).ravel(), 0, 2)
+        elif not params and metric == "haversine":
+            lat, lon = ((b - a) / 2).T
+            h = np.sin(lat)**2 + np.cos(a[:, 0]) * np.cos(b[:, 0]) * np.sin(lon)**2
+            d = 2 * np.arcsin(np.sqrt(np.clip(h, 0, 1)))
+        else:
+            # Small diagonal blocks cap work for metrics without paired kernels.
+            d = np.concatenate([
+                np.diag(pairwise_distances(a[j:j + 32], b[j:j + 32], metric=metric, **params))
+                for j in range(0, a.shape[0], 32)
+            ])
+        values[start:stop] = d
+    return values
+
+
+def false_neighbor_rate(
+    X, embedding, *, n_neighbors: int = 10, n_reference_neighbors: int | None = None,
+    radius_multiplier: float = 3.0, min_source_distance: float = 0.0,
+    metric="euclidean", metric_params: dict | None = None,
+    embedding_metric="euclidean", sample_indices=None, n_jobs: int | None = None,
+) -> FalseNeighborResult:
+    """Find embedding neighbours that are unreasonably far apart in the original data.
+
+    Each anchor contributes directed links to its n_neighbors nearest points in
+    the embedding. A link is false when its source distance exceeds both the
+    absolute floor min_source_distance and radius_multiplier times the anchor's
+    source radius. Ties within relative tolerance 1e-12 are not false. The radius
+    is the distance to its n_reference_neighbors-th non-self source neighbour
+    (defaults to n_neighbors). Use multiplier zero for an absolute-only test,
+    or floor zero for a scale-relative test. Class labels are not required.
+
+    X and embedding share row identities. Dense matrices and CSR are supported
+    with suitable scikit-learn neighbour metrics. Either space may have
+    precomputed dense distances (metric or embedding_metric='precomputed').
+    Callable metrics are accepted. Pass metric-specific source parameters via
+    metric_params, e.g. V for standardized Euclidean or VI for Mahalanobis.
+    The floor uses the source metric's units; haversine takes latitude, longitude
+    and a floor in radians.
+
+    sample_indices selects only which anchors contribute; all rows are still
+    candidate neighbours. Results use sorted anchor indices. Distinct duplicate
+    points are valid. This diagnostic detects added long links, not missing true
+    neighbours, and does not form a dense distance matrix over feature rows.
+    """
+    X = check_array(X, dtype=np.float64, accept_sparse=False if metric == "precomputed" else "csr")
+    embedding = check_array(
+        embedding, dtype=np.float64, accept_sparse=False if embedding_metric == "precomputed" else "csr",
+    )
+    n = X.shape[0]
+    if embedding.shape[0] != n:
+        raise ValueError("X and embedding must have the same number of rows.")
+    for data, name, distance in ((X, "X", metric), (embedding, "embedding", embedding_metric)):
+        if distance == "precomputed" and (data.shape != (n, n) or np.any(data < 0)
+                                           or np.any(np.diag(data) != 0)):
+            raise ValueError(f"Precomputed {name} must be a nonnegative square distance matrix with zero diagonal.")
+    k = _false_neighbour_count(n_neighbors, "n_neighbors", n)
+    kr = k if n_reference_neighbors is None else _false_neighbour_count(
+        n_reference_neighbors, "n_reference_neighbors", n,
+    )
+    multiplier = _false_distance_option(radius_multiplier, "radius_multiplier")
+    floor = _false_distance_option(min_source_distance, "min_source_distance")
+    rows = _sample_rows(sample_indices, n)
+    params = {} if metric_params is None else dict(metric_params)
+    for name, key in (("seuclidean", "V"), ("mahalanobis", "VI")):
+        if metric == name and key not in params:
+            raise ValueError(f"Supply metric_params containing {key!r} for {name!r}.")
+    reference = NearestNeighbors(metric=metric, metric_params=params or None, n_jobs=n_jobs).fit(X)
+    mapped = NearestNeighbors(metric=embedding_metric, n_jobs=n_jobs).fit(embedding)
+    neighbors = _nonself_neighbors(mapped, embedding, rows, k)
+    original = _nonself_neighbors(reference, X, rows, kr)
+    radii = _false_pair_distances(X, rows, original[:, -1], metric, params)
+    d = _false_pair_distances(X, np.repeat(rows, k), neighbors.ravel(), metric, params).reshape(-1, k)
+    if not np.isfinite(d).all() or not np.isfinite(radii).all() or np.any(d < 0) or np.any(radii < 0):
+        raise ValueError("The original metric must give finite, nonnegative distances.")
+    with np.errstate(over="ignore"):
+        thresholds = np.maximum(floor, multiplier * radii)
+    mask = (d > thresholds[:, None]) & ~np.isclose(d, thresholds[:, None], rtol=1e-12, atol=0)
+    return FalseNeighborResult(*map(_readonly, (rows, neighbors, d, radii, thresholds, mask)))

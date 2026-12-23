@@ -51,6 +51,7 @@ const PRIMARY_IMSTE_PARAMETERS = [
 
 const PARAMETER_LABELS: Record<string, string> = {
   group_pca_init: 'One-time PCA group placement',
+  coarse_antifold_weight: 'Legacy anti-fold weight',
   neighbor_repair: 'Centroid neighbour repair',
   neighbor_repair_neighbors: 'Repair neighbours (k)',
   neighbor_repair_min_mutual: 'Minimum original mutual neighbours',
@@ -377,7 +378,7 @@ function App() {
     setRestoringPipelineConfiguration(true)
     setVectorizer(entry.settings.vectorizer || {})
     const settings = withoutRetiredFitOptions(entry.settings.estimator || {})
-    setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, n_epochs: 999, ...settings })
+    setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, n_epochs: 999, coarse_false_neighbor_weight: 0, ...settings })
     setTargetColumn(entry.settings.target_column || '')
     if (!entry.settings.preprocess_id) { setPreprocess(null); setRestoringPipelineConfiguration(false); return }
     try {
@@ -929,7 +930,32 @@ function App() {
 
   const invalidHierarchyLevels = estimator.n_levels != null &&
     (!Number.isSafeInteger(estimator.n_levels) || Number(estimator.n_levels) < 0)
+  const falseNeighborFields = ['coarse_false_neighbor_weight', 'coarse_false_neighbor_radius_multiplier'] as const
+  const invalidFalseNeighborValue = (name: typeof falseNeighborFields[number]) => {
+    const v = estimator[name]
+    return v != null && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)
+  }
+  const invalidFalseNeighborSettings = falseNeighborFields.some(invalidFalseNeighborValue)
   const renderEstimatorField = (parameter: Parameter) => {
+    if (parameter.name === 'coarse_false_neighbor_weight' || parameter.name === 'coarse_false_neighbor_radius_multiplier') {
+      const name = parameter.name
+      const weight = name === 'coarse_false_neighbor_weight'
+      const invalid = invalidFalseNeighborValue(name)
+      return <label className="field" key={name}>
+        <span>{weight ? 'Coarse false-neighbour weight' : 'False-neighbour radius multiplier'}</span>
+        <input type="number" min={0} step={weight ? 0.01 : 0.1}
+          value={String(displayedFitValue(estimator, parameter) ?? '')}
+          aria-invalid={invalid} aria-describedby={name + '-hint'}
+          onChange={(event) => {
+            const raw = event.target.value
+            setEstimator((current) => ({ ...current, [name]: raw === '' ? null : Number(raw) }))
+          }} />
+        <small className="intake-hint" id={name + '-hint'}>{invalid ? 'Enter a non-negative number.'
+          : weight ? 'Pushes apart false neighbours on coarse levels. 0 turns it off.'
+          : 'How many local source radii apart groups must be before the loss applies.'}</small>
+      </label>
+    }
+
     if (parameter.name === 'n_levels') return (
       <label className="field" key={parameter.name}>
         <span>Hierarchy levels</span>
@@ -992,7 +1018,7 @@ function App() {
   const fitWasTuned = !!run?.settings.tuning
   const fitUsesCurrentSettings = !!run && parameters.every((parameter) =>
     (fitWasTuned && Object.hasOwn(run.settings.tuning_results?.best_params || {}, parameter.name))
-      || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue(run.settings.estimator || {}, parameter)))
+      || JSON.stringify(displayedFitValue(estimator, parameter)) === JSON.stringify(displayedFitValue({ coarse_false_neighbor_weight: 0, ...run.settings.estimator }, parameter)))
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : modality === 'tabular' ? 'rows' : 'documents'
@@ -1283,7 +1309,14 @@ function App() {
         </details>
         <details className="settings-disclosure advanced-fit" id="imste-advanced-parameters">
           <summary>Advanced Parameters</summary>
-          <div className="parameter-grid">{parameters.map(renderEstimatorField)}</div>
+          <div className="parameter-grid">
+            {falseNeighborFields.flatMap((name) => {
+              const parameter = parameters.find((entry) => entry.name === name)
+              return parameter ? [renderEstimatorField(parameter)] : []
+            })}
+            {parameters.filter((entry) => entry.name !== 'coarse_false_neighbor_weight' &&
+              entry.name !== 'coarse_false_neighbor_radius_multiplier').map(renderEstimatorField)}
+          </div>
           <button className="reset-button" type="button" onClick={() => setEstimator(Object.fromEntries(parameters.map((parameter) => [parameter.name, parameter.default])))}>Reset defaults</button>
           <small className="vectorizer-note">Use classification strength for class labels or regression strength for numeric values. Only one can be positive.</small>
         </details>
@@ -1299,7 +1332,7 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || invalidHierarchyLevels || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!featuresReady || workflowBusy || invalidHierarchyLevels || invalidFalseNeighborSettings || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune IMSTE' : 'Fit embedding'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
       </> : <div className="workflow-locked">
         <p className="intake-hint workflow-requirement">Select a dataset first.</p>

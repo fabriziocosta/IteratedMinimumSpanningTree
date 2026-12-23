@@ -206,3 +206,39 @@ observations. Cache the reference when comparing several maps:
    :members:
 .. autoclass:: HierarchyProfile
    :members:
+
+False-neighbour rate
+--------------------
+
+Audit a map without labels. For each anchor, count mapped neighbours whose
+source distances exceed **both** the absolute distance floor and a multiple
+of the anchor's source neighbour radius. Lower is better. This detects added
+long links; it does not detect all missing genuine links or measure class
+separation.
+
+.. code-block:: python
+
+   from imste import false_neighbor_rate
+
+   report = false_neighbor_rate(X, embedding, n_neighbors=10, radius_multiplier=3)
+   print(f"{report.rate:.1%}")
+   colour_by = report.per_point_counts
+
+Use the source-space units when setting an absolute floor. For a globe, pass
+latitude and longitude in radians and convert kilometres to radians:
+
+.. code-block:: python
+
+   report = false_neighbor_rate(
+       lat_lon_radians, embedding, metric="haversine",
+       min_source_distance=1000 / 6371.0088,
+   )
+
+On large datasets use fixed, representative sample_indices across maps.
+Only those anchors vote; the entire dataset remains in each neighbour pool.
+Each returned map-neighbour link retains the corresponding original row ID.
+This function is an evaluation tool, independent of the coarse training loss.
+
+.. autofunction:: false_neighbor_rate
+.. autoclass:: FalseNeighborResult
+   :members:

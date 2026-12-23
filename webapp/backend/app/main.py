@@ -67,7 +67,8 @@ _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
     for name in ("n_msts", "n_epochs", "n_levels", "negative_ratio", "device", "group_pca_init",
                  "label_strength", "neighbor_repair", "neighbor_repair_neighbors",
-                 "neighbor_repair_min_mutual")
+                 "neighbor_repair_min_mutual", "coarse_false_neighbor_weight",
+                 "coarse_false_neighbor_radius_multiplier")
 }
 _EXPLORER_FIT_DEFAULTS["n_levels"] = int(_EXPLORER_FIT_DEFAULTS["n_levels"])
 
@@ -1107,6 +1108,10 @@ def _fit_estimator_options(supplied: Any) -> dict[str, Any]:
     repair_k, repair_min = options["neighbor_repair_neighbors"], options["neighbor_repair_min_mutual"]
     if type(repair_k) is not int or type(repair_min) is not int or not 2 <= repair_min <= repair_k:
         raise HTTPException(400, "Minimum mutual neighbours must be between 2 and the repair neighbour count.")
+    for name in ("coarse_false_neighbor_weight", "coarse_false_neighbor_radius_multiplier"):
+        value = options[name]
+        if type(value) not in (int, float) or not np.isfinite(value) or value < 0:
+            raise HTTPException(400, f"{name} must be a finite non-negative number.")
     epochs = options["n_epochs"]
     if type(epochs) is not int or epochs < 0:
         raise HTTPException(400, "n_epochs must be an integer greater than or equal to 0.")

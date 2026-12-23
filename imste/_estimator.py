@@ -115,6 +115,13 @@ class IteratedMinimumSpanningTreeEmbedder(
     coarse_antifold_weight : float, default=0
         Experimental weight for false-contact triplets on the finest coarse level.
         Zero disables it; it never changes full-resolution optimization directly.
+    coarse_false_neighbor_weight : float, default=0.10
+        Strength of an experimental penalty on distant source groups that
+        appear among one another's mapped neighbours on coarse levels. Zero
+        disables the penalty. It never acts at full resolution.
+    coarse_false_neighbor_radius_multiplier : float, default=3
+        Coarse source distances must exceed this multiple of the anchor's
+        local source radius to be eligible for the penalty.
     n_levels : int or None, default=1
         Number of coarse levels to request. None uses automatic stopping
         at the configured base size; 0 skips coarsening. A positive count
@@ -279,6 +286,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         neighbor_repair_min_mutual: int = 2,
         n_levels: int | None = _DEFAULT_LEVEL_COUNT,
         coarse_antifold_weight: float = 0.0,
+        coarse_false_neighbor_weight: float = 0.10,
+        coarse_false_neighbor_radius_multiplier: float = 3.0,
         group_pca_init: bool = True,
     ) -> None:
         self.n_msts = n_msts
@@ -321,6 +330,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.multilevel_init = multilevel_init
         self.n_levels = n_levels
         self.coarse_antifold_weight = coarse_antifold_weight
+        self.coarse_false_neighbor_weight = coarse_false_neighbor_weight
+        self.coarse_false_neighbor_radius_multiplier = coarse_false_neighbor_radius_multiplier
         self.group_pca_init = group_pca_init
         self.multilevel_reduction_ratio = multilevel_reduction_ratio
         self.multilevel_base_size = multilevel_base_size
@@ -503,6 +514,12 @@ class IteratedMinimumSpanningTreeEmbedder(
             if n_levels is None else n_levels > 0,
             "n_levels": n_levels,
             "coarse_antifold_weight": _finite_nonnegative("coarse_antifold_weight", self.coarse_antifold_weight),
+            "coarse_false_neighbor_weight": _finite_nonnegative(
+                "coarse_false_neighbor_weight", self.coarse_false_neighbor_weight,
+            ),
+            "coarse_false_neighbor_radius_multiplier": _finite_nonnegative(
+                "coarse_false_neighbor_radius_multiplier", self.coarse_false_neighbor_radius_multiplier,
+            ),
             "multilevel_reduction_ratio": multilevel_reduction_ratio,
             "multilevel_base_size": multilevel_base_size,
             "multilevel_epochs": multilevel_epochs,
@@ -847,6 +864,15 @@ class IteratedMinimumSpanningTreeEmbedder(
             for labels, _, _ in levels:
                 groups = labels[groups]
                 original_groups.append(groups)
+        pca_group_placement = (
+            options["n_levels"] == 1
+            and options["group_pca_init"]
+            and options["pca_init"]
+            and n_components == 2
+            and n_nodes >= 4
+            and pca_features is not None
+            and pca_features.shape[1] >= 2
+        )
         for level_index in range(len(levels), -1, -1):
             level_edges = quotient_edges if level_index == len(levels) else None
             level_weights = quotient_weights if level_index == len(levels) else None
@@ -917,6 +943,10 @@ class IteratedMinimumSpanningTreeEmbedder(
                     random_state=None if self.random_state is None
                     else self.random_state + len(levels) - level_index,
                     antifold_weight=options["coarse_antifold_weight"] if level_index == 1 else 0.0,
+                    false_neighbor_weight=(
+                        0.0 if pca_group_placement else options["coarse_false_neighbor_weight"]
+                    ),
+                    false_neighbor_radius_multiplier=options["coarse_false_neighbor_radius_multiplier"],
                     edges=level_edges,
                 )
                 if diagnostic is not None:
@@ -925,16 +955,22 @@ class IteratedMinimumSpanningTreeEmbedder(
                     self._active_mst_progress_callback(
                         1, 1, f"Preserved coarse groups ({len(coordinates):,} nodes)"
                     )
-        if (
-            options["n_levels"] == 1
-            and options["group_pca_init"]
-            and options["pca_init"]
-            and n_components == 2
-            and n_nodes >= 4
-            and pca_features is not None
-            and pca_features.shape[1] >= 2
-        ):
-            _place_expanded_groups(coordinates, pca_features, levels[0][0], self.random_state)
+        if pca_group_placement:
+            labels = levels[0][0]
+            _place_expanded_groups(coordinates, pca_features, labels, self.random_state)
+            if original_groups and options["coarse_false_neighbor_weight"]:
+                from ._coarse_false_neighbors import refine_aligned_centres
+
+                diagnostic = refine_aligned_centres(
+                    coordinates, pca_features, labels,
+                    weight=options["coarse_false_neighbor_weight"],
+                    radius_multiplier=options["coarse_false_neighbor_radius_multiplier"],
+                )
+                if (self.hierarchy_grouping_levels_
+                        and self.hierarchy_grouping_levels_[-1]["nodes"] == diagnostic["nodes"]):
+                    self.hierarchy_grouping_levels_[-1].update(diagnostic)
+                else:
+                    self.hierarchy_grouping_levels_.append(diagnostic)
         return coordinates
 
     def _apply_neighbor_repair(self, features):

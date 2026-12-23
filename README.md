@@ -65,7 +65,8 @@ unconstrained final fit on CPU. Neighbour repair is off by default. See
 [Multilevel initialization](docs/multilevel-initialization.md) for overrides.
 The multilevel initializer encourages feature-space distance order and
 nested grouping on coarsened MST graphs before expanding them. The usual optimizer handles the
-full-resolution fit. There is no new setting and no post-fit density compaction.
+full-resolution fit. A small coarse false-neighbour penalty is on by default;
+set coarse_false_neighbor_weight=0 to disable it.
 
 ## Documentation and Explorer
 
@@ -73,6 +74,7 @@ full-resolution fit. There is no new setting and no post-fit density compaction.
 - [Optimization losses](docs/optimization-losses.md): coarse grouping and ordering, and the final layout objective
 - [New rows with InductiveIMSTE](docs/inductive-guide.md)
 - [Preprocessing](docs/preprocessing-guide.md), [tuning](docs/tuning-guide.md), and [visualization](docs/visualization-guide.md)
+- [False-neighbour rate](docs/api.rst#false-neighbour-rate): diagnose distant source points placed too close in a map
 - [Class-rival benchmarks](docs/api.rst#class-rival-order): pooled and pointwise order agreement
 - [IMSTE Explorer](webapp/README.md): the standalone local browser app
 
