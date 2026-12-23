@@ -59,7 +59,7 @@ to change the budget, `mst_sampling_mode="trees"` for whole-tree sampling,
 or `use_mst_sampling=False` for the original non-budgeted schedule.
 
 New Python and Explorer fits use **one MST landmark level**, local 2D charts,
-five trees, 30 epochs, two negatives per positive, learning rate 0.005 and
+five trees, 2,000 epochs, two negatives per positive, learning rate 0.005 and
 repulsion weight 0.15. Whole-group fading is off. Eligible 2D feature fits use
 bounded point-level false-neighbour repair after the final fit. Existing Explorer
 maps are not changed. These settings were selected on the Nations globe, not

@@ -698,8 +698,8 @@ def graph_layouts() -> dict[str, Any]:
 @app.get("/api/fit-emphasis")
 def fit_emphasis() -> list[dict[str, Any]]:
     """Ordered label-free fit presets, not a promise of monotone scores."""
-    # Match the existing general and image defaults at the two ends. Only
-    # include controls this selector owns; e.g. never change labels or the seed.
+    # Keep the short Hierarchy preset distinct from the general fit defaults.
+    # Only include controls this selector owns; never change labels or the seed.
     names = (
         "n_levels", "n_msts", "n_epochs", "learning_rate", "negative_ratio",
         "lambda_rep", "group_pca_init", "coarse_landmark_layout",
@@ -707,7 +707,7 @@ def fit_emphasis() -> list[dict[str, Any]]:
         "coarse_false_neighbor_weight", "coarse_false_neighbor_radius_multiplier",
         "point_false_neighbor_repair",
     )
-    hierarchy = {key: _EXPLORER_FIT_DEFAULTS[key] for key in names}
+    hierarchy = {**{key: _EXPLORER_FIT_DEFAULTS[key] for key in names}, "n_epochs": 30}
     local = {key: _EXPLORER_IMAGE_FIT_DEFAULTS[key] for key in names}
     return [
         {"value": 0, "label": "Hierarchy", "estimator": hierarchy},

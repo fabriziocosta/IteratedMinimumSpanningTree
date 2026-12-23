@@ -110,7 +110,7 @@ details.
 ## Layout settings
 
 The default uses one MST landmark level and local 2D charts, with five trees,
-30 epochs, two negatives per positive and zero label strength. Group
+2,000 epochs, two negatives per positive and zero label strength. Group
 translation during the final fit is off. Point false-neighbour repair is
 enabled for eligible new feature fits; the separate centroid neighbour repair
 remains off. See [Layout controls](layout-controls.md).

@@ -108,7 +108,7 @@ again. Files selected but not yet imported need to be chosen again.
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
    **Parameters → Fit emphasis** offers five settings from **Hierarchy** to
-   **Local neighbors**. The hierarchy end uses a short fit with coarse landmark charts;
+   **Local neighbors**. The hierarchy end is an explicit short 30-epoch preset with coarse landmark charts;
    the local end uses a longer fit with PCA group placement. It sets MSTs, epochs and
    related fit parameters without using labels. Other settings and saved maps are
    unchanged. Refit and read the run scores to see the effect on that dataset.
@@ -128,7 +128,7 @@ again. Files selected but not yet imported need to be chosen again.
    Degenerate maps and maps with fewer than four points skip refinement.
    The completion title shows total runtime, with refinement time reported below.
    **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
-   use the matching Explorer defaults. New image fits use 2,000 epochs, 2 MSTs,
+   use 2,000 epochs by default, independently of the slider. New image fits use 2 MSTs,
    one hierarchy level, and one-time PCA group placement.
    When opening an earlier map, **Reuse this map’s fit settings** restores
    its feature selection and supported parameters for a new fit. Retired
@@ -323,7 +323,7 @@ Parameters. Saved maps keep their original coordinates and settings.
 ### Coarse layout and cluster colours
 
 New fits use **one hierarchy level, MST landmark placement and local charts**,
-5 MSTs, 30 epochs, two negatives per positive, learning rate 0.005 and
+5 MSTs, 2,000 epochs, two negatives per positive, learning rate 0.005 and
 repulsion weight 0.15. Fading is off; eligible 2D feature fits use bounded
 point false-neighbour repair. Open **Advanced Parameters** to adjust the landmark,
 local chart and repair settings. Clear **Hierarchy levels** for Auto or set it

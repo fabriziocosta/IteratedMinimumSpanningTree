@@ -179,7 +179,7 @@ class IteratedMinimumSpanningTreeEmbedder(
     sampled_msts_per_epoch : int, default=5
         In "trees" mode, maximum rank groups used per epoch. Includes the first rank,
         which is always active; later ranks are drawn with inverse-rank preference.
-    n_epochs : int, default=30
+    n_epochs : int, default=2000
         Number of optimization epochs.
     batch_size : int, default=131072
         Maximum active edges per GPU update batch. Ignored by the CPU optimizer.
@@ -265,7 +265,7 @@ class IteratedMinimumSpanningTreeEmbedder(
         self,
         n_msts: int = 5,
         n_components: int = 2,
-        n_epochs: int = 30,
+        n_epochs: int = 2000,
         batch_size: int = 131072,
         learning_rate: float = 0.005,
         negative_ratio: int = 2,

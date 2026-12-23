@@ -28,7 +28,7 @@ def test_identity_and_zero_pass_keep_coordinates():
 def test_default_recipe_and_point_repair_can_be_disabled():
     x=np.random.default_rng(19).normal(size=(132,4))
     a=IMSTE(random_state=23)
-    assert (a.n_levels,a.n_msts,a.n_epochs,a.negative_ratio,a.learning_rate,a.lambda_rep)==(1,5,30,2,.005,.15)
+    assert (a.n_levels,a.n_msts,a.n_epochs,a.negative_ratio,a.learning_rate,a.lambda_rep)==(1,5,2000,2,.005,.15)
     assert a.coarse_landmark_layout and a.coarse_landmark_fade==0 and a.coarse_landmark_patch_scale==1.1
     a.fit(x)
     assert a.point_false_neighbor_repair_ is not None

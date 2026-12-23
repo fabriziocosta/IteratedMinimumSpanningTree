@@ -18,7 +18,7 @@ def test_explorer_image_defaults_are_modality_specific_and_overridable():
     assert main._fit_estimator_options({"n_epochs": 73}, "image")["n_epochs"] == 73
     for modality in (None, "text", "graph", "tabular"):
         options = main._fit_estimator_options({}, modality)
-        assert options["n_epochs"] == 30 and options["coarse_landmark_layout"] is True
+        assert options["n_epochs"] == 2000 and options["coarse_landmark_layout"] is True
 
 
 def test_fit_emphasis_profiles_validate_and_keep_existing_endpoint_defaults():
@@ -34,4 +34,7 @@ def test_fit_emphasis_profiles_validate_and_keep_existing_endpoint_defaults():
         }
     for modality, profile in [(None, profiles[0]), ("image", profiles[-1])]:
         defaults = main._fit_estimator_options({}, modality)
+        if modality is None:
+            assert defaults["n_epochs"] == 2000
+            defaults["n_epochs"] = 30  # Selecting Hierarchy explicitly requests a short fit.
         assert {key: defaults[key] for key in profile["estimator"]} == profile["estimator"]

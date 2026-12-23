@@ -2,7 +2,7 @@
 
 The default layout fits five MSTs and coarsens once. It places the MST groups
 with landmark distances, opens a local 2D chart inside each eligible group,
-and optimizes for 30 epochs with two negatives per positive, learning rate
+and optimizes for 2,000 epochs with two negatives per positive, learning rate
 0.005 and repulsion weight 0.15. Fading is off. A bounded final pass repairs
 false neighbours on eligible 2D landmark feature fits. Saved maps retain their
 coordinates and settings.

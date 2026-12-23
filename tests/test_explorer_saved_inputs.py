@@ -13,7 +13,7 @@ from webapp.backend.app import main
 class SavedInputsTests(unittest.TestCase):
     def test_explorer_displays_and_applies_its_fit_defaults(self):
         defaults = {p["name"]: p["default"] for p in main.estimator_parameters()}
-        expected = {"n_msts": 5, "n_epochs": 30, "n_levels": 1, "label_strength": 0.0, "group_pca_init": True}
+        expected = {"n_msts": 5, "n_epochs": 2000, "n_levels": 1, "label_strength": 0.0, "group_pca_init": True}
         options = main._fit_estimator_options({})
         for key, value in expected.items():
             self.assertEqual(defaults[key], value)
@@ -42,7 +42,7 @@ class SavedInputsTests(unittest.TestCase):
             "n_epochs": None, "negative_ratio": 1,
             "gravity_strength": 0, "mean_shift_iterations": 0, "random_state": None,
         })
-        self.assertEqual(options["n_epochs"], 30)
+        self.assertEqual(options["n_epochs"], 2000)
         self.assertEqual(options["negative_ratio"], 1)
         self.assertNotIn("gravity_strength", options)
         self.assertNotIn("mean_shift_iterations", options)
