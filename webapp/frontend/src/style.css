@@ -401,3 +401,9 @@ main.app-shell>.panels:not(.resized-panels){grid-template-columns:repeat(2,minma
 
 .text-folder-labels{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--ink)}
 .text-folder-labels input{margin:0;accent-color:var(--blue)}
+
+.fit-emphasis { margin-block: .45rem .7rem; }
+.fit-emphasis-heading, .fit-emphasis-ends { display: flex; justify-content: space-between; gap: .5rem; }
+.fit-emphasis-heading output { color: var(--ink); font-weight: 600; }
+.fit-emphasis input[type="range"] { width: 100%; accent-color: var(--blue); }
+.fit-emphasis-ends { color: var(--muted); font-size: .72rem; }

@@ -673,6 +673,38 @@ def graph_layouts() -> dict[str, Any]:
     return {"available": ["force", *(["dot"] if dot_available else [])]}
 
 
+@app.get("/api/fit-emphasis")
+def fit_emphasis() -> list[dict[str, Any]]:
+    """Ordered label-free fit presets, not a promise of monotone scores."""
+    # Match the existing general and image defaults at the two ends. Only
+    # include controls this selector owns; e.g. never change labels or the seed.
+    names = (
+        "n_levels", "n_msts", "n_epochs", "learning_rate", "negative_ratio",
+        "lambda_rep", "group_pca_init", "coarse_landmark_layout",
+        "coarse_landmark_power", "coarse_landmark_patch_scale", "coarse_landmark_fade",
+        "coarse_false_neighbor_weight", "coarse_false_neighbor_radius_multiplier",
+        "point_false_neighbor_repair",
+    )
+    hierarchy = {key: _EXPLORER_FIT_DEFAULTS[key] for key in names}
+    local = {key: _EXPLORER_IMAGE_FIT_DEFAULTS[key] for key in names}
+    return [
+        {"value": 0, "label": "Hierarchy", "estimator": hierarchy},
+        {"value": 25, "label": "More hierarchy", "estimator": {
+            **hierarchy, "n_epochs": 300, "learning_rate": .01,
+            "negative_ratio": 3, "lambda_rep": .23,
+        }},
+        {"value": 50, "label": "Balanced", "estimator": {
+            **hierarchy, "n_epochs": 900, "n_msts": 4, "learning_rate": .02,
+            "negative_ratio": 4, "lambda_rep": .35,
+        }},
+        {"value": 75, "label": "More local", "estimator": {
+            **local, "n_epochs": 1500, "n_msts": 3, "learning_rate": .035,
+            "negative_ratio": 4, "lambda_rep": .43,
+        }},
+        {"value": 100, "label": "Local neighbors", "estimator": local},
+    ]
+
+
 @app.get("/api/estimator-parameters")
 def estimator_parameters(modality: str | None = None) -> list[dict[str, Any]]:
     defaults = _explorer_fit_defaults(modality)

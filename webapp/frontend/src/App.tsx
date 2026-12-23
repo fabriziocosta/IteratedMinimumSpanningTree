@@ -20,6 +20,7 @@ type DatasetSummary = { total: number; labeled: number; class_column: string; na
 type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
+type FitEmphasis = { value: number; label: string; estimator: Record<string, unknown> }
 type Point = { id: string; row?: number; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
@@ -187,6 +188,7 @@ function App() {
   const run = runs.find((entry) => entry.id === runId)
   const [generalParameters, setGeneralParameters] = useState<Parameter[]>([])
   const [imageParameters, setImageParameters] = useState<Parameter[]>([])
+  const [fitEmphasis, setFitEmphasis] = useState<FitEmphasis[]>([])
   const parameters = dataset?.modality === 'image' ? imageParameters : generalParameters
   const [estimator, setEstimator] = useState<Record<string, unknown>>(initialSession.estimator)
   const [vectorizer, setVectorizer] = useState<Record<string, unknown>>(initialSession.vectorizer)
@@ -383,6 +385,7 @@ function App() {
         .catch((e) => setError(e.message))
     void loadParameters('/api/estimator-parameters', setGeneralParameters)
     void loadParameters('/api/estimator-parameters?modality=image', setImageParameters)
+    api<FitEmphasis[]>('/api/fit-emphasis').then(setFitEmphasis).catch(() => {})
   }, [loadDatasets])
 
   useEffect(() => {
@@ -976,6 +979,12 @@ function App() {
     const parameter = parameters.find((entry) => entry.name === name)
     return parameter ? displayedFitValue(estimator, parameter) : estimator[name]
   }
+  const currentEmphasis = fitEmphasis.find((profile) =>
+    Object.entries(profile.estimator).every(([name, value]) => fitValueFor(name) === value))
+  const applyFitEmphasis = (value: number) => {
+    const profile = fitEmphasis.find((entry) => entry.value === value)
+    if (profile) setEstimator((current) => ({ ...current, ...profile.estimator }))
+  }
   const renderEstimatorField = (parameter: Parameter) => {
     if (parameter.name === 'coarse_false_neighbor_weight' || parameter.name === 'coarse_false_neighbor_radius_multiplier') {
       const name = parameter.name
@@ -1352,6 +1361,17 @@ function App() {
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure basic-fit" id="imste-default-parameters" open>
           <summary>Parameters</summary>
+          {fitEmphasis.length > 0 && <div className="fit-emphasis field">
+            <div className="fit-emphasis-heading"><label htmlFor="fit-emphasis">Fit emphasis</label>
+              <output htmlFor="fit-emphasis" aria-live="polite">{currentEmphasis?.label ?? 'Custom'}</output></div>
+            <input id="fit-emphasis" type="range" min={0} max={100} step={25}
+              value={currentEmphasis?.value ?? (modality === 'image' ? 100 : 0)}
+              aria-valuetext={currentEmphasis?.label ?? 'Custom settings'}
+              aria-describedby="fit-emphasis-note" disabled={workflowBusy || restoringPipelineConfiguration}
+              onChange={(event) => applyFitEmphasis(event.currentTarget.valueAsNumber)} />
+            <div className="fit-emphasis-ends" aria-hidden="true"><span>Hierarchy</span><span>Local neighbors</span></div>
+            <small id="fit-emphasis-note" className="intake-hint">Applies a fit preset. Refit to measure the scores; the effect varies by dataset.</small>
+          </div>}
           <div className="parameter-grid">{PRIMARY_IMSTE_PARAMETERS.flatMap((name) => {
             const parameter = parameters.find((entry) => entry.name === name)
             return parameter ? [renderEstimatorField(parameter)] : []

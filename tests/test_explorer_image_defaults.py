@@ -19,3 +19,19 @@ def test_explorer_image_defaults_are_modality_specific_and_overridable():
     for modality in (None, "text", "graph", "tabular"):
         options = main._fit_estimator_options({}, modality)
         assert options["n_epochs"] == 30 and options["coarse_landmark_layout"] is True
+
+
+def test_fit_emphasis_profiles_validate_and_keep_existing_endpoint_defaults():
+    client = TestClient(main.app)
+    profiles = client.get("/api/fit-emphasis").json()
+    assert [p["value"] for p in profiles] == [0, 25, 50, 75, 100]
+    assert [p["estimator"]["n_epochs"] for p in profiles] == [30, 300, 900, 1500, 2000]
+    for profile in profiles:
+        assert set(profile["estimator"]) == set(profiles[0]["estimator"])
+        assert not {"label_strength", "target_strength", "random_state"}.intersection(profile["estimator"])
+        assert main._fit_estimator_options(profile["estimator"], "image") == {
+            **main._fit_estimator_options({}, "image"), **profile["estimator"],
+        }
+    for modality, profile in [(None, profiles[0]), ("image", profiles[-1])]:
+        defaults = main._fit_estimator_options({}, modality)
+        assert {key: defaults[key] for key in profile["estimator"]} == profile["estimator"]

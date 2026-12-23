@@ -107,7 +107,14 @@ again. Files selected but not yet imported need to be chosen again.
    `mst_method=prim` avoids FAMST's dense conversion. Choosing a **saved 2D map** instead opens its
    coordinates directly, without generating features or fitting IMSTE.
 3. Adjust **IMSTE parameters** and select **Fit embedding** or **Tune IMSTE**.
-   **Parameters** shows MSTs and epochs.
+   **Parameters → Fit emphasis** offers five settings from **Hierarchy** to
+   **Local neighbors**. The hierarchy end uses a short fit with coarse landmark charts;
+   the local end uses a longer fit with PCA group placement. It sets MSTs, epochs and
+   related fit parameters without using labels. Other settings and saved maps are
+   unchanged. Refit and read the run scores to see the effect on that dataset.
+   The slider sets the fitting strategy, not guaranteed values for the scores.
+   Editing one of its parameters manually shows **Custom**. The same panel
+   shows MSTs and epochs.
    **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
    use the matching Explorer defaults. New image fits use 2,000 epochs, 2 MSTs,
    one hierarchy level, and one-time PCA group placement.
