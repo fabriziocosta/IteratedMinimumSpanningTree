@@ -4,6 +4,7 @@ import type { Data, Layout } from 'plotly.js'
 import { VectorDetail, VectorThumbnail } from './VectorDetail'
 import { ServerCard } from './ServerCard'
 import { MapAppearanceSlider } from './MapAppearanceSlider'
+import { findSavedFit } from './fitReuse'
 import { ClassLegend } from './ClassLegend'
 import { StudioProgress, RunQualitySummary, type RunQuality } from './StudioProgress'
 import { GraphvizDetail } from './GraphViewport'
@@ -303,6 +304,7 @@ function App() {
   const previousStatsDataset = useRef(datasetId)
   const previousImageId = useRef(selectedId)
   const previousCategoryKey = useRef(JSON.stringify([datasetId, colorColumn]))
+  const fullViewCache = useRef(new Map<string, View>())
   const previewCache = useRef(new Map<string, Item>())
   const detailCache = useRef(new Map<string, Item>())
   const neighborsCache = useRef(new Map<string, NeighborResponse>())
@@ -433,6 +435,7 @@ function App() {
     if (!run || !window.confirm(`Delete the saved embedding “${runName(run)}”? This cannot be undone.`)) return
     try {
       await api<{ deleted: boolean }>(`/api/runs/${run.id}`, { method: 'DELETE' })
+      fullViewCache.current.delete(run.id)
       const remaining = runs.filter((entry) => entry.id !== run.id)
       setRuns(remaining)
       setRunId(remaining.find((entry) => entry.status === 'succeeded')?.id || '')
@@ -450,7 +453,7 @@ function App() {
       setSelectedId(''); setSelectedPoint(null); setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({})
       setView(null); setViewBounds(null); setPickedCount(0); setCategoryValues([])
       setColorColumn(''); setTargetColumn(''); setVectorizer({}); setDetailOpen(false); setError('')
-      previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
+      fullViewCache.current.clear(); previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
     } catch (e) { setError((e as Error).message) }
   }
 
@@ -646,13 +649,18 @@ function App() {
     } catch (e) { setError((e as Error).message) } finally { setRefitStarting(false) }
   }
 
+  const effectiveFitOptions = (settings: Record<string, unknown>) => {
+    const options = withoutRetiredFitOptions(settings)
+    for (const parameter of parameters) options[parameter.name] = displayedFitValue(settings, parameter)
+    return options
+  }
+
   const startFit = async () => {
     if (!dataset || !featuresReady || !preprocess) return
     setError(''); setFitting(true)
     const vectorizerOptions = preprocess.settings
-    // Submit the same fallback values the two parameter panels display.
-    const fitParameters = withoutRetiredFitOptions(estimator)
-    for (const parameter of parameters) fitParameters[parameter.name] = displayedFitValue(estimator, parameter)
+    // Submit the same exact settings the cache lookup and parameter panels use.
+    const fitParameters = effectiveFitOptions(estimator)
     try {
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -712,6 +720,16 @@ function App() {
 
   useEffect(() => {
     if (!run || run.status !== 'succeeded') { setView(null); setNeighbors([]); return }
+    const cached = fullViewCache.current.get(run.id)
+    const wholeMap = !viewBounds || !!cached && (
+      viewBounds.xmin === cached.bounds.xmin && viewBounds.xmax === cached.bounds.xmax &&
+      viewBounds.ymin === cached.bounds.ymin && viewBounds.ymax === cached.bounds.ymax)
+    if (wholeMap && cached) {
+      remember(fullViewCache.current, run.id, cached, 5)
+      setView(cached); setPickedCount(cached.visible_count); setLoading(false)
+      if (!viewBounds) setViewBounds(cached.bounds)
+      return
+    }
     let live = true
     setLoading(true)
     const params = new URLSearchParams()
@@ -720,10 +738,13 @@ function App() {
     api<View>(`/api/runs/${run.id}/view?${params}`)
       .then((result) => {
         if (!live) return
+        if (!viewBounds && (result.points?.length ?? 0) <= 125000) {
+          remember(fullViewCache.current, run.id, result, 5)
+        }
         setView(result); setPickedCount(result.visible_count)
         if (!viewBounds) setViewBounds(result.bounds)
       })
-      .catch((e) => setError(e.message))
+      .catch((e) => { if (live) setError(e.message) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
   }, [run?.id, run?.status, viewBounds])
@@ -983,7 +1004,21 @@ function App() {
     Object.entries(profile.estimator).every(([name, value]) => fitValueFor(name) === value))
   const applyFitEmphasis = (value: number) => {
     const profile = fitEmphasis.find((entry) => entry.value === value)
-    if (profile) setEstimator((current) => ({ ...current, ...profile.estimator }))
+    if (!profile) return
+    const next = { ...estimator, ...profile.estimator }
+    setEstimator(next)
+    if (!dataset || !featuresReady || !preprocess || !parameters.length ||
+        startMode !== 'pipeline' || fitMode !== 'fit' || workflowBusy || restoringPipelineConfiguration) return
+    const cached = findSavedFit(runs, dataset.id, preprocess.id, targetColumn, effectiveFitOptions(next), effectiveFitOptions)
+    if (!cached || cached.id === runId) return
+    if (refreshTimer.current !== undefined) {
+      window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
+    }
+    const cachedView = fullViewCache.current.get(cached.id)
+    setRunId(cached.id); setViewBounds(cachedView?.bounds ?? null); setView(cachedView ?? null)
+    setPickedCount(cachedView?.visible_count ?? 0)
+    setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null); setDetailOpen(false)
+    setError('')
   }
   const renderEstimatorField = (parameter: Parameter) => {
     if (parameter.name === 'coarse_false_neighbor_weight' || parameter.name === 'coarse_false_neighbor_radius_multiplier') {
@@ -1387,7 +1422,7 @@ function App() {
                   {modality === 'image' ? 'Apply Local neighbors' : 'Apply Hierarchy'}
                 </button>
               </div>
-              : <small id="fit-emphasis-note" className="intake-hint">Refit to measure the scores; the effect varies by dataset.</small>}
+              : <small id="fit-emphasis-note" className="intake-hint">Reopens a matching saved map. If none exists, click Fit embedding.</small>}
           </div>}
           <div className="parameter-grid">{PRIMARY_IMSTE_PARAMETERS.flatMap((name) => {
             const parameter = parameters.find((entry) => entry.name === name)
@@ -1485,7 +1520,7 @@ function App() {
         <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} onCleanup={(removedEmbeddings) => {
           configurationRestoreSequence.current += 1
           setRestoringPipelineConfiguration(false); setPendingPreprocessId('')
-          previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
+          fullViewCache.current.clear(); previewCache.current.clear(); detailCache.current.clear(); neighborsCache.current.clear()
           if (removedEmbeddings) {
             runLoadSequence.current += 1
             setStartMode('pipeline'); setRuns([]); setRunId(''); setPreprocess(null)

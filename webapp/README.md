@@ -115,7 +115,10 @@ again. Files selected but not yet imported need to be chosen again.
    The slider sets the fitting strategy, not guaranteed values for the scores.
    Editing one of its parameters manually shows **Custom**, with no slider
    thumb selected and a button to apply the modality’s default preset. The same panel
-   shows MSTs and epochs.
+   shows MSTs and epochs. Returning to a profile automatically opens the
+   newest saved full map when the prepared inputs, metadata target and all fit
+   parameters match. On a cache miss the previous map remains visible; no new
+   fit is started until you click **Fit embedding**.
    **Advanced Parameters** includes hierarchy levels and negative ratio. New Explorer fits
    use the matching Explorer defaults. New image fits use 2,000 epochs, 2 MSTs,
    one hierarchy level, and one-time PCA group placement.
