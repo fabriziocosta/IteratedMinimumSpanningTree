@@ -135,6 +135,7 @@ def optimize_embedding_torch(
     timing_callback: Callable[[float, float], None] | None = None,
     sampled_msts_per_epoch: int | None = None,
     sampled_later_edges: int | None = None,
+    coordinate_callback=None,
 ) -> None:
     """Optimize coordinates on a GPU with batched, simultaneous edge updates."""
     if device_type == "mps":
@@ -311,6 +312,10 @@ def optimize_embedding_torch(
             coordinates.add_(updates)
 
         coordinates.sub_(coordinates.mean(dim=0, keepdim=True))
+        if coordinate_callback is not None and epoch + 1 in coordinate_callback:
+            snapshot = coordinates.cpu().numpy().copy()
+            coordinate_callback(snapshot, epoch + 1)
+            coordinates.copy_(torch.from_numpy(snapshot).to(device))
         if progress_callback is not None:
             progress_callback(epoch + 1, n_epochs)
 

@@ -235,3 +235,29 @@ Notebook 03 compares three layouts: the UMAP reference, IMSTE initialized from t
 ## How this relates to UMAP
 
 UMAP's recursive initialization also groups vertices, lays out a smaller graph, and expands coordinates to finer graphs. This implementation uses that general pattern, but derives its graph scores from IMSTE ranks. It does not use UMAP's fuzzy graph weights. See the [UMAP recursive initialization documentation](https://umap-learn.readthedocs.io/en/latest/api.html#recursive-initialization).
+
+### Experimental MST landmark layout
+
+Set coarse_landmark_layout=True to keep the usual MST hierarchy but fit a
+separate map of its supernodes at each coarse level. A bounded farthest-first
+landmark set samples source-feature distances across several ranges. The
+subsolver combines relative distance stress with a soft ordering loss,
+without using tree path lengths or class labels. It replaces one-time group
+PCA placement; it does not change which groups the graph builds.
+
+* coarse_landmark_power=0.65 controls the distance transformation. Use 1.0
+  for untransformed scaled distances.
+* coarse_landmark_fade=0.2 shifts entire groups at a few checkpoints in the
+  opening fifth of the final fit. The shifts taper off and do not restart
+  the optimizer or change within-group offsets. Set 0 to keep the initial
+  landmark layout only.
+* coarse_landmark_patch_scale=0 leaves the native within-group expansion
+  unchanged. A positive setting opens local two-dimensional charts and
+  scales them relative to nearby groups. The charts do not move the group
+  centres. This option only applies with 2D feature-based landmarks.
+
+The new mode is opt-in. It is inactive with explicit initial coordinates,
+no coarsening, or no eligible feature-space geometry. A globe demonstration
+found that local charts could reduce directional squash much more than
+landmark placement alone. Fading did not reliably improve the same recipe,
+so compare against fade=0 before choosing it.

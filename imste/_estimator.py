@@ -128,6 +128,19 @@ class IteratedMinimumSpanningTreeEmbedder(
         overrides the automatic stop and multilevel_init, but coarsening
         can stop early if no further nontrivial contraction is possible. Explicit initial
         coordinates still take precedence.
+    coarse_landmark_layout : bool, default=False
+        Use the native MST groups as anchors in a multi-range distance fit at
+        each coarse level, instead of one-time PCA group placement.
+    coarse_landmark_power : float, default=0.65
+        Power on scaled source distances in the landmark layout. Values below
+        one allocate more room to nearby groups.
+    coarse_landmark_fade : float, default=0.2
+        Early fraction of the final fit during which whole groups are briefly
+        shifted towards the coarse landmark arrangement. Zero disables shifts.
+    coarse_landmark_patch_scale : float, default=0
+        Experimental local chart initialization inside MST groups when landmark
+        placement is enabled. Zero preserves the usual expansion offsets.
+        Positive values scale each group's local chart relative to coarse spacing.
     group_pca_init : bool, default=True
         For a one-level 2D fit, translate expanded graph groups once to their
         aligned PCA centres before the final optimizer. Requires PCA and at least
@@ -289,6 +302,10 @@ class IteratedMinimumSpanningTreeEmbedder(
         coarse_false_neighbor_weight: float = 0.10,
         coarse_false_neighbor_radius_multiplier: float = 3.0,
         group_pca_init: bool = True,
+        coarse_landmark_layout: bool = False,
+        coarse_landmark_power: float = 0.65,
+        coarse_landmark_fade: float = 0.2,
+        coarse_landmark_patch_scale: float = 0.0,
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
@@ -333,6 +350,10 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.coarse_false_neighbor_weight = coarse_false_neighbor_weight
         self.coarse_false_neighbor_radius_multiplier = coarse_false_neighbor_radius_multiplier
         self.group_pca_init = group_pca_init
+        self.coarse_landmark_layout = coarse_landmark_layout
+        self.coarse_landmark_power = coarse_landmark_power
+        self.coarse_landmark_fade = coarse_landmark_fade
+        self.coarse_landmark_patch_scale = coarse_landmark_patch_scale
         self.multilevel_reduction_ratio = multilevel_reduction_ratio
         self.multilevel_base_size = multilevel_base_size
         self.multilevel_epochs = multilevel_epochs
@@ -444,6 +465,14 @@ class IteratedMinimumSpanningTreeEmbedder(
         )
         if not isinstance(self.pca_init, (bool, np.bool_)):
             raise ValueError("pca_init must be a boolean.")
+        if not isinstance(self.coarse_landmark_layout, (bool, np.bool_)):
+            raise ValueError("coarse_landmark_layout must be a boolean.")
+        landmark_power = _finite_nonnegative(
+            "coarse_landmark_power", self.coarse_landmark_power, strictly_positive=True,
+        )
+        landmark_fade = _finite_nonnegative("coarse_landmark_fade", self.coarse_landmark_fade)
+        if landmark_fade > 1:
+            raise ValueError("coarse_landmark_fade must be at most one.")
         if not isinstance(self.group_pca_init, (bool, np.bool_)):
             raise ValueError("group_pca_init must be a boolean.")
         if self.multilevel_init is not None and not isinstance(self.multilevel_init, (bool, np.bool_)):
@@ -510,6 +539,12 @@ class IteratedMinimumSpanningTreeEmbedder(
             "logistic_temperature": logistic_temperature,
             "pca_init": bool(self.pca_init),
             "group_pca_init": bool(self.group_pca_init),
+            "coarse_landmark_layout": bool(self.coarse_landmark_layout),
+            "coarse_landmark_power": landmark_power,
+            "coarse_landmark_fade": landmark_fade,
+            "coarse_landmark_patch_scale": _finite_nonnegative(
+                "coarse_landmark_patch_scale", self.coarse_landmark_patch_scale,
+            ),
             "multilevel_init": (self.multilevel_init is None or bool(self.multilevel_init))
             if n_levels is None else n_levels > 0,
             "n_levels": n_levels,
@@ -608,6 +643,9 @@ class IteratedMinimumSpanningTreeEmbedder(
         embedding_started = time.perf_counter()
         self.multilevel_initialization_time_ = 0.0
         self.hierarchy_grouping_levels_ = []
+        self._landmark_target = None
+        self.landmark_translation_updates_ = 0
+        self.landmark_local_charts_ = 0
         self.multilevel_level_sizes_ = []
         rng = np.random.RandomState(self.random_state)
         seed = int(rng.randint(0, np.iinfo(np.int32).max))
@@ -720,7 +758,20 @@ class IteratedMinimumSpanningTreeEmbedder(
                 "Final embedding optimization",
             )
         final_optimization_started = time.perf_counter()
+        landmark_callback = None
+        if self._landmark_target is not None and options["coarse_landmark_fade"]:
+            from ._coarse_landmarks import FadingGroupTranslations
+
+            groups, centres = self._landmark_target
+            landmark_callback = FadingGroupTranslations(
+                groups, centres, options["n_epochs"], options["coarse_landmark_fade"],
+            )
+            if landmark_callback.schedule:
+                optimizer_kwargs["coordinate_callback"] = landmark_callback
+        self._landmark_target = None
         optimizer(coordinates, edges, tree_ranks, **optimizer_kwargs)
+        if landmark_callback is not None:
+            self.landmark_translation_updates_ = landmark_callback.applied
         self.final_embedding_optimization_time_ = (
             time.perf_counter() - final_optimization_started
         )
@@ -864,8 +915,10 @@ class IteratedMinimumSpanningTreeEmbedder(
             for labels, _, _ in levels:
                 groups = labels[groups]
                 original_groups.append(groups)
+        use_landmarks = options["coarse_landmark_layout"] and bool(original_groups)
         pca_group_placement = (
-            options["n_levels"] == 1
+            not use_landmarks
+            and options["n_levels"] == 1
             and options["group_pca_init"]
             and options["pca_init"]
             and n_components == 2
@@ -949,6 +1002,19 @@ class IteratedMinimumSpanningTreeEmbedder(
                     false_neighbor_radius_multiplier=options["coarse_false_neighbor_radius_multiplier"],
                     edges=level_edges,
                 )
+                if use_landmarks:
+                    from ._coarse_landmarks import layout_coarse_landmarks
+
+                    groups = original_groups[level_index - 1]
+                    layout = layout_coarse_landmarks(
+                        coordinates, pca_features, groups, power=options["coarse_landmark_power"],
+                    )
+                    if layout is not None:
+                        centres, landmark_info = layout
+                        coordinates[:] = centres
+                        diagnostic = {**(diagnostic or {"nodes": len(coordinates)}), **landmark_info}
+                        if level_index == 1:
+                            self._landmark_target = (groups, centres.copy())
                 if diagnostic is not None:
                     self.hierarchy_grouping_levels_.append(diagnostic)
                 if self._active_mst_progress_callback is not None:
@@ -971,6 +1037,13 @@ class IteratedMinimumSpanningTreeEmbedder(
                     self.hierarchy_grouping_levels_[-1].update(diagnostic)
                 else:
                     self.hierarchy_grouping_levels_.append(diagnostic)
+        if self._landmark_target is not None and options["coarse_landmark_patch_scale"]:
+            from ._coarse_landmarks import initialize_local_charts
+
+            groups, _ = self._landmark_target
+            self.landmark_local_charts_ = initialize_local_charts(
+                coordinates, pca_features, groups, scale=options["coarse_landmark_patch_scale"],
+            )
         return coordinates
 
     def _apply_neighbor_repair(self, features):
