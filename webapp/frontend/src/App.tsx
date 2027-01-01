@@ -2066,7 +2066,7 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }]} /> : undefined} />
+        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }]} /> : undefined} />
         {ready && inspectionMode === 'agreement' ? <>
           {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>
             <span className="agreement-swatch" aria-hidden="true" /><strong>Selected point</strong>
