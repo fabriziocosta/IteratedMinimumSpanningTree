@@ -111,6 +111,12 @@ def check_path(page, base, session):
     width.fill("20")
     page.wait_for_function("before => document.querySelector('.path-results-heading strong')?.textContent !== before && document.querySelectorAll('.path-tile').length>0", arg=small)
     wide = page.locator(".path-results-heading strong").inner_text()
+    count=int(wide.split()[0].replace(",",""))
+    if count <= 240:
+        assert page.locator(".path-tile").count()==count
+        assert page.locator(".path-tile").last.locator(".outlier-item-info span").inner_text().endswith("100%")
+        assert page.locator(".path-tile").first.locator(".outlier-item-info span").inner_text().endswith("0%")
+
     assert int(wide.split()[0].replace(",", "")) > int(small.split()[0].replace(",", ""))
     before = overlay.locator("polyline").nth(1).get_attribute("points")
     page.mouse.move(box["x"] + box["width"]*.5, box["y"] + box["height"]*.5)

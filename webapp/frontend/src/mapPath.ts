@@ -70,3 +70,14 @@ export function pathMatches<T extends PathPoint & { id: string }>(points: T[], p
   }
   return matches.sort((a,b) => a.along-b.along || a.distance-b.distance || a.point.id.localeCompare(b.point.id))
 }
+
+// Normalize the displayed sequence between the first and last matched point.
+// Retain each point's actual geometric path position separately for inspection.
+export function pathProgress(matches: readonly { along: number }[], index: number): number {
+  const last = matches.length - 1
+  if (last < 0 || index < 0 || index > last) return 0
+  if (index === last) return 100
+  if (index === 0) return 0
+  const start = matches[0].along, end = matches[last].along
+  return Math.round(100 * (end > start ? (matches[index].along - start) / (end - start) : index / last))
+}

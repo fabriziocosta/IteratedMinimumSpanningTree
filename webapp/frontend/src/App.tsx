@@ -1,5 +1,5 @@
 import { PathOverlay } from './PathOverlay'
-import { pathBounds, pathMatches, type MapPath, type PathShape } from './mapPath'
+import { pathBounds, pathMatches, pathProgress, type MapPath, type PathShape } from './mapPath'
 import { rangeStyle } from './rangeStyle'
 import { datasetChoices } from './datasetPicker'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -1228,7 +1228,7 @@ function App() {
   const matchedPath = useMemo(() => activePath && pathPoints
     ? pathMatches(pathPoints.filter(p => !groupedColors || isCategoryVisible(pointCategory(p, colorColumn))), activePath.points, pathRadius)
     : [], [activePath, pathPoints, pathRadius, groupedColors, colorColumn, hiddenCategories, selectedCategories])
-  const pathPageSize = 48
+  const pathPageSize = 240
   const pathPageCount = Math.max(1, Math.ceil(matchedPath.length / pathPageSize))
   const currentPathPage = Math.min(pathPage, pathPageCount - 1)
   const pathTiles = useMemo(() => matchedPath.slice(currentPathPage * pathPageSize, (currentPathPage + 1) * pathPageSize), [matchedPath, currentPathPage])
@@ -1236,19 +1236,31 @@ function App() {
     if (!dataset || !pathTiles.length) { setPathPreviews({}); return }
     const controller = new AbortController()
     const ids = pathTiles.map(match => match.point.id)
-    const missing = ids.filter(id => !previewCache.current.has(`${dataset.id}|${id}`))
-    const request = missing.length ? api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-      body: JSON.stringify({ item_ids: missing }),
-    }) : Promise.resolve([])
-    request.then(previews => {
-      if (controller.signal.aborted) return
-      previews.forEach(preview => remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500))
-      setPathPreviews(Object.fromEntries(ids.flatMap(id => {
-        const preview = previewCache.current.get(`${dataset.id}|${id}`)
-        return preview ? [[id, preview]] : []
-      })))
-    }).catch(() => {})
+    // Show a complete contact sheet for typical paths; fetch previews in
+    // bounded batches so larger paths remain responsive.
+    const previewsById: Record<string, Item> = {}
+    for (const id of ids) {
+      const cached = previewCache.current.get(`${dataset.id}|${id}`)
+      if (cached) previewsById[id] = cached
+    }
+    setPathPreviews({ ...previewsById })
+    const missing = ids.filter(id => !previewsById[id])
+    void (async () => {
+      try {
+        for (let offset = 0; offset < missing.length; offset += 120) {
+          const previews = await api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+            body: JSON.stringify({ item_ids: missing.slice(offset, offset + 120) }),
+          })
+          if (controller.signal.aborted) return
+          previews.forEach(preview => {
+            remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500)
+            previewsById[preview.id] = preview
+          })
+          setPathPreviews({ ...previewsById })
+        }
+      } catch { /* IDs and path positions remain inspectable if previews fail. */ }
+    })()
     return () => controller.abort()
   }, [dataset?.id, pathTiles])
 
@@ -2238,7 +2250,7 @@ function App() {
             : !pathPoints ? <div className="neighborhood-empty" role="status">Finding instances along the path…</div>
             : !matchedPath.length ? <div className="neighborhood-empty"><strong>No instances in the corridor</strong><span>Increase the thickness or draw a new path.</span></div>
             : <>
-              <div className="path-results-heading"><strong>{matchedPath.length.toLocaleString()} instances</strong><span>Start → end</span></div>
+              <div className="path-results-heading"><strong>{matchedPath.length.toLocaleString()} instances</strong><span title="Progress between first and last matched instances">0% → 100%</span></div>
               <div className="path-results agreement-grid" aria-label="Instances along path">
                 {pathTiles.map(({ point, along }, index) => <button type="button" key={point.id} className={`outlier-item agreement-item path-tile${selectedId === point.id ? ' active' : ''}`}
                   onClick={() => {
@@ -2250,9 +2262,9 @@ function App() {
                     }
                   }}
                   onDoubleClick={() => { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) }}
-                  title={`${point.id} · ${Math.round(along * 100)}% along path · double-click to inspect`}>
+                  title={`${point.id} · ${Math.round(along * 100)}% of drawn path · double-click to inspect`}>
                   <div className="outlier-preview agreement-preview"><NeighborPreview item={pathPreviews[point.id]} fontSize={neighborTextFontSize} /></div>
-                  <span className="outlier-item-info"><strong>{point.id}</strong><span>{currentPathPage * pathPageSize + index + 1} · {Math.round(along * 100)}%</span></span>
+                  <span className="outlier-item-info"><strong>{point.id}</strong><span>{currentPathPage * pathPageSize + index + 1} · {pathProgress(matchedPath, currentPathPage * pathPageSize + index)}%</span></span>
                 </button>)}
               </div>
             </>}

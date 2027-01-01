@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makePath, pathMatches, pathBounds, movePathHandle, pathHandle } from '../src/mapPath.ts'
+import { makePath, pathMatches, pathBounds, movePathHandle, pathHandle, pathProgress } from '../src/mapPath.ts'
 
 const a={x:0,y:0}, b={x:10,y:0}
 test('corridor includes endpoint caps and sorts by projected position, not distance',()=>{
@@ -35,4 +35,11 @@ test('arch midpoint is on the curve and remains independent of endpoints',()=>{
  const line={runId:'r',shape:'line',span:12,points:[a,b]}
  assert.deepEqual(movePathHandle(line,'start',{x:1,y:2}).points,[{x:1,y:2},b])
  assert.equal(pathHandle(line,'midpoint'),undefined)
+})
+
+test('displayed sequence spans 0–100 even when matches do not reach the drawn endpoints',()=>{
+ const matches=[{along:.13},{along:.24},{along:.46},{along:.68}]
+ assert.deepEqual(matches.map((_,i)=>pathProgress(matches,i)),[0,20,60,100])
+ assert.deepEqual([0,1,2].map(i=>pathProgress([{along:.5},{along:.5},{along:.5}],i)),[0,50,100])
+ assert.equal(pathProgress([{along:.5}],0),100)
 })
