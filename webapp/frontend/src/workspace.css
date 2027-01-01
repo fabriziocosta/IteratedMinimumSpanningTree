@@ -1214,7 +1214,23 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .agreement-item .outlier-item-info strong { font-size:10px; }
 .explorer-views .agreement-item .outlier-item-info > span { font-size:9px; }
 .explorer-views .outlier-list { grid-template-columns:repeat(auto-fill,minmax(min(100%,112px),1fr)); }
-.active-map-details[open] .map-summary-statistics { display:block; }
+/* The saved-map summary has only a name and count, unlike the five-column intake list. */
+.active-map-details[open] .map-summary-statistics { display:block; min-width:0; }
+.map-summary-statistics .dataset-class-list { gap:0; margin-top:4px; }
+.map-summary-statistics .dataset-class-row {
+  grid-template-columns:minmax(0,1fr) max-content;
+  gap:12px;
+  min-height:0;
+  padding:5px 0;
+  border:0;
+  border-bottom:1px solid #e4e9ef;
+  border-radius:0;
+  background:transparent;
+}
+.map-summary-statistics .dataset-class-row > b {
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
 .explorer-shell .studio-progress-slot:empty { display:none; }
 .parameters-sidebar .optional-prepare { border:0; padding:3px 1px; background:transparent; color:var(--blue); font-size:11px; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
 .parameters-sidebar .optional-prepare:disabled { opacity:.45; cursor:default; }
