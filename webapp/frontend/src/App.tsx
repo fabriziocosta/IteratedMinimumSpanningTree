@@ -1550,7 +1550,7 @@ function App() {
           <p className="intake-hint">A root <code>metadata.csv</code> is detected automatically. Use a <code>path</code> column relative to the dataset root, plus <code>label</code>, <code>title</code>, <code>split</code> or other fields.</p>
           <label className="field"><span>Separate metadata CSV (optional)</span><input aria-label="Separate metadata CSV" type="file" accept=".csv,text/csv" disabled={uploading} onChange={event => { setTextMetadata(event.currentTarget.files?.[0] ?? null); event.currentTarget.value = '' }} /></label>
           {textMetadata && <p className="intake-hint">Using {textMetadata.name} instead of any bundled CSV. <button type="button" disabled={uploading} onClick={() => setTextMetadata(null)}>Clear</button></p>}
-          <label className="text-folder-labels"><input type="checkbox" checked={folderLabels} disabled={uploading} onChange={event => setFolderLabels(event.target.checked)} /> <span>Use category folders for missing labels</span></label>
+          <BooleanSwitch label="Use category folders for missing labels" checked={folderLabels} disabled={uploading} onChange={setFolderLabels} />
         </details>}
         <FileIntake file={upload} accept={fileKind(modality)} fileLabel={fileFormat}
           onChange={file => { setUpload(file); setTextFolder(null); setTextMetadata(null); setImportNotice('') }}
@@ -1705,9 +1705,9 @@ function App() {
               : <small id="fit-emphasis-note" className="intake-hint">Reopens a matching saved map. If none exists, click Fit embedding.</small>}
           </div>}
           {parameters.some((entry) => entry.name === 'local_refinement') && <div className="field">
-            <label className="field boolean-field"><span>Local refinement</span><span className="boolean-control"><input type="checkbox" checked={fitValueFor('local_refinement') === true}
-              disabled={workflowBusy || restoringPipelineConfiguration} aria-describedby="local-refinement-hint"
-              onChange={(event) => applyFitSettings({ ...estimator, local_refinement: event.currentTarget.checked })} /></span></label>
+            <BooleanSwitch label="Local refinement" checked={fitValueFor('local_refinement') === true}
+              disabled={workflowBusy || restoringPipelineConfiguration} describedBy="local-refinement-hint"
+              onChange={checked => applyFitSettings({ ...estimator, local_refinement: checked })} />
             <small className="intake-hint" id="local-refinement-hint">Refines neighbours with OpenTSNE after IMSTE. Turn off for plain IMSTE.</small>
           </div>}
           <div className="parameter-grid">{PRIMARY_IMSTE_PARAMETERS.flatMap((name) => {
@@ -2025,10 +2025,22 @@ function FileIntake({ file, accept, fileLabel, onChange, pending, action, onImpo
   </div>
 }
 
+function BooleanSwitch({ label, checked, onChange, disabled, describedBy }: {
+  label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; describedBy?: string
+}) {
+  return <label className="studio-boolean-switch">
+    <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled}
+      aria-describedby={describedBy} onChange={event => onChange(event.currentTarget.checked)} />
+    <span className="studio-switch-name">{label}</span>
+    <span className="label-switch-state" aria-hidden="true">{checked ? 'Yes' : 'No'}</span>
+    <span className="label-switch-track" aria-hidden="true"><span /></span>
+  </label>
+}
+
 function Field({ label, value, onChange, kind, choices }: { label: string; value: unknown; onChange: (value: unknown) => void; kind: string; choices?: string[] }) {
-  if (kind === 'bool' || kind === 'boolean') return <label className="field boolean-field"><span>{label}</span><span className="boolean-control"><input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} /></span></label>
+  if (kind === 'bool' || kind === 'boolean') return <BooleanSwitch label={label} checked={Boolean(value)} onChange={onChange} />
   if (kind === 'choice' && choices) return <label className="field"><span>{label}</span><select value={String(value)} onChange={(e) => onChange(e.target.value)}>{choices.map((choice) => <option key={choice} value={choice}>{choice === 'embeddinggemma' ? 'EmbeddingGemma 2' : choice === 'none' || choice === 'pixels' ? 'Raw pixels' : choice === 'grayscale' ? 'Grayscale' : choice === 'rgb' ? 'RGB' : choice}</option>)}</select></label>
-  if (typeof value === 'boolean') return <label className="field boolean-field"><span>{label}</span><span className="boolean-control"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /></span></label>
+  if (typeof value === 'boolean') return <BooleanSwitch label={label} checked={value} onChange={onChange} />
   if (kind === 'json') return <JsonField label={label} value={value} onChange={onChange} />
   const optionalNumber = kind === 'NoneType'
   return <label className="field"><span>{label}</span><input type={kind === 'int' || kind === 'float' || typeof value === 'number' || optionalNumber ? 'number' : 'text'} step={kind === 'float' || (typeof value === 'number' && !Number.isInteger(value)) ? 'any' : '1'} value={value === null ? '' : String(value)} placeholder={value === null ? 'None' : ''} onChange={(e) => {

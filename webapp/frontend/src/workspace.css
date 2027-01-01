@@ -1112,3 +1112,40 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .agreement-anchor-label strong { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .agreement-control-values { display:flex; flex-direction:column; align-items:flex-end; gap:5px; flex:0 0 auto; margin-inline-start:auto; }
 .agreement-control-values .agreement-score { white-space:nowrap; }
+
+/* Match Transposon Studio's flat Yes/No toggles, not boxed checkboxes. */
+.parameters-sidebar .studio-boolean-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 2rem;
+  align-items: center;
+  gap: .55rem;
+  min-height: 30px;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 12px;
+}
+.parameters-sidebar .parameter-grid > .studio-boolean-switch { grid-column: 1 / -1; }
+.studio-boolean-switch > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+}
+.studio-boolean-switch .studio-switch-name { min-width: 0; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.studio-boolean-switch .label-switch-state { text-align: right; }
+.studio-boolean-switch .label-switch-track { box-sizing: border-box; flex: none; }
+.studio-boolean-switch input:checked ~ .label-switch-state { color: var(--blue); }
+.studio-boolean-switch input:checked ~ .label-switch-track { background: #3c5d7d; }
+.studio-boolean-switch input:checked ~ .label-switch-track > span { transform: translateX(.88rem); }
+.studio-boolean-switch:has(input:focus-visible) { outline: 2px solid #426e99; outline-offset: 2px; }
+.studio-boolean-switch:has(input:disabled) { opacity: .55; cursor: not-allowed; }
