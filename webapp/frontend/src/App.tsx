@@ -2375,7 +2375,7 @@ function App() {
             </button>}
             <div className="agreement-control-values">
               {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}
-              <label>Neighbors (k)<input type="number" min={1} max={100} value={agreementK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setAgreementK(n) }} /></label>
+              <MapAppearanceSlider label="Neighbors (k)" value={agreementK} min={1} max={100} step={1} valueText={String(agreementK)} onChange={setAgreementK} />
             </div>
           </div>
           {!run?.feature_path ? <div className="neighborhood-empty"><strong>No input features available</strong><span>Fit a map with saved input features to compare neighborhoods.</span></div>

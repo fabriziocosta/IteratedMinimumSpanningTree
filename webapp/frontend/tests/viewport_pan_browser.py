@@ -82,6 +82,20 @@ def check(page, base, session, mode):
         page.locator(".outlier-list").screenshot(path="/tmp/imste-outlier-no-overlap.png")
         count.fill("24")
         page.wait_for_function("document.querySelectorAll('.outlier-list > .outlier-item').length===24")
+    if mode=="Agreement":
+        k=page.get_by_role("slider",name="Neighbors (k)",exact=True)
+        numeric=page.get_by_role("spinbutton",name="Neighbors (k) value",exact=True)
+        assert k.input_value()==numeric.input_value()=="15"
+        k.fill("20")
+        assert numeric.input_value()=="20"
+        page.wait_for_function("document.querySelector('.agreement-score')?.textContent.includes('/20 preserved')")
+        numeric.fill("17")
+        assert k.input_value()=="17"
+        page.get_by_role("button",name="Decrease neighbors (k)",exact=True).click()
+        assert numeric.input_value()=="16"
+        k.fill("15")
+        page.wait_for_function("document.querySelector('.agreement-score')?.textContent.includes('/15 preserved')")
+        page.locator(".agreement-controls").screenshot(path="/tmp/imste-agreement-slider.png")
     box = plot.bounding_box()
     x, y = box["x"] + .57 * box["width"], box["y"] + .49 * box["height"]
     page.mouse.move(x, y)
