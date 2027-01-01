@@ -386,9 +386,9 @@ anchor; double-click to inspect it. The feature requires saved input features.
 
 ### Open or create maps
 
-**Open saved map** searches all completed maps across visible datasets by name,
+**Open saved map** searches completed full-dataset maps across visible datasets by name,
 dataset, date or point count. Opening a map does not prepare inputs or recompute
-coordinates. It shows a compact current-dataset card and independent Display
+coordinates. Saved viewport refits remain accessible through forward/back navigation, not the full-map picker. It shows a compact current-dataset card and independent Display
 controls.
 
 **Create new map** guides you from a saved dataset or file/folder to a map.

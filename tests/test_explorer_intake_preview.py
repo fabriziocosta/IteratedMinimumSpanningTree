@@ -48,7 +48,7 @@ def test_image_and_graph_and_layout_preview():
     assert layout["modality"] == "layout" and layout["count"] == 1
 
 
-def test_catalog_cross_dataset_excludes_hidden_and_incomplete(tmp_path):
+def test_catalog_cross_dataset_excludes_hidden_incomplete_and_viewport_refits(tmp_path):
     s = Store(tmp_path)
     one = s.create_dataset("One", "tabular", [{"id": str(i), "vector": [i]} for i in range(4)])
     two = s.create_dataset("Two", "text", [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}])
@@ -63,5 +63,6 @@ def test_catalog_cross_dataset_excludes_hidden_and_incomplete(tmp_path):
     s.set_dataset_picker_hidden([hidden["id"]], True)
     with patch.object(main, "store", s):
         entries = main.saved_map_catalog()
-    assert {e["name"]: e["count"] for e in entries} == {"Full": 4, "Local": 2, "Other": 2}
+    assert {e["name"]: e["count"] for e in entries} == {"Full": 4, "Other": 2}
+    assert any(entry["name"] == "Local" for entry in s.runs(one["id"]))
     assert {e["dataset_name"] for e in entries} == {"One", "Two"}

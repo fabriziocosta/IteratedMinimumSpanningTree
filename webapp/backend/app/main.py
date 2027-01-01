@@ -770,7 +770,7 @@ def list_datasets() -> list[dict[str, Any]]:
 
 @app.get("/api/maps")
 def saved_map_catalog():
-    """Lightweight cross-dataset picker for completed, existing maps."""
+    """Cross-dataset picker for completed full maps; retain local refits in run history."""
     entries = []
     for dataset in store.datasets():
         if dataset.get("picker_hidden"):
@@ -778,10 +778,11 @@ def saved_map_catalog():
         for run in store.runs(dataset["id"]):
             if run["status"] != "succeeded" or not run.get("coordinate_path") or not Path(run["coordinate_path"]).is_file():
                 continue
-            lineage = run["settings"].get("viewport_refit") or {}
+            if run["settings"].get("viewport_refit") is not None:
+                continue
             entries.append({"id": run["id"], "dataset_id": dataset["id"], "dataset_name": dataset["name"],
                             "modality": dataset["modality"], "name": run.get("name") or dataset["name"],
-                            "count": lineage.get("count", dataset["item_count"]), "created_at": run["created_at"]})
+                            "count": dataset["item_count"], "created_at": run["created_at"]})
     return sorted(entries, key=lambda entry: entry["created_at"], reverse=True)
 
 
