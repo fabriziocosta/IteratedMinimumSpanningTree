@@ -391,8 +391,28 @@ def check_agreement_colors(page, base, session):
     page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
     selector=page.get_by_role("combobox",name="Color by metadata")
     size_toggle=page.get_by_role("switch",name="Size by agreement",exact=True)
+    from datetime import datetime, timezone, timedelta
+    started = (datetime.now(timezone.utc) - timedelta(seconds=12)).isoformat()
+    requests = []
+    def delay_agreement(route):
+        requests.append(route)
+        route.fulfill(json={"status":"running", "progress":.25, "k":15, "metric":"euclidean", "started_at":started})
+    page.route("**/agreement-colors*", delay_agreement)
     size_toggle.check()
+    header = page.locator(".studio-progress")
+    bar = header.get_by_role("progressbar", name="Agreement progress")
+    page.wait_for_function("document.querySelector('.studio-progress [role=progressbar]')?.getAttribute('aria-valuenow')==='25'")
+    assert bar.get_attribute("aria-valuenow")=="25"
+    assert "Calculating neighborhood agreement" in header.inner_text()
+    assert "Elapsed 0s" not in header.inner_text() and "ETA estimating" not in header.inner_text()
+    assert not header.get_by_role("button",name="Pause",exact=True).count()
+    before = header.locator(".studio-progress__times").inner_text()
+    page.wait_for_timeout(1250)
+    assert header.locator(".studio-progress__times").inner_text() != before
+    assert requests
+    page.unroute("**/agreement-colors*", delay_agreement)
     page.wait_for_function("""()=>{const t=document.querySelector('.global-plot .js-plotly-plot')?.data?.find(t=>t.meta!=='map-highlight');return Array.isArray(t?.marker?.size)&&Array.isArray(t?.text)&&new Set(t.marker.size).size>1&&typeof t.marker.color==='string'}""")
+    assert not bar.count(), "Finished agreement must return the header to the normal map summary"
     assert page.get_by_role("slider",name="Size contrast",exact=True).is_visible()
     selector.select_option("@imste/agreement")
     page.wait_for_function("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot');return gd?.data?.some(t=>Array.isArray(t.marker?.color)&&t.marker.cmin===0&&t.marker.cmax===1)}""")

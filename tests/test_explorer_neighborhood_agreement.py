@@ -100,11 +100,16 @@ def test_agreement_colors_job_and_persistent_cache(tmp_path):
     store.update_run(run["id"], status="succeeded", coordinate_path=str(cp), feature_path=str(fp))
     with patch.object(main,"store",store):
         response=main.run_agreement_colors(run["id"])
-        assert response["status"] in ("running","ready")
+        assert response["status"] == "running"
+        from datetime import datetime, timezone
+        started = datetime.fromisoformat(response["started_at"])
+        assert 0 <= (datetime.now(timezone.utc) - started).total_seconds() < 5
+        first_started_at = response["started_at"]
         for _ in range(100):
             response=main.run_agreement_colors(run["id"])
             if response["status"]!="running":
                 break
+            assert response["started_at"] == first_started_at
             time.sleep(.05)
         assert response["status"]=="ready",response
         assert response["k"]==15

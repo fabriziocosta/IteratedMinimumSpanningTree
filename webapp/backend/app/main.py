@@ -1911,7 +1911,7 @@ def run_agreement_colors(run_id: str, retry: bool = False):
                 pass
         job = _agreement_color_jobs.get(key)
         if job is None or (retry and job["status"] == "error"):
-            job = _agreement_color_jobs[key] = {"status": "running", "progress": 0.0}
+            job = _agreement_color_jobs[key] = {"status": "running", "progress": 0.0, "started_at": datetime.now(timezone.utc).isoformat()}
             _agreement_color_executor.submit(_compute_agreement_colors, run, feature_path, cache_path, key)
         return {**job, "k": k, "metric": metric}
 

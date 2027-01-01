@@ -60,7 +60,7 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 
 const CLUSTER_COLUMN = '@imste/cluster'
 const AGREEMENT_COLUMN = '@imste/agreement'
-type AgreementColorResponse = { status: 'running' | 'ready' | 'error'; k: number; metric: string; values?: number[]; progress?: number; message?: string }
+type AgreementColorResponse = { status: 'running' | 'ready' | 'error'; k: number; metric: string; values?: number[]; progress?: number; message?: string; started_at?: string }
 function clusterLabel(cluster?: number) {
   return cluster === undefined ? '' : `Cluster ${cluster}`
 }
@@ -315,6 +315,7 @@ function App() {
   const sizingAgreement = !!agreementColorAvailable && plotAppearance.sizeByAgreement
   const needsAgreement = coloringAgreement || sizingAgreement
   const activeAgreementColors = needsAgreement && agreementColorState?.runId === run?.id ? agreementColorState?.response : undefined
+  const agreementProgressRunning = needsAgreement && (!activeAgreementColors || activeAgreementColors.status === 'running')
   const agreementColorValues = activeAgreementColors?.status === 'ready' ? activeAgreementColors.values : undefined
   const mapPalette = useMemo(() => {
     const colors = PALETTES[plotAppearance.palette].colors
@@ -687,6 +688,13 @@ function App() {
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [preprocess?.id, preprocess?.status])
+
+  useEffect(() => {
+    if (!agreementProgressRunning) return
+    setClockNow(Date.now())
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [agreementProgressRunning, run?.id])
 
   const chooseUploadFile = async (file: File | null) => {
     const sequence = ++intakeSequence.current
@@ -1326,19 +1334,20 @@ function App() {
     if (cached) { setAgreementColorState({ runId, response: cached }); return }
     const controller = new AbortController()
     let timer: number | undefined, first = true
+    const requestedAt = new Date().toISOString()
     const poll = async () => {
       try {
         const response = await api<AgreementColorResponse>(`/api/runs/${runId}/agreement-colors${first ? '?retry=true' : ''}`, { signal: controller.signal })
         first = false
         if (controller.signal.aborted) return
-        setAgreementColorState({ runId, response })
+        setAgreementColorState({ runId, response: response.status === 'running' ? { ...response, started_at: response.started_at ?? requestedAt } : response })
         if (response.status === 'ready') remember(agreementColorCache.current, runId, response, 5)
         else if (response.status === 'running') timer = window.setTimeout(poll, 650)
       } catch (error) {
         if (!controller.signal.aborted) setAgreementColorState({ runId, response: { status: 'error', k: 15, metric: '', message: (error as Error).message } })
       }
     }
-    setAgreementColorState({ runId, response: { status: 'running', progress: 0, k: 15, metric: '' } })
+    setAgreementColorState({ runId, response: { status: 'running', progress: 0, k: 15, metric: '', started_at: requestedAt } })
     void poll()
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [needsAgreement, run?.id, agreementColorAvailable])
@@ -1872,6 +1881,24 @@ function App() {
         onPause: () => void controlPreprocess('pause'),
         onResume: () => void controlPreprocess('resume'),
         onStop: () => void controlPreprocess('stop'),
+      }
+    }
+    if (agreementProgressRunning) {
+      const fraction = activeAgreementColors?.progress ?? 0
+      const started = Date.parse(activeAgreementColors?.started_at ?? '')
+      const elapsed = Number.isFinite(started) ? Math.max(0, (clockNow - started) / 1000) : 0
+      return {
+        title: 'Calculating neighborhood agreement',
+        label: 'Agreement progress',
+        description: `Comparing input-space and map neighbors · k=${activeAgreementColors?.k ?? 15}`,
+        status: 'running' as const,
+        fraction,
+        elapsed: formatDuration(elapsed),
+        eta: fraction > .05 ? formatDuration(elapsed * (1 / fraction - 1)) : undefined,
+        quality: ready && qualityUrl ? <RunQualitySummary
+          loading={quality?.url !== qualityUrl}
+          data={quality?.url === qualityUrl ? quality.data : undefined}
+        /> : undefined,
       }
     }
     if (run && terminal) {
