@@ -1722,7 +1722,7 @@ function App() {
         const pca_dimensions = event.target.value
         setVectorizer((current) => ({ ...current, pca_dimensions }))
       }} />
-      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a non-negative whole number.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : modality === 'tabular' ? 'all numeric features' : 'raw TF-IDF'}. The number of samples and features determines the actual maximum.`}</span>
+      <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a non-negative whole number.' : `0 keeps ${modality === 'image' ? (imageUsesPixels ? 'the full pixel vectors' : 'the full model embeddings') : modality === 'tabular' ? 'all numeric features' : 'raw TF-IDF'}. The number of samples and features determines the actual maximum.`}</span>
     </label>
   const textCorpus = intakeModality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
   const prepActive = !!preprocess && runningStatus(preprocess.status)
@@ -2120,7 +2120,6 @@ function App() {
           const method = event.target.value
           setVectorizer((current) => ({ ...current, method }))
         }}><option value="none">Pixels</option><option value="embeddinggemma">Embedding model</option></select></label>
-        {pcaField}
       </div>}
       {modality === 'text' && <div className="pipeline-preprocess-fields primary-preprocess">
         <label className="field"><span>Text method</span><select value={vectorizer.method !== 'embeddinggemma' ? 'tfidf' : 'embeddinggemma'} onChange={(event) => {
@@ -2158,6 +2157,7 @@ function App() {
         </>}
       </div>
       </details>}
+      {modality === 'image' && <div className="pipeline-preprocess-fields primary-preprocess image-pca-settings">{pcaField}</div>}
       <div className="preprocess-next">
         <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved inputs…' : prepActive ? 'See the progress above.' : 'Create map will prepare these features automatically.'}</span>
         {!prepActive && <button type="button" className="secondary-button optional-prepare" onClick={startPreprocess} disabled={dataset.item_count < 2 || invalidPca}><StudioIcon name="play" />Prepare separately</button>}
