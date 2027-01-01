@@ -357,7 +357,7 @@ Switch the Neighborhood panel from **Neighbors** to **Outliers** and zoom or
 pan the map to choose the region to analyze. Legend filters apply to the
 candidate population as well. Explorer uses the same local outlier factor
 (LOF) ranking as `notebooks/03_outlier_detection.ipynb`, on the existing 2D
-coordinates. By default it ranks the top 12 candidates with 15 nearest
+coordinates. By default it ranks the top 24 candidates with 15 nearest
 neighbors; both counts are adjustable. The actual number of neighbors is
 bounded by the visible population. The original points retain their positions
 and colors, with bold red rings identifying the listed candidates. The list

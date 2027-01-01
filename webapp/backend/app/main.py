@@ -1628,7 +1628,7 @@ def viewport_outliers(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     run = store.run(run_id)
     if not run or run["status"] != "succeeded":
         raise HTTPException(409, "Run is not ready.")
-    k, count = body.get("k", 15), body.get("count", 12)
+    k, count = body.get("k", 15), body.get("count", 24)
     if type(k) is not int or not 1 <= k <= 100 or type(count) is not int or not 1 <= count <= 100:
         raise HTTPException(400, "Choose 1–100 neighbors and 1–100 candidates.")
     xy = _xy(_coordinates(run))

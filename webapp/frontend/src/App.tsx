@@ -301,7 +301,7 @@ function App() {
   const [neighbors, setNeighbors] = useState<Point[]>([])
   const [inspectionMode, setInspectionMode] = useState<'neighbors' | 'outliers'>('neighbors')
   const [outlierK, setOutlierK] = useState(15)
-  const [outlierCount, setOutlierCount] = useState(12)
+  const [outlierCount, setOutlierCount] = useState(24)
   const [outlierResult, setOutlierResult] = useState<{ key: string; result: OutlierResponse } | null>(null)
   const [outlierError, setOutlierError] = useState<{ key: string; message: string } | null>(null)
   const [outlierPreviews, setOutlierPreviews] = useState<Record<string, Item>>({})
@@ -326,7 +326,6 @@ function App() {
     observer.observe(headerRef.current)
     return () => observer.disconnect()
   }, [])
-  const refreshTimer = useRef<number | undefined>(undefined)
   const runLoadSequence = useRef(0)
   const configurationRestoreSequence = useRef(0)
   const reopenedDetailKey = useRef(JSON.stringify([datasetId, runId, startMode]))
@@ -672,9 +671,6 @@ function App() {
     const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
     if (!current()) return
     setMapMotion('loading')
-    if (refreshTimer.current !== undefined) {
-      window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
-    }
     const params = new URLSearchParams({ limit: '1000000' })
     if (bounds) for (const [key, value] of Object.entries(bounds)) params.set(key, String(value))
     const target = !bounds ? fullViewCache.current.get(id) ?? await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
@@ -745,7 +741,7 @@ function App() {
 
   const refitViewport = async () => {
     if (!run || run.status !== 'succeeded' || !run.feature_path || viewportBusy) return
-    // Read the actual Plotly axes (zoom updates are debounced in React).
+    // Read the actual Plotly axes, including equal-scale expansion.
     const bounds = actualViewport(plotRef.current as PlotRoot | null)
     if (!bounds) return
     const sourceId = run.id, token = ++transitionSequence.current
@@ -1070,13 +1066,15 @@ function App() {
     // Move the largest class behind the others without changing its palette slot.
     const backgroundIndex = grouped && largestClass !== null ? groups.findIndex((group) => group.name === largestClass) : -1
     if (backgroundIndex > 0) traces.unshift(...traces.splice(backgroundIndex, 1))
-    // Draw the exact tile set above the map without replacing its point colors.
+    // Draw highlights in the same WebGL scene as the point layer. Mixing SVG
+    // scatter with scattergl lets the two renderers diverge during viewport moves,
+    // particularly in WebKit. Keep the markers transparent inside their red rings.
     const highlighted = inspectionMode === 'outliers' ? activeOutliers?.outliers ?? [] : visibleNeighborhood
     const outlined = grouped
       ? highlighted.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
       : highlighted
     if (outlined.length) traces.push({
-      type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
+      type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
       marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 2.8 } },
       hoverinfo: 'skip', name: inspectionMode === 'outliers' ? 'Outlier candidates' : 'Neighborhood items', showlegend: false,
@@ -1089,7 +1087,7 @@ function App() {
         : String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
       : null
     if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
-      type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
+      type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
       marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 3.5 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
@@ -1097,7 +1095,7 @@ function App() {
   }, [plotGroups, visibleNeighborhood, inspectionMode, activeOutliers, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
-  const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl'
+  const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl' && trace.meta !== 'map-highlight'
     ? { ...trace, marker: { ...trace.marker, opacity: (100 - plotAppearance.transparency) / 100 } }
     : trace), [plotGeometry, plotAppearance.transparency])
 
@@ -1116,13 +1114,20 @@ function App() {
   }, [view, viewBounds, run?.id])
 
   const resetViewport = () => {
-    if (refreshTimer.current !== undefined) {
-      window.clearTimeout(refreshTimer.current)
-      refreshTimer.current = undefined
-    }
     // The server returns the full embedding bounds even for a viewport-limited request.
     if (view) setViewBounds({ ...view.bounds })
   }
+
+  const resetViewportRef = useRef(resetViewport)
+  resetViewportRef.current = resetViewport
+  const plotConfig = useMemo(() => ({
+    responsive: true, displaylogo: false,
+    modeBarButtonsToRemove: ['lasso2d', 'select2d', 'resetScale2d'],
+    modeBarButtonsToAdd: [{
+      name: 'Reset axes', title: 'Reset axes', click: () => resetViewportRef.current(),
+      icon: { width: 24, height: 24, path: 'M2 11l10-9 10 9-2 2-2-2v10h-5v-6h-2v6H6V11l-2 2z' },
+    }],
+  }), [])
 
   const refreshViewport = (event: Record<string, unknown>) => {
     if (viewportBusy) return
@@ -1137,7 +1142,6 @@ function App() {
     const bottom = Array.isArray(yRange) ? yRange[0] : event['yaxis.range[0]']
     const top = Array.isArray(yRange) ? yRange[1] : event['yaxis.range[1]']
     if ([left, right, bottom, top].every((value) => typeof value === 'number' && Number.isFinite(value))) {
-      if (refreshTimer.current !== undefined) window.clearTimeout(refreshTimer.current)
       const next = { xmin: left as number, xmax: right as number, ymin: bottom as number, ymax: top as number }
       const old = viewBounds || view?.bounds
       const zoomingIn = old && (next.xmax - next.xmin < old.xmax - old.xmin || next.ymax - next.ymin < old.ymax - old.ymin)
@@ -1146,10 +1150,9 @@ function App() {
         next.xmin = selectedPoint.x - width / 2; next.xmax = selectedPoint.x + width / 2
         next.ymin = selectedPoint.y - height / 2; next.ymax = selectedPoint.y + height / 2
       }
-      refreshTimer.current = window.setTimeout(() => {
-        refreshTimer.current = undefined
-        setViewBounds(next)
-      }, 250)
+      // relayout is emitted at the end of the gesture. Commit the axes before
+      // another React render can send their old ranges back to Plotly.
+      setViewBounds(next)
     }
   }
 
@@ -1204,9 +1207,6 @@ function App() {
         startMode !== 'pipeline' || fitMode !== 'fit' || workflowBusy || restoringPipelineConfiguration) return
     const cached = findSavedFit(runs, dataset.id, preprocess.id, targetColumn, effectiveFitOptions(next), (saved) => effectiveFitOptions(savedFitOptions(saved)))
     if (!cached || cached.id === runId) return
-    if (refreshTimer.current !== undefined) {
-      window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
-    }
     const cachedView = fullViewCache.current.get(cached.id)
     setRunId(cached.id); setViewBounds(cachedView?.bounds ?? null); setView(cachedView ?? null)
     setPickedCount(cachedView?.visible_count ?? 0)
@@ -1760,16 +1760,10 @@ function App() {
         <div className="global-plot" data-viewport-busy={viewportBusy}>
           {ready && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
-            data={plotData} layout={plotLayout} config={{
-              responsive: true, displaylogo: false,
-              modeBarButtonsToRemove: ['lasso2d', 'select2d', 'resetScale2d'],
-              modeBarButtonsToAdd: [{
-                name: 'Reset axes', title: 'Reset axes', click: resetViewport,
-                icon: { width: 24, height: 24, path: 'M2 11l10-9 10 9-2 2-2-2v10h-5v-6h-2v6H6V11l-2 2z' },
-              }],
-            }}
+            data={plotData} layout={plotLayout} config={plotConfig as any}
             onRelayout={refreshViewport as any}
-            onInitialized={recordPlotViewport as any} onUpdate={recordPlotViewport as any}
+            onInitialized={recordPlotViewport as any}
+            onAfterPlot={() => recordPlotViewport(null, plotRef.current as PlotRoot)}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
           {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
