@@ -3,6 +3,8 @@ import { pickVisibleMarker } from './mapPicking'
 import { pathBands, type PathRange } from './pathOverview'
 import { pathBounds, pathMatches, pathProgress, type MapPath, type PathShape } from './mapPath'
 import { rangeStyle } from './rangeStyle'
+import { nearestVisiblePoints } from './visibleNeighbors'
+import { formatDuration } from './formatDuration'
 import { datasetChoices } from './datasetPicker'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
@@ -46,7 +48,7 @@ type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
 type Item = { id: string; modality: string; text?: string; vector?: number[]; feature_names?: string[]; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
-type NeighborResponse = { center: { id: string; x: number; y: number; cluster?: number; word_count?: number; item_size?: number }; neighbors: Point[] }
+type NeighborResponse = { center: { id: string; x: number; y: number; metadata?: Record<string, unknown>; cluster?: number; word_count?: number; item_size?: number }; neighbors: Point[]; legend_filtered?: boolean }
 
 const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(url, init)
@@ -137,12 +139,6 @@ function conventionalLabelColumn(columns: string[]) {
     if (names.has(name)) return names.get(name)!
   }
   return columns.find((column) => /^(label|class|target|category)/.test(normalized(column))) || ''
-}
-
-function formatDuration(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds))
-  if (total < 60) return `${total}s`
-  return `${Math.floor(total / 60)}m ${total % 60}s`
 }
 
 function hexCellStyle(row: number, col: number, diameter: number): React.CSSProperties {
@@ -642,6 +638,10 @@ function App() {
 
   const isCategoryVisible = (category: string) => selectedCategories === null
     ? !hiddenCategories.includes(category) : selectedCategories.includes(category)
+  const legendFilterKey = groupedColors && (selectedCategories !== null || hiddenCategories.length)
+    ? JSON.stringify({ column: colorColumn, mode: selectedCategories !== null ? 'include' : 'exclude',
+        categories: [...(selectedCategories ?? hiddenCategories)].sort() }) : ''
+  const visibleNeighbor = (point: Point) => !legendFilterKey || isCategoryVisible(pointCategory(point, colorColumn))
   const toggleCategory = (category: string) => {
     const toggle = (categories: string[]) => categories.includes(category)
       ? categories.filter((item) => item !== category) : [...categories, category]
@@ -1063,6 +1063,18 @@ function App() {
     return () => { live = false }
   }, [run?.id, run?.status, viewBounds])
 
+  // Deselect an anchor when the legend hides it, even outside the viewport.
+  useEffect(() => {
+    if (!legendFilterKey || !selectedId) return
+    const point = view?.points?.find(point => point.id === selectedId) ??
+      (neighborCenter?.id === selectedId && neighborCenter.metadata ? { ...neighborCenter, metadata: neighborCenter.metadata } : undefined)
+    const category = point ? pointCategory(point, colorColumn)
+      : !coloringClusters && detail?.id === selectedId ? String(detail.metadata?.[colorColumn] ?? '') : undefined
+    if (category !== undefined && !isCategoryVisible(category)) {
+      setSelectedId(''); setSelectedPoint(null); setDetailOpen(false)
+    }
+  }, [legendFilterKey, selectedId, view, neighborCenter, detail])
+
   useEffect(() => {
     if (!run || !dataset || !selectedId || run.status !== 'succeeded') { setDetail(null); setNeighbors([]); setNeighborCenter(null); setSourcePreviews({}); return }
     let live = true
@@ -1077,10 +1089,31 @@ function App() {
       })
     const radius = Math.floor(gridSize / 2)
     const capacity = gridShape === 'hex' ? 3 * radius * (radius + 1) : gridSize * gridSize - 1
-    const neighborKey = `${run.id}|${selectedId}|${capacity}`
+    const neighborKey = JSON.stringify([run.id, selectedId, capacity, legendFilterKey])
+    const getNeighbors = async (): Promise<NeighborResponse> => {
+      if (legendFilterKey) {
+        const cached = fullViewCache.current.get(run.id)
+        if (cached?.points && cached.points.length === cached.visible_count) {
+          const result = nearestVisiblePoints(cached.points, selectedId, capacity, visibleNeighbor)
+          if (result) return result
+        }
+      }
+      const params = new URLSearchParams({ item_id: selectedId, count: String(capacity) })
+      if (legendFilterKey) params.set('legend_filter', legendFilterKey)
+      const local = await api<NeighborResponse>(`/api/runs/${run.id}/neighbors?${params}`)
+      if (!legendFilterKey || local.legend_filtered) return local
+      // A running server may predate the filtered-neighbor endpoint. Use the
+      // complete map (not the viewport) without interrupting its active fits.
+      const full = await api<View>(`/api/runs/${run.id}/view?limit=1000000`)
+      if (!full.points || full.points.length !== full.visible_count) throw new Error('Filtered neighbors require the current server version or a map of at most 1,000,000 points.')
+      if (full.points.length <= 125000) remember(fullViewCache.current, run.id, full, 5)
+      const result = nearestVisiblePoints(full.points, selectedId, capacity, visibleNeighbor)
+      if (!result) throw new Error('Selected point not found in the current map.')
+      return result
+    }
     const neighborPromise = neighborsCache.current.get(neighborKey)
       ? Promise.resolve(neighborsCache.current.get(neighborKey)!)
-      : api<NeighborResponse>(`/api/runs/${run.id}/neighbors?item_id=${encodeURIComponent(selectedId)}&count=${capacity}`).then((local) => {
+      : getNeighbors().then((local) => {
         remember(neighborsCache.current, neighborKey, local, 300)
         return local
       })
@@ -1104,7 +1137,7 @@ function App() {
       })))
     }).catch((e) => { if (live) setError((e as Error).message) })
     return () => { live = false }
-  }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape])
+  }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape, legendFilterKey])
 
   // Use the same viewport/legend selection as refitting, but score the existing
   // two-dimensional coordinates. Results never mutate or replace the map.
@@ -1387,7 +1420,7 @@ function App() {
     }
     if (!selectedId || !view || neighborCenter?.id !== selectedId) return cells
     const available = cells.filter((cell) => !cell.center)
-    const sorted = neighbors.filter((point) => point.id !== selectedId).sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))
+    const sorted = neighbors.filter((point) => point.id !== selectedId && visibleNeighbor(point)).sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))
     const maxDistance = sorted.at(-1)?.distance || 1
     const placed = new Map<string, Point>()
     for (const point of sorted) {
@@ -1408,7 +1441,7 @@ function App() {
       if (best) placed.set(`${best.row}-${best.col}`, point)
     }
     return cells.map((cell) => cell.center ? cell : { ...cell, point: placed.get(`${cell.row}-${cell.col}`) })
-  }, [gridSize, gridShape, selectedId, neighbors, view, neighborCenter])
+  }, [gridSize, gridShape, selectedId, neighbors, view, neighborCenter, legendFilterKey])
 
   const visibleNeighborhood = useMemo(() => gridCells.flatMap((cell) => cell.point ? [cell.point] : []), [gridCells])
 

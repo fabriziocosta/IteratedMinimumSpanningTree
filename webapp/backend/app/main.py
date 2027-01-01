@@ -1792,8 +1792,43 @@ def viewport_outliers(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _neighbor_legend_rows(run, dataset, items, clusters, legend_filter):
+    """Return sorted original row indices eligible for local inspection."""
+    if not legend_filter:
+        return None
+    try:
+        spec = json.loads(legend_filter)
+        column = spec["column"]
+        mode = spec["mode"]
+        labels = spec["categories"]
+        if mode not in ("include", "exclude") or not isinstance(labels, list) or any(not isinstance(v, str) for v in labels):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(400, "Invalid legend filter.")
+    if column == CLUSTER_COLUMN:
+        if clusters is None:
+            raise HTTPException(400, "This map does not have cluster assignments.")
+        categories = [f"Cluster {int(c) + 1}" for c in clusters]
+    elif isinstance(column, str) and column in dataset["metadata_columns"]:
+        def category(item):
+            value = item.get("metadata", {}).get(column)
+            if value is None:
+                return ""
+            if isinstance(value, bool):
+                return str(value).lower()
+            if isinstance(value, float) and value.is_integer():
+                return str(int(value))
+            return str(value)
+        categories = [category(item) for item in items]
+    else:
+        raise HTTPException(400, "Invalid legend column.")
+    selected = set(labels)
+    return np.asarray([i for i, label in enumerate(categories)
+                       if (label in selected) == (mode == "include")], dtype=np.intp)
+
+
 @app.get("/api/runs/{run_id}/neighbors")
-def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500), legend_filter: str | None = None) -> dict[str, Any]:
     run = store.run(run_id)
     if not run or run["status"] != "succeeded":
         raise HTTPException(409, "Run is not ready.")
@@ -1806,7 +1841,16 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
     xy = _xy(coords)
     clusters = load_run_clusters(run, len(xy))
     index = index_by_id[item_id]
-    distances, indexes = _tree(run_id, coords).query(xy[index], k=min(count + 1, len(items)))
+    eligible = _neighbor_legend_rows(run, dataset, items, clusters, legend_filter)
+    if eligible is None:
+        distances, indexes = _tree(run_id, coords).query(xy[index], k=min(count + 1, len(items)))
+    elif index not in eligible:
+        distances, indexes = [], []
+    else:
+        eligible = eligible[eligible != index]
+        all_distances = np.linalg.norm(xy[eligible] - xy[index], axis=1)
+        ranked = np.argsort(all_distances, kind="stable")[:count]
+        distances, indexes = all_distances[ranked], eligible[ranked]
     sizes = store.visual_sizes(dataset["id"], dataset["modality"])
     if sizes:
         sizes = _run_rows(run, sizes)
@@ -1821,10 +1865,11 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
             **_map_size_fields(items[int(neighbor_index)], sizes, int(neighbor_index)),
             **cluster_field(clusters, int(neighbor_index)),
         })
-    center = {"id": item_id, "x": float(xy[index, 0]), "y": float(xy[index, 1])}
+    center = {"id": item_id, "x": float(xy[index, 0]), "y": float(xy[index, 1]),
+              "metadata": items[index].get("metadata", {})}
     center.update(_map_size_fields(items[index], sizes, index))
     center.update(cluster_field(clusters, index))
-    return {"center": center, "neighbors": result}
+    return {"center": center, "neighbors": result, "legend_filtered": eligible is not None}
 
 
 @app.get("/api/runs/{run_id}/agreement")
