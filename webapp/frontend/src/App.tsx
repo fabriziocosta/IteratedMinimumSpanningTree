@@ -1858,8 +1858,15 @@ function App() {
         <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }, { value: 'agreement', label: 'Agreement' }]} /> : undefined} />
         {ready && inspectionMode === 'agreement' ? <>
           <div className="agreement-controls">
-            <label>Neighbors (k)<input type="number" min={1} max={100} value={agreementK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setAgreementK(n) }} /></label>
-            {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}
+            {selectedId && <button type="button" className={`agreement-anchor agreement-anchor-${dataset?.modality ?? 'tabular'}`}
+              title="Open the selected anchor item" aria-label={`Inspect selected anchor ${selectedId}`} onClick={() => setDetailOpen(true)}>
+              <div className="agreement-anchor-preview"><NeighborPreview item={detail?.id === selectedId ? detail : sourcePreviews[selectedId]} fontSize={Math.max(10, neighborTextFontSize)} /></div>
+              <span className="agreement-anchor-label"><small>Selected point</small><strong>{selectedId}</strong></span>
+            </button>}
+            <div className="agreement-control-values">
+              {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}
+              <label>Neighbors (k)<input type="number" min={1} max={100} value={agreementK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setAgreementK(n) }} /></label>
+            </div>
           </div>
           {!run?.feature_path ? <div className="neighborhood-empty"><strong>No input features available</strong><span>Fit a map with saved input features to compare neighborhoods.</span></div>
             : !selectedId ? <div className="neighborhood-empty"><strong>Select a point on the map</strong><span>Compare its nearest neighbors in input space and the current embedding.</span></div>
@@ -1867,7 +1874,7 @@ function App() {
             : !activeAgreement ? <div className="neighborhood-empty" role="status">Comparing neighborhoods…</div>
             : activeAgreement.k === 0 ? <div className="neighborhood-empty">Include at least two points in the embedding.</div>
             : <>
-              <div className="agreement-context">Anchor: <strong>{selectedId}</strong> · {activeAgreement.metric} input distance · entire current map</div>
+              <div className="agreement-context">{activeAgreement.metric} input distance · entire current map</div>
               <div className="agreement-groups" aria-label="Neighborhood agreement groups">
                 {AGREEMENT_GROUPS.map(group => {
                   const points = activeAgreement.neighbors.filter(point => point.category === group.category)
