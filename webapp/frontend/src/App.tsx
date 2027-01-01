@@ -250,6 +250,14 @@ function App() {
   const localRefit = run?.settings.viewport_refit
   const globalRefitSource = localRefit?.root_run_id ?? localRefit?.source_run_id
   const nestedRefit = !!localRefit && globalRefitSource !== localRefit.source_run_id
+  // Remember the exact last visited child (including nested refits reached
+  // directly from the root). Saved direct children provide a refresh fallback.
+  const forwardRefits = useRef(new Map<string, string>())
+  const visitedViewports = useRef(new Map<string, Bounds>())
+  const rememberedChildId = forwardRefits.current.get(runId)
+  const savedForward = runs.find(entry => entry.id === rememberedChildId && entry.status === 'succeeded'
+    && entry.settings.viewport_refit && (entry.settings.viewport_refit.source_run_id === runId || entry.settings.viewport_refit.root_run_id === runId))
+    ?? runs.find(entry => entry.status === 'succeeded' && entry.settings.viewport_refit?.source_run_id === runId)
   const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
   const mapPalette = useMemo(() => {
@@ -674,6 +682,7 @@ function App() {
     if (!bounds && (target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
     const root = plotRef.current as PlotRoot | null
     const sourceBounds = actualViewport(root)
+    if (sourceBounds) remember(visitedViewports.current, sourceId, sourceBounds, 100)
     const size = root?._fullLayout?._size
     const destBounds = fitViewportAspect(bounds ?? target.bounds, size?.w ?? root?.clientWidth ?? 1, size?.h ?? root?.clientHeight ?? 1)
     if (root && sourceBounds && root.data?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -715,6 +724,17 @@ function App() {
 
   const backToMap = async (id: string, bounds: Bounds | null) => {
     if (!run || viewportBusy) return
+    remember(forwardRefits.current, id, run.id, 100)
+    await navigateSavedMap(id, visitedViewports.current.get(id) ?? bounds)
+  }
+
+  const openSavedRefit = async () => {
+    if (!savedForward || viewportBusy) return
+    await navigateSavedMap(savedForward.id, visitedViewports.current.get(savedForward.id) ?? null)
+  }
+
+  const navigateSavedMap = async (id: string, bounds: Bounds | null) => {
+    if (!run || viewportBusy) return
     const token = ++transitionSequence.current
     setError(''); setMapMotion('loading')
     try { await transitionToMap(id, bounds, run.id, token) }
@@ -750,7 +770,10 @@ function App() {
         result = next
         setRuns((all) => all.map((entry) => entry.id === next.id ? next : entry))
       }
-      if (result.status === 'succeeded') await transitionToMap(result.id, null, sourceId, token)
+      if (result.status === 'succeeded') {
+        remember(forwardRefits.current, sourceId, result.id, 100)
+        await transitionToMap(result.id, null, sourceId, token)
+      }
       else if (result.status !== 'cancelled') setError(result.error || 'Viewport refit did not finish.')
     } catch (e) { if (current()) setError((e as Error).message) }
     finally {
@@ -1722,6 +1745,9 @@ function App() {
               disabled={!run?.feature_path || !view || viewportBusy}
               title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
               onClick={() => void refitViewport()}><StudioIcon name="focus" />{viewportBusy ? (mapMotion === 'animating' ? 'Animating…' : 'Refitting…') : 'Refit viewport'}</button>}
+            {ready && savedForward && <button type="button" className="secondary-button viewport-refit-action"
+              disabled={viewportBusy} title="Reopen the saved refit without recomputing it"
+              onClick={() => void openSavedRefit()}><StudioIcon name="forward" />Forward to refit</button>}
             {nestedRefit && localRefit && <button type="button" className="secondary-button viewport-refit-action"
               disabled={viewportBusy || !runs.some((entry) => entry.id === localRefit.source_run_id)}
               onClick={() => void backToMap(localRefit.source_run_id, localRefit.bounds)}><StudioIcon name="back" />Back one level</button>}
@@ -1833,6 +1859,7 @@ const STUDIO_ICONS = {
   display: 'M3 4h18v13H3zM8 21h8m-4-4v4',
   focus: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m-4-12v6m-3-3h6',
   back: 'M19 12H5m6-6-6 6 6 6',
+  forward: 'M5 12h14m-6-6 6 6-6 6',
   scatter: 'M4 4v16h16 M9 14h.1m4-4h.1m4 3h.1m2-7h.1',
   file: 'M5 2h10l4 4v16H5zM14 2v5h5M8 12h8m-8 4h8',
   folder: 'M3 8V5h7l2 2h8v2M3 8h16a2 2 0 0 1 2 2l-2 8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',

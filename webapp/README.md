@@ -364,3 +364,9 @@ and colors, with bold red rings identifying the listed candidates. The list
 shows LOF and reciprocal-neighbor counts; double-click a candidate to inspect
 its source item. A high rank identifies a candidate, not proof of an anomaly.
 No refit or new saved map is created.
+
+The **Back to global** / **Back one level** buttons return to the original
+viewport. **Forward to refit** reopens the last visited saved child with the
+same animated transition, without another fit; reopening the app also offers
+the most recent completed direct child. Repeating **Refit viewport** with
+the same selected points, source and fit settings reuses a completed map.

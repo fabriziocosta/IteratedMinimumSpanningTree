@@ -1388,6 +1388,16 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
     estimator["n_msts"] = min(estimator.get("n_msts", _EXPLORER_FIT_DEFAULTS["n_msts"]), max(1, len(rows) // 2))
     if len(rows) <= max(estimator.get("mst_neighbors", 15), 2 * estimator["n_msts"]) + 1:
         estimator["include_knn_attraction"] = False
+    # A completed deterministic viewport fit is reusable when the selected rows,
+    # parent, inherited parameters and alignment policy have not changed.
+    for candidate in store.runs(source["dataset_id"]):
+        settings = candidate["settings"]
+        lineage = settings.get("viewport_refit") or {}
+        if (candidate["status"] == "succeeded" and lineage.get("source_run_id") == run_id
+                and lineage.get("rows") == rows and lineage.get("align_to_source", False) == align_to_source
+                and settings.get("estimator") == estimator
+                and candidate.get("coordinate_path") and Path(candidate["coordinate_path"]).is_file()):
+            return candidate
     local = store.create_run(source["dataset_id"], {
         "estimator": estimator,
         "vectorizer": base.get("vectorizer", {}),

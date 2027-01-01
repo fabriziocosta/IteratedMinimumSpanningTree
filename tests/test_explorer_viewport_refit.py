@@ -145,3 +145,29 @@ def test_align_requested_local_map_preserves_source_and_nearest_neighbors(tmp_pa
         np.testing.assert_allclose(np.load(result["coordinate_path"]),target,atol=1e-5)
         np.testing.assert_array_equal(np.load(cp),target)
         assert main.pick_point(refit["id"],*target[2])["id"]=="2"
+
+
+def test_completed_refit_reused_for_same_rows_but_not_changed_selection(tmp_path):
+    s = Store(tmp_path)
+    ds = s.create_dataset("Cache", "tabular", [{"id": str(i), "vector": [float(i), 1.]} for i in range(5)])
+    source = s.create_run(ds["id"], {"estimator": {"n_epochs": 4}}, "Source")
+    xy = np.column_stack([np.arange(5.), np.zeros(5)])
+    cp, fp = s.run_dir(source["id"]) / "coordinates.npy", s.run_dir(source["id"]) / "features.npy"
+    np.save(cp, xy); np.save(fp, xy)
+    s.update_run(source["id"], status="succeeded", coordinate_path=str(cp), feature_path=str(fp))
+    bounds = {"xmin": -.1, "xmax": 2.1, "ymin": -1., "ymax": 1.}
+    with patch.object(main, "store", s):
+        initial = main.refit_viewport(source["id"], {"bounds": bounds, "align_to_source": True}, BackgroundTasks())
+        with patch.object(main, "IteratedMinimumSpanningTreeEmbedder") as estimator:
+            estimator.return_value.fit_transform.return_value = xy[:3]
+            main._run_fit(initial["id"])
+        assert s.run(initial["id"])["status"] == "succeeded"
+        tasks = BackgroundTasks()
+        reopened = main.refit_viewport(source["id"], {"bounds": {**bounds, "xmax": 2.5}, "align_to_source": True}, tasks)
+        assert reopened["id"] == initial["id"]
+        assert reopened["status"] == "succeeded"
+        assert not tasks.tasks
+        other = main.refit_viewport(source["id"], {"bounds": {**bounds, "xmax": 3.5}, "align_to_source": True}, BackgroundTasks())
+        assert other["id"] != initial["id"]
+        unaligned = main.refit_viewport(source["id"], {"bounds": bounds}, BackgroundTasks())
+        assert unaligned["id"] != initial["id"]
