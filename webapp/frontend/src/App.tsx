@@ -2066,10 +2066,10 @@ function App() {
         <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }, { value: 'agreement', label: 'Agreement' }]} /> : undefined} />
         {ready && inspectionMode === 'agreement' ? <>
           <div className="agreement-controls">
-            {selectedId && <button type="button" className={`agreement-anchor agreement-anchor-${dataset?.modality ?? 'tabular'}`}
-              title="Open the selected anchor item" aria-label={`Inspect selected anchor ${selectedId}`} onClick={() => setDetailOpen(true)}>
-              <div className="agreement-anchor-preview"><NeighborPreview item={detail?.id === selectedId ? detail : sourcePreviews[selectedId]} fontSize={Math.max(10, neighborTextFontSize)} /></div>
-              <span className="agreement-anchor-label"><small>Selected point</small><strong>{selectedId}</strong></span>
+            {selectedId && <button type="button" className="outlier-item agreement-item agreement-anchor"
+              style={{ '--agreement-color': '#425c77' } as React.CSSProperties} title="Open the selected anchor item" aria-label={`Inspect selected anchor ${selectedId}`} onClick={() => setDetailOpen(true)}>
+              <div className="outlier-preview agreement-preview agreement-anchor-preview"><NeighborPreview item={detail?.id === selectedId ? detail : sourcePreviews[selectedId]} fontSize={neighborTextFontSize} /></div>
+              <span className="outlier-item-info agreement-anchor-label"><strong>{selectedId}</strong><span>Selected point</span></span>
             </button>}
             <div className="agreement-control-values">
               {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}
