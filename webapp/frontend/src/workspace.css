@@ -785,28 +785,35 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .class-legend-actions button:disabled { visibility: hidden; }
 .explorer-views .class-legend-actions button:is(:hover, :focus-visible) { text-decoration: underline; }
 
-/* The collapsed Neighborhood fits in an icon-sized right rail. */
-.explorer-workspace > .explorer-views.has-neighborhood-rail {
-  --neighborhood-rail-size: 40px;
-  grid-template-columns: minmax(0, 1fr) var(--neighborhood-rail-size);
+/* All three columns can shrink to the same icon-sized rail. */
+.explorer-workspace { --column-rail-size:40px; }
+.heading-icon-button { display:grid; place-items:center; flex:0 0 16px; width:16px; height:16px; padding:0; border:0; background:transparent; color:inherit; cursor:pointer; border-radius:3px; }
+.heading-icon-button:hover { background:var(--action-hover); }
+.sidebar-rail-button {
+  display:none;
+  width:var(--column-rail-size); height:var(--column-rail-size);
+  place-items:center; padding:0; border:1px solid #dce3eb; border-radius:4px;
+  background:var(--card-heading); color:var(--blue); cursor:pointer;
 }
-.explorer-views.has-neighborhood-rail > .neighborhood-panel[data-collapsed="true"] {
-  width: var(--neighborhood-rail-size);
-  height: var(--neighborhood-rail-size);
+.sidebar-rail-button:hover { background:var(--action-hover); }
+.parameters-sidebar[data-rail="true"] { width:var(--column-rail-size); min-width:var(--column-rail-size); overflow:visible; }
+.parameters-sidebar[data-rail="true"] > :not(.sidebar-rail-button) { display:none; }
+.parameters-sidebar[data-rail="true"] > .sidebar-rail-button { display:grid; }
+@media (min-width:721px) {
+  .explorer-workspace.has-sidebar-rail { grid-template-columns:var(--column-rail-size) minmax(0,1fr); }
 }
-.explorer-views.has-neighborhood-rail .neighborhood-panel > .panel-heading {
-  height: 100%;
-  min-height: 0;
-  padding: 0;
+.explorer-workspace > .explorer-views.has-neighborhood-rail { grid-template-columns:minmax(0,1fr) var(--column-rail-size); }
+.explorer-workspace > .explorer-views.has-map-rail { grid-template-columns:var(--column-rail-size) minmax(0,1fr); }
+.explorer-workspace > .explorer-views.has-map-rail.has-neighborhood-rail { grid-template-columns:repeat(2,var(--column-rail-size)); }
+.explorer-views > .panel[data-collapsed="true"] { width:var(--column-rail-size); height:var(--column-rail-size); }
+.explorer-views > .panel[data-collapsed="true"] > .panel-heading { height:100%; min-height:0; padding:0; }
+.explorer-views > .panel[data-collapsed="true"] .panel-heading > h2 { display:none; }
+.explorer-views > .panel[data-collapsed="true"] .panel-heading > .card-caret { flex:1 1 auto; width:100%; height:100%; border-radius:0; }
+.explorer-views > .panel[data-collapsed="true"] .card-caret:focus-visible { outline-offset:-3px; }
+@media (max-width:720px) {
+  .explorer-workspace > .explorer-views:is(.has-map-rail,.has-neighborhood-rail) { grid-template-columns:minmax(0,1fr); }
+  .explorer-workspace > .explorer-views.has-map-rail.has-neighborhood-rail { grid-template-columns:repeat(2,var(--column-rail-size)); }
 }
-.explorer-views.has-neighborhood-rail .neighborhood-panel .panel-heading > h2 { display: none; }
-.explorer-views.has-neighborhood-rail .neighborhood-panel .panel-heading > .card-caret {
-  flex: 1 1 auto;
-  width: 100%;
-  height: 100%;
-  border-radius: 0;
-}
-.explorer-views.has-neighborhood-rail .neighborhood-panel .card-caret:focus-visible { outline-offset: -3px; }
 
 .global-plot[data-viewport-busy="true"] .js-plotly-plot { pointer-events: none; }
 .viewport-transition-status { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--surface, #fff); color:var(--muted, #718096); border:1px solid var(--line, #e2e6ed); border-radius:4px; padding:6px 9px; font-size:11px; white-space:nowrap; z-index:3; pointer-events:none; box-shadow:0 2px 8px #0001; }
@@ -1305,3 +1312,6 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-shell .parameters-sidebar .server-card > summary::after { content:none; }
 .parameters-sidebar .server-card:not([open]) > summary.studio-section-heading { border-bottom:0; border-radius:3px; }
 .server-card:not([open]) .card-chevron { transform:rotate(-90deg); }
+/* Override the generic sidebar form-button height for compact header controls. */
+.explorer-shell .explorer-workspace .parameters-sidebar .studio-section-heading > .heading-icon-button { height:16px; min-height:16px; }
+.explorer-shell .explorer-workspace .parameters-sidebar[data-rail="true"] > .sidebar-rail-button { height:var(--column-rail-size); min-height:var(--column-rail-size); }

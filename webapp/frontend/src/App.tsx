@@ -155,7 +155,7 @@ function hexCellStyle(row: number, col: number, diameter: number): React.CSSProp
   }
 }
 
-type CardId = 'data' | 'dataset' | 'embedding' | 'imste' | 'display' | 'map' | 'neighborhood' | 'item' | 'tuning'
+type CardId = 'sidebar' | 'data' | 'dataset' | 'embedding' | 'imste' | 'display' | 'map' | 'neighborhood' | 'item' | 'tuning'
 const COLLAPSED_CARDS_KEY = 'imste-explorer-collapsed-cards'
 
 function CardCaret({ title, collapsed, onToggle, compactIcon }: {
@@ -177,16 +177,17 @@ function App() {
   useEffect(() => {
     try { sessionStorage.setItem(COLLAPSED_CARDS_KEY, JSON.stringify([...collapsedCards])) } catch { /* Storage is optional. */ }
   }, [collapsedCards])
-  const cardCaret = (id: CardId, title: string) => <CardCaret title={title} collapsed={collapsedCards.has(id)}
-    compactIcon={id === 'neighborhood' ? <StudioIcon name="grid" /> : undefined} onToggle={() => {
+  const toggleCard = (id: CardId) => {
     setCollapsedCards((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
-    if (id === 'map') requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
-  }} />
+  }
+  const cardCaret = (id: CardId, title: string) => <CardCaret title={title} collapsed={collapsedCards.has(id)}
+    compactIcon={id === 'neighborhood' ? <StudioIcon name="grid" /> : id === 'map' ? <StudioIcon name="scatter" /> : id === 'item' ? <StudioIcon name="file" /> : undefined}
+    onToggle={() => toggleCard(id)} />
   const [initialSession] = useState(loadExplorerSession)
   const [datasetsLoaded, setDatasetsLoaded] = useState(false)
   const [datasets, setDatasets] = useState<Dataset[]>([])
@@ -1486,12 +1487,14 @@ function App() {
   const busy = !!run && runningStatus(run.status)
   const imageUsesPixels = dataset?.modality === 'image' && vectorizer.method !== 'embeddinggemma'
   const ready = run?.status === 'succeeded'
-  const neighborhoodRail = (!ready || !detailOpen) && collapsedCards.has('neighborhood')
+  const sidebarRail = collapsedCards.has('sidebar')
+  const mapRail = collapsedCards.has('map')
+  const neighborhoodRail = collapsedCards.has(ready && detailOpen ? 'item' : 'neighborhood')
   useEffect(() => {
     // Plotly's resize handler needs a notification when only its grid cell changes.
     const frame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
     return () => cancelAnimationFrame(frame)
-  }, [neighborhoodRail])
+  }, [sidebarRail, mapRail, neighborhoodRail])
   const pcaInput = String(vectorizer.pca_dimensions ?? (modality === 'tabular' || imageUsesPixels ? 0 : 50))
   const invalidPca = (modality === 'tabular' || modality === 'image' || modality === 'text' && vectorizer.method !== 'embeddinggemma') &&
     (!pcaInput.trim() || !Number.isSafeInteger(Number(pcaInput)) || Number(pcaInput) < 0)
@@ -1688,10 +1691,11 @@ function App() {
       <div className="studio-progress-slot">{progress && <StudioProgress {...progress} />}</div>
     </header>
 
-    <div className="explorer-workspace">
-      <aside className="parameters-sidebar" aria-label="Parameters">
+    <div className={`explorer-workspace${sidebarRail ? ' has-sidebar-rail' : ''}`}>
+      <aside className="parameters-sidebar" aria-label="Parameters" data-rail={sidebarRail}>
+        <button type="button" className="sidebar-rail-button" title="Expand parameters column" aria-label="Expand parameters column" aria-expanded={false} onClick={() => toggleCard('sidebar')}><StudioIcon name="database" /></button>
         <section className="map-entry-card" aria-labelledby="data-heading" data-collapsed={collapsedCards.has('data')}>
-          <StudioHeading icon="database" id="data-heading" caret={cardCaret('data', 'Data')}>Data</StudioHeading>
+          <StudioHeading icon="database" id="data-heading" onIconClick={() => toggleCard('sidebar')} iconLabel="Collapse parameters column" caret={cardCaret('data', 'Data')}>Data</StudioHeading>
           <div className="data-entry-body">
           <div className="map-entry-actions">
             <button type="button" className={setupMode === 'open' ? 'active' : ''} disabled={workflowBusy || openingMap}
@@ -2100,9 +2104,9 @@ function App() {
         }} />
       </aside>
 
-    <section className={`panels explorer-views${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
+    <section className={`panels explorer-views${mapRail ? ' has-map-rail' : ''}${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
-        <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
+        <PanelHeading icon="scatter" onIconClick={() => toggleCard('map')} iconLabel="Collapse Global view column" caret={mapRail ? cardCaret('map', 'Global view') : undefined} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="viewport-refit-action" aria-label="Refit viewport"
               disabled={!run?.feature_path || !view || viewportBusy}
@@ -2138,7 +2142,7 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }]} /> : undefined} />
+        <PanelHeading icon="grid" title="Inspect" onIconClick={() => toggleCard('neighborhood')} iconLabel="Collapse Inspect column" caret={neighborhoodRail ? cardCaret('neighborhood', 'Inspect') : undefined} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }]} /> : undefined} />
         {ready && inspectionMode === 'agreement' ? <>
           {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>
             <span className="agreement-swatch" aria-hidden="true" /><strong>Selected point</strong>
@@ -2234,7 +2238,7 @@ function App() {
       </article> :
 
       <article className="panel detail-panel" data-collapsed={collapsedCards.has('item')}>
-        <PanelHeading icon="file" title="Selected item" caret={cardCaret('item', 'Selected item')} trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
+        <PanelHeading icon="file" title="Selected item" onIconClick={() => toggleCard('item')} iconLabel="Collapse Selected item column" caret={neighborhoodRail ? cardCaret('item', 'Selected item') : undefined} trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
           {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>{selectedId ? "Loading selected item…" : "Choose an item from the map or neighborhood."}</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p style={{ fontSize: `${selectedTextFontSize}px` }}>{detail.text}</p></div> : detail.modality === 'tabular' ? <VectorDetail key={detail.id} values={detail.vector ?? []} names={detail.feature_names ?? []} /> : renderGraph()}
         </div>
@@ -2292,8 +2296,12 @@ function StudioIcon({ name }: { name: keyof typeof STUDIO_ICONS }) {
   return <svg className="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={STUDIO_ICONS[name]} /></svg>
 }
 
-function StudioHeading({ icon, children, id, caret }: { icon: keyof typeof STUDIO_ICONS; children: string; id?: string; caret: React.ReactNode }) {
-  return <h2 className="studio-section-heading" id={id} aria-label={children}><StudioIcon name={icon} />{children}{caret}</h2>
+function HeadingIcon({ icon, onClick, label }: { icon: keyof typeof STUDIO_ICONS; onClick?: () => void; label?: string }) {
+  return onClick ? <button type="button" className="heading-icon-button" aria-label={label} title={label} onClick={onClick}><StudioIcon name={icon} /></button> : <StudioIcon name={icon} />
+}
+
+function StudioHeading({ icon, children, id, caret, onIconClick, iconLabel }: { icon: keyof typeof STUDIO_ICONS; children: string; id?: string; caret: React.ReactNode; onIconClick?: () => void; iconLabel?: string }) {
+  return <h2 className="studio-section-heading" id={id} aria-label={children}><HeadingIcon icon={icon} onClick={onIconClick} label={iconLabel} />{children}{caret}</h2>
 }
 
 function FileIntake({ file, accept, fileLabel, onChange, pending, action, onImport, folderName, onFolder, hideAction }: { file: File | null; accept: string; fileLabel: string; onChange: (file: File) => void; pending: boolean; action: string; onImport?: () => void; folderName?: string; onFolder?: (files: FileList) => void; hideAction?: boolean }) {
@@ -2361,8 +2369,8 @@ function JsonField({ label, value, onChange }: { label: string; value: unknown; 
   }} />{invalid && <small>Enter valid JSON.</small>}</label>
 }
 
-function PanelHeading({ icon, title, trailing, caret, count }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode; caret: React.ReactNode; count?: number }) {
-  return <div className="panel-heading"><h2><StudioIcon name={icon} /><span className="panel-title">{title}</span>{count !== undefined && <span className="viewport-point-count" title="Points currently visible in the viewport">{count.toLocaleString()} {count === 1 ? 'point' : 'points'}</span>}</h2>{trailing}{caret}</div>
+function PanelHeading({ icon, title, trailing, caret, count, onIconClick, iconLabel }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode; caret?: React.ReactNode; count?: number; onIconClick?: () => void; iconLabel?: string }) {
+  return <div className="panel-heading"><h2><HeadingIcon icon={icon} onClick={onIconClick} label={iconLabel} /><span className="panel-title">{title}</span>{count !== undefined && <span className="viewport-point-count" title="Points currently visible in the viewport">{count.toLocaleString()} {count === 1 ? 'point' : 'points'}</span>}</h2>{trailing}{caret}</div>
 }
 
 const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item?: Item; fontSize?: number }) {
