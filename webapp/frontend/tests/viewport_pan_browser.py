@@ -86,9 +86,25 @@ def check(page, base, session, mode):
         k=page.get_by_role("slider",name="Neighbors (k)",exact=True)
         numeric=page.get_by_role("spinbutton",name="Neighbors (k) value",exact=True)
         assert k.input_value()==numeric.input_value()=="15"
+        previous=page.locator(".agreement-score").inner_text()
+        before=k.bounding_box()
+        old_tiles=page.locator(".agreement-groups .agreement-item").count()
+        pending=[]
+        def hold(route):
+            pending.append(route)
+        page.route("**/agreement?**",hold)
         k.fill("20")
         assert numeric.input_value()=="20"
+        page.wait_for_function("document.querySelector('.agreement-score')?.getAttribute('aria-busy')==='true'")
+        page.wait_for_timeout(250)
+        assert pending
+        assert page.locator(".agreement-score").inner_text()==previous
+        assert page.locator(".agreement-groups .agreement-item").count()==old_tiles
+        assert k.bounding_box()==before, "Slider must not move while agreement is pending"
+        pending[0].continue_()
+        page.unroute("**/agreement?**",hold)
         page.wait_for_function("document.querySelector('.agreement-score')?.textContent.includes('/20 preserved')")
+        assert k.bounding_box()==before, "Slider must remain fixed when the new score arrives"
         numeric.fill("17")
         assert k.input_value()=="17"
         page.get_by_role("button",name="Decrease neighbors (k)",exact=True).click()

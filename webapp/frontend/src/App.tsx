@@ -357,7 +357,7 @@ function App() {
   const [pathError, setPathError] = useState<{ key: string; message: string } | null>(null)
   const [pathPreviews, setPathPreviews] = useState<Record<string, Item>>({})
   const [agreementK, setAgreementK] = useState(15)
-  const [agreementResult, setAgreementResult] = useState<{ key: string; result: AgreementResponse } | null>(null)
+  const [agreementResult, setAgreementResult] = useState<{ key: string; context: string; result: AgreementResponse } | null>(null)
   const [agreementError, setAgreementError] = useState<{ key: string; message: string } | null>(null)
   const [agreementPreviews, setAgreementPreviews] = useState<Record<string, Item>>({})
   const [agreementFocus, setAgreementFocus] = useState<{ key: string; id: string } | null>(null)
@@ -1136,17 +1136,21 @@ function App() {
     return () => controller.abort()
   }, [dataset?.id, activeOutliers])
 
+  const agreementContextKey = JSON.stringify([run?.id, selectedId])
   const agreementKey = JSON.stringify([run?.id, selectedId, agreementK])
-  const activeAgreement = inspectionMode === 'agreement' && agreementResult?.key === agreementKey ? agreementResult.result : null
+  // Keep the last completed result for the same map and anchor during a
+  // change of k. Do not blank the score, previews, or map highlights.
+  const activeAgreement = inspectionMode === 'agreement' && selectedId && agreementResult?.context === agreementContextKey ? agreementResult.result : null
   const activeAgreementError = agreementError?.key === agreementKey ? agreementError.message : null
-  const focusedAgreementId = agreementFocus?.key === agreementKey ? agreementFocus.id : null
+  const agreementUpdating = !!(inspectionMode === 'agreement' && selectedId && run?.feature_path && !activeAgreementError && agreementResult?.key !== agreementKey)
+  const focusedAgreementId = agreementFocus?.key === agreementContextKey ? agreementFocus.id : null
   useEffect(() => {
     if (inspectionMode !== 'agreement' || !run || run.status !== 'succeeded' || !selectedId || !run.feature_path || viewportBusy) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       api<AgreementResponse>(`/api/runs/${run.id}/agreement?item_id=${encodeURIComponent(selectedId)}&k=${agreementK}`, { signal: controller.signal })
         .then(result => {
-          if (!controller.signal.aborted) { setAgreementResult({ key: agreementKey, result }); setAgreementError(null) }
+          if (!controller.signal.aborted) { setAgreementResult({ key: agreementKey, context: agreementContextKey, result }); setAgreementError(null) }
         }).catch((error: Error) => {
           if (!controller.signal.aborted) setAgreementError({ key: agreementKey, message: error.message })
         })
@@ -1158,7 +1162,12 @@ function App() {
     if (!dataset || !activeAgreement?.neighbors.length) { setAgreementPreviews({}); return }
     const controller = new AbortController()
     const ids = activeAgreement.neighbors.map(point => point.id)
-    setAgreementPreviews({})
+    const readCachedPreviews = () => Object.fromEntries(ids.flatMap(id => {
+      const preview = previewCache.current.get(`${dataset.id}|${id}`)
+      return preview ? [[id, preview]] : []
+    }))
+    // Reuse visible previews immediately; only new neighbors are fetched.
+    setAgreementPreviews(readCachedPreviews())
     const missing = ids.filter(id => !previewCache.current.has(`${dataset.id}|${id}`))
     void (async () => {
       try {
@@ -1170,17 +1179,14 @@ function App() {
           if (controller.signal.aborted) return
           previews.forEach(preview => remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500))
         }
-        if (!controller.signal.aborted) setAgreementPreviews(Object.fromEntries(ids.flatMap(id => {
-          const preview = previewCache.current.get(`${dataset.id}|${id}`)
-          return preview ? [[id, preview]] : []
-        })))
+        if (!controller.signal.aborted) setAgreementPreviews(readCachedPreviews())
       } catch { /* IDs and ranks remain available without previews. */ }
     })()
     return () => controller.abort()
   }, [dataset?.id, activeAgreement])
 
   const focusAgreementPoint = (point: AgreementPoint) => {
-    setAgreementFocus({ key: agreementKey, id: point.id })
+    setAgreementFocus({ key: agreementContextKey, id: point.id })
     const bounds = actualViewport(plotRef.current as PlotRoot | null) ?? viewBounds
     if (!bounds || (groupedColors && !isCategoryVisible(pointCategory(point, colorColumn)))) return
     if (point.x < bounds.xmin || point.x > bounds.xmax || point.y < bounds.ymin || point.y > bounds.ymax) {
@@ -2374,13 +2380,17 @@ function App() {
               <span className="outlier-item-info agreement-anchor-label"><strong>{selectedId}</strong></span>
             </button>}
             <div className="agreement-control-values">
-              {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}
+              <span className="agreement-score" aria-busy={agreementUpdating} aria-live="polite"
+                title={agreementUpdating && activeAgreement ? 'Previous result while updating neighborhood size' : activeAgreementError ? activeAgreementError : undefined}>
+                <strong>{activeAgreement ? `${activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%` : '—%'}</strong>
+                <span>{activeAgreement ? `${activeAgreement.shared}/${activeAgreement.k} preserved` : '— preserved'}</span>
+              </span>
               <MapAppearanceSlider label="Neighbors (k)" value={agreementK} min={1} max={100} step={1} valueText={String(agreementK)} onChange={setAgreementK} />
             </div>
           </div>
           {!run?.feature_path ? <div className="neighborhood-empty"><strong>No input features available</strong><span>Fit a map with saved input features to compare neighborhoods.</span></div>
             : !selectedId ? <div className="neighborhood-empty"><strong>Select a point on the map</strong><span>Compare its nearest neighbors in input space and the current embedding.</span></div>
-            : activeAgreementError ? <div className="neighborhood-empty" role="alert">{activeAgreementError}</div>
+            : activeAgreementError && !activeAgreement ? <div className="neighborhood-empty" role="alert">{activeAgreementError}</div>
             : !activeAgreement ? <div className="neighborhood-empty" role="status">Comparing neighborhoods…</div>
             : activeAgreement.k === 0 ? <div className="neighborhood-empty">Include at least two points in the embedding.</div>
             : <>
@@ -2406,7 +2416,7 @@ function App() {
                 })}
               </div>
             </>}
-          <div className="panel-footer neighborhood-footer" role="status">{activeAgreement ? `${activeAgreement.total.toLocaleString()} map points · k=${activeAgreement.k} · Click a tile to locate it` : 'Input features vs. 2D embedding'}</div>
+          <div className="panel-footer neighborhood-footer" role="status">{activeAgreementError && activeAgreement ? `Update failed · previous k=${activeAgreement.k}` : agreementUpdating && activeAgreement ? `Updating… · showing k=${activeAgreement.k}` : activeAgreement ? `${activeAgreement.total.toLocaleString()} map points · k=${activeAgreement.k} · Click a tile to locate it` : 'Input features vs. 2D embedding'}</div>
         </> : ready && inspectionMode === 'outliers' ? <>
           <div className="outlier-controls">
             <MapAppearanceSlider label="Neighbors (k)" value={outlierK} min={1} max={100} step={1} valueText={String(outlierK)} onChange={setOutlierK} />

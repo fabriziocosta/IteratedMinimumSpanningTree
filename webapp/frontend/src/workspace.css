@@ -1426,3 +1426,8 @@ main.explorer-shell { --header-offset: var(--header-height); }
   .path-controls > .path-actions { order:2; margin-left:0; }
   .path-controls > .path-hint { order:3; }
 }
+
+
+/* Reserve the score's exact row while computing, including the initial placeholder. */
+.agreement-control-values .agreement-score { min-height:25px; height:25px; align-items:baseline; flex:0 0 25px; font-variant-numeric:tabular-nums; }
+.agreement-control-values .agreement-score strong { line-height:25px; }
