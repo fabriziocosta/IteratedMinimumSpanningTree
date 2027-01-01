@@ -10,12 +10,21 @@ export const PALETTES = {
   turbo: { label: 'Turbo', colors: ['#30123b','#3f9bfd','#77fe69','#fac626','#c92903','#4962dc','#18d5cc','#b6f536','#f36b19','#7a0403','#4657c9','#c8ef34'] },
 } as const
 
+// Sequential palettes use ordered stops, unlike the categorical palettes above.
+export const AGREEMENT_PALETTES = {
+  plasma: { label: 'Plasma', colors: ['#0d0887','#41049d','#6a00a8','#8f0da4','#b12a90','#cc4778','#e16462','#f2844b','#fca636','#fcce25','#f0f921'] },
+  viridis: { label: 'Viridis', colors: ['#440154','#482475','#414487','#355f8d','#2a788e','#21918c','#22a884','#44bf70','#7ad151','#bddf26','#fde725'] },
+  blues: { label: 'Blues', colors: ['#f7fbff','#deebf7','#c6dbef','#9ecae1','#6baed6','#4292c6','#2171b5','#08519c','#08306b'] },
+  ylgn: { label: 'Yellow–Green', colors: ['#ffffe5','#f7fcb9','#d9f0a3','#addd8e','#78c679','#41ab5d','#238443','#006837','#004529'] },
+} as const
+export type AgreementPaletteId = keyof typeof AGREEMENT_PALETTES
+
 export type PaletteId = keyof typeof PALETTES
 export type Outline = 'none' | 'white' | 'black'
-export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number; sizeContrast: number; transparency: number }
+export type PlotlyAppearance = { palette: PaletteId; outline: Outline; dotSize: number; sizeContrast: number; transparency: number; sizeByAgreement: boolean; agreementPalette: AgreementPaletteId }
 
 const KEY = 'imste-explorer-plotly-appearance'
-const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100, sizeContrast: 1, transparency: 16 }
+const DEFAULT: PlotlyAppearance = { palette: 'explorer', outline: 'none', dotSize: 100, sizeContrast: 1, transparency: 16, sizeByAgreement: false, agreementPalette: 'plasma' }
 
 export function loadAppearance(): PlotlyAppearance {
   try {
@@ -28,6 +37,8 @@ export function loadAppearance(): PlotlyAppearance {
       outline: saved?.outline === 'white' || saved?.outline === 'black' ? saved.outline : DEFAULT.outline,
       dotSize: Number.isFinite(size) ? Math.max(50, Math.min(300, Math.round(size / 5) * 5)) : DEFAULT.dotSize,
       sizeContrast: Number.isFinite(contrast) ? Math.min(3, Math.max(0, Math.round(10 * contrast) / 10)) : DEFAULT.sizeContrast,
+      sizeByAgreement: saved?.sizeByAgreement === true,
+      agreementPalette: Object.hasOwn(AGREEMENT_PALETTES, saved?.agreementPalette) ? saved.agreementPalette : DEFAULT.agreementPalette,
       transparency: Number.isFinite(transparency) ? Math.min(100, Math.max(0, Math.round(transparency))) : DEFAULT.transparency,
     }
   } catch { return DEFAULT }
@@ -52,4 +63,11 @@ export function contrastMarkerDiameter(value: number | undefined, reference: num
   const normalized = typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.log1p(value) / Math.log1p(reference) : 1
   return scale * Math.min(28, Math.max(3, 8 * normalized ** contrast))
+}
+
+// Keep zero-agreement points visible and preserve an equal-size setting at
+// contrast 0. A midpoint score has the base diameter at every contrast.
+export function agreementMarkerDiameter(fraction: number | undefined, contrast: number, scale: number, base = 8) {
+  const agreement = typeof fraction === 'number' && Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : .5
+  return scale * Math.min(28, Math.max(2.5, base * (.5 + agreement) ** contrast))
 }

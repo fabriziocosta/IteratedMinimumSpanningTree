@@ -1435,4 +1435,4 @@ main.explorer-shell { --header-offset: var(--header-height); }
 /* A continuous agreement legend rather than discrete label swatches. */
 .explorer-views .agreement-color-legend { display:flex; align-items:center; justify-content:center; gap:7px; min-height:30px; padding:4px 10px; flex-wrap:nowrap; font-size:11px; color:var(--muted); }
 .agreement-color-legend strong { color:var(--ink); font-weight:600; white-space:nowrap; }
-.agreement-plasma-ramp { flex:0 1 200px; width:200px; min-width:35px; height:9px; border-radius:2px; }
+.agreement-color-ramp { flex:0 1 200px; width:200px; min-width:35px; height:9px; border-radius:2px; }

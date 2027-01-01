@@ -365,13 +365,30 @@ def check_agreement_colors(page, base, session):
     page.goto(base)
     page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
     selector=page.get_by_role("combobox",name="Color by metadata")
+    size_toggle=page.get_by_role("switch",name="Size by agreement",exact=True)
+    size_toggle.check()
+    page.wait_for_function("""()=>{const t=document.querySelector('.global-plot .js-plotly-plot')?.data?.find(t=>t.meta!=='map-highlight');return Array.isArray(t?.marker?.size)&&Array.isArray(t?.text)&&new Set(t.marker.size).size>1&&typeof t.marker.color==='string'}""")
+    assert page.get_by_role("slider",name="Size contrast",exact=True).is_visible()
     selector.select_option("@imste/agreement")
     page.wait_for_function("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot');return gd?.data?.some(t=>Array.isArray(t.marker?.color)&&t.marker.cmin===0&&t.marker.cmax===1)}""")
+    assert page.evaluate("""()=>{const t=document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1);const pairs=t.marker.color.map((v,i)=>[v,t.marker.size[i]]).sort((a,b)=>a[0]-b[0]);return pairs.at(-1)[1]>pairs[0][1]&&pairs.every((v,i)=>i===0||v[1]>=pairs[i-1][1])}""")
+    contrast=page.get_by_role("slider",name="Size contrast",exact=True)
+    contrast.fill("0")
+    page.wait_for_function("""()=>new Set(document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.size).size===1""")
+    contrast.fill("1")
+    page.wait_for_function("""()=>new Set(document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.size).size>1""")
+    size_toggle.uncheck()
+    page.wait_for_function("""()=>typeof document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.size==='number'""")
     values=page.evaluate("""()=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.color""")
     assert len(values)>0 and all(0<=value<=1 for value in values)
     assert len(set(values))>1, "Nontrivial map must have different agreement fractions"
     assert page.locator(".agreement-color-legend").inner_text()=="Agreement · k=15\n0%\n100%"
-    assert page.get_by_text("Color palette",exact=True).locator("select").is_disabled() if page.get_by_text("Color palette",exact=True).locator("select").count() else True
+    palette=page.get_by_role("combobox",name="Color palette",exact=True)
+    assert palette.locator("option").all_inner_texts()==["Plasma","Viridis","Blues","Yellow–Green"]
+    for name, color in [("viridis","#440154"),("blues","#f7fbff"),("ylgn","#ffffe5"),("plasma","#0d0887")]:
+        palette.select_option(name)
+        page.wait_for_function("""color=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.colorscale[0][1]===color""",arg=color)
+    assert palette.input_value()=="plasma"
     initial=page.evaluate("""()=>{const t=document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1);return Object.fromEntries(t.customdata.map((id,i)=>[id,t.marker.color[i]]))}""")
     box=page.locator(".global-plot").bounding_box()
     page.mouse.move(box["x"]+box["width"]*.45,box["y"]+box["height"]*.5)

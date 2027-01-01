@@ -18,8 +18,8 @@ import { StudioProgress, RunQualitySummary, type RunQuality } from './StudioProg
 import { GraphvizDetail } from './GraphViewport'
 import { ForceGraphDetail } from './ForceGraphDetail'
 import { ForceLayoutSettings, useForceLayoutOptions } from './ForceLayoutSettings'
-import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor, contrastMarkerDiameter, SIZE_REFERENCE } from './plotlyAppearance'
-import type { Outline, PaletteId } from './plotlyAppearance'
+import { EXPLORER_PALETTE as CLASS_PALETTE, PALETTES, AGREEMENT_PALETTES, loadAppearance, saveAppearance, markerLine, paletteColor, contrastMarkerDiameter, agreementMarkerDiameter, SIZE_REFERENCE } from './plotlyAppearance'
+import type { Outline, PaletteId, AgreementPaletteId } from './plotlyAppearance'
 import { graphLabelColor } from './graphLabelColor'
 import { isRetiredFitOption, loadExplorerSession, saveExplorerSession, withoutRetiredFitOptions } from './explorerSession'
 import { version as explorerVersion } from '../package.json'
@@ -60,8 +60,6 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 
 const CLUSTER_COLUMN = '@imste/cluster'
 const AGREEMENT_COLUMN = '@imste/agreement'
-const AGREEMENT_PLASMA = ['#0d0887','#41049d','#6a00a8','#8f0da4','#b12a90','#cc4778','#e16462','#f2844b','#fca636','#fcce25','#f0f921']
-const AGREEMENT_COLORSCALE = AGREEMENT_PLASMA.map((color, i) => [i/(AGREEMENT_PLASMA.length-1), color] as [number, string])
 type AgreementColorResponse = { status: 'running' | 'ready' | 'error'; k: number; metric: string; values?: number[]; progress?: number; message?: string }
 function clusterLabel(cluster?: number) {
   return cluster === undefined ? '' : `Cluster ${cluster}`
@@ -256,8 +254,6 @@ function App() {
   const coloringAgreement = colorColumn === AGREEMENT_COLUMN
   const agreementColorCache = useRef(new Map<string, AgreementColorResponse>())
   const [agreementColorState, setAgreementColorState] = useState<{ runId: string; response: AgreementColorResponse } | null>(null)
-  const activeAgreementColors = coloringAgreement && agreementColorState?.runId === run?.id ? agreementColorState?.response : undefined
-  const agreementColorValues = activeAgreementColors?.status === 'ready' ? activeAgreementColors.values : undefined
   const coloringClusters = colorColumn === CLUSTER_COLUMN
   const [metadataCategories, setCategoryValues] = useState<string[]>([])
   const categoryValues = useMemo(() => coloringClusters
@@ -314,6 +310,12 @@ function App() {
     ?? runs.find(entry => entry.status === 'succeeded' && entry.settings.viewport_refit?.source_run_id === runId)
   const [forceOptions, setForceOptions] = useForceLayoutOptions()
   const [plotAppearance, setPlotAppearance] = useState(loadAppearance)
+  const agreementPalette = AGREEMENT_PALETTES[plotAppearance.agreementPalette].colors
+  const agreementColorscale = useMemo(() => agreementPalette.map((color, i) => [i/(agreementPalette.length-1), color] as [number, string]), [agreementPalette])
+  const sizingAgreement = !!agreementColorAvailable && plotAppearance.sizeByAgreement
+  const needsAgreement = coloringAgreement || sizingAgreement
+  const activeAgreementColors = needsAgreement && agreementColorState?.runId === run?.id ? agreementColorState?.response : undefined
+  const agreementColorValues = activeAgreementColors?.status === 'ready' ? activeAgreementColors.values : undefined
   const mapPalette = useMemo(() => {
     const colors = PALETTES[plotAppearance.palette].colors
     if (!coloringClusters || clusterCount <= colors.length) return colors
@@ -1318,7 +1320,7 @@ function App() {
   }, [dataset?.id, pathTiles])
 
   useEffect(() => {
-    if (!coloringAgreement || !run?.id || !agreementColorAvailable) return
+    if (!needsAgreement || !run?.id || !agreementColorAvailable) return
     const runId = run.id
     const cached = agreementColorCache.current.get(runId)
     if (cached) { setAgreementColorState({ runId, response: cached }); return }
@@ -1339,7 +1341,7 @@ function App() {
     setAgreementColorState({ runId, response: { status: 'running', progress: 0, k: 15, metric: '' } })
     void poll()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [coloringAgreement, run?.id, agreementColorAvailable])
+  }, [needsAgreement, run?.id, agreementColorAvailable])
 
   const plotGroups = useMemo(() => {
     const points = view?.points || []
@@ -1405,18 +1407,28 @@ function App() {
     const { groups, grouped, count } = plotGroups
     const scale = plotAppearance.dotSize / 100
     const size = (count > 3000 ? 5 : 8) * scale
-    const sizedMarkers = !!dataset && dataset.modality !== 'tabular'
+    const originallySized = !!dataset && dataset.modality !== 'tabular'
+    const sizedMarkers = sizingAgreement || originallySized
     const reference = dataset && dataset.modality !== 'tabular' ? SIZE_REFERENCE[dataset.modality] : 200
-    const pointSize = (value?: number) => contrastMarkerDiameter(value, reference, plotAppearance.sizeContrast, scale)
+    const rowById = sizingAgreement ? new Map((view?.points ?? []).map(point => [point.id, point.row])) : null
+    const agreementAt = (id: string, row?: number) => {
+      const index = row ?? rowById?.get(id)
+      return index === undefined ? undefined : agreementColorValues?.[index]
+    }
+    const pointSize = (value: number | undefined, id: string, row?: number) => sizingAgreement
+      ? agreementMarkerDiameter(agreementAt(id, row), plotAppearance.sizeContrast, scale, originallySized ? 8 : count > 3000 ? 5 : 8)
+      : originallySized ? contrastMarkerDiameter(value, reference, plotAppearance.sizeContrast, scale) : size
+    const pointMarkerSize = (point: { id: string; row?: number; word_count?: number; item_size?: number }) => pointSize(point.word_count ?? point.item_size, point.id, point.row)
     const line = markerLine(plotAppearance.outline)
     const traces: Data[] = (grouped || count ? groups : []).map((group, index) => ({
       type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
-      marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line,
+      marker: { size: sizedMarkers ? group.sizes.map((value, i) => pointSize(value, group.ids[i], group.rows[i])) : size, line,
         ...(coloringAgreement && agreementColorValues
-          ? { color: group.rows.map(row => row === undefined ? 0 : agreementColorValues[row] ?? 0), cmin: 0, cmax: 1, colorscale: AGREEMENT_COLORSCALE, showscale: false }
+          ? { color: group.rows.map(row => row === undefined ? 0 : agreementColorValues[row] ?? 0), cmin: 0, cmax: 1, colorscale: agreementColorscale, showscale: false }
           : { color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' }) },
       visible: !grouped || isCategoryVisible(group.name),
-      hovertemplate: coloringAgreement && agreementColorValues ? `Agreement (k=${activeAgreementColors?.k ?? 15}): %{marker.color:.0%}<br>ID: %{customdata}<extra></extra>` : grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
+      ...(sizingAgreement && !coloringAgreement && agreementColorValues ? { text: group.ids.map((id,i) => `${Math.round(100*(agreementAt(id,group.rows[i]) ?? 0))}%`) } : {}),
+      hovertemplate: coloringAgreement && agreementColorValues ? `Agreement (k=${activeAgreementColors?.k ?? 15}): %{marker.color:.0%}<br>ID: %{customdata}<extra></extra>` : grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}${sizingAgreement && agreementColorValues ? '<br>Agreement: %{text}' : ''}<extra></extra>` : `ID: %{customdata}${sizingAgreement && agreementColorValues ? '<br>Agreement: %{text}' : ''}<extra></extra>`,
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
     // Move the largest class behind the others without changing its palette slot.
@@ -1430,7 +1442,7 @@ function App() {
     if (outlined.length) traces.push({
       type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
-      marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#f00028', width: 2.8 } },
+      marker: { size: sizedMarkers ? outlined.map((point) => pointMarkerSize(point) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#f00028', width: 2.8 } },
       hoverinfo: 'skip', name: inspectionMode === 'outliers' ? 'Outlier candidates' : 'Neighborhood items', showlegend: false,
     })
     if (inspectionMode === 'agreement' && activeAgreement) {
@@ -1440,7 +1452,7 @@ function App() {
         if (matching.length) traces.push({
           type: 'scattergl', mode: 'markers', meta: 'map-highlight',
           x: matching.map(point => point.x), y: matching.map(point => point.y), customdata: matching.map(point => point.id),
-          marker: { size: matching.map(point => (sizedMarkers ? pointSize(point.word_count ?? point.item_size) : size) + line.width + (point.id === focusedAgreementId ? 10 : 5)),
+          marker: { size: matching.map(point => pointMarkerSize(point) + line.width + (point.id === focusedAgreementId ? 10 : 5)),
             color: 'rgba(0, 0, 0, 0)', line: { color: group.color, width: 2.8 } },
           hoverinfo: 'skip', name: `Agreement: ${group.label}`, showlegend: false,
         })
@@ -1451,7 +1463,7 @@ function App() {
       traces.push({
         type: 'scattergl', mode: 'markers', meta: 'map-highlight',
         x: matches.map(p => p.x), y: matches.map(p => p.y), customdata: matches.map(p => p.id),
-        marker: { size: sizedMarkers ? matches.map(p => pointSize(p.word_count ?? p.item_size) + line.width + 4) : size + line.width + 4,
+        marker: { size: sizedMarkers ? matches.map(p => pointMarkerSize(p) + line.width + 4) : size + line.width + 4,
           color: 'rgba(0,0,0,0)', line: { color: '#247f9b', width: 2 } },
         hoverinfo: 'skip', name: 'Path instances', showlegend: false,
       })
@@ -1467,11 +1479,11 @@ function App() {
       : null
     if (selectedMapPoint && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: [selectedMapPoint.x], y: [selectedMapPoint.y], customdata: [selectedId],
-      marker: { size: (sizedMarkers ? pointSize(selectedMapPoint.word_count ?? selectedMapPoint.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: SELECTED_INSTANCE_BLUE, width: 3.5 } },
+      marker: { size: pointMarkerSize(selectedMapPoint) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: SELECTED_INSTANCE_BLUE, width: 3.5 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, coloringAgreement, agreementColorValues, activeAgreementColors?.k, visibleNeighborhood, inspectionMode, matchedPath, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
+  }, [plotGroups, coloringAgreement, sizingAgreement, agreementColorscale, agreementColorValues, activeAgreementColors?.k, visibleNeighborhood, inspectionMode, matchedPath, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl' && trace.meta !== 'map-highlight'
@@ -2249,8 +2261,10 @@ function App() {
           <section className="plot-appearance" aria-label="Map appearance">
             <MapAppearanceSlider label="Dot size" min={50} max={300} step={5} unit="%" value={plotAppearance.dotSize}
               valueText={`${plotAppearance.dotSize}%`} onChange={(dotSize) => setPlotAppearance((current) => ({ ...current, dotSize }))} />
-            {dataset?.modality !== 'tabular' && <MapAppearanceSlider label="Size contrast" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast}
-              title={dataset?.modality === 'image'
+            {agreementColorAvailable && <BooleanSwitch label="Size by agreement" checked={sizingAgreement}
+              onChange={sizeByAgreement => setPlotAppearance(current => ({ ...current, sizeByAgreement }))} />}
+            {(dataset?.modality !== 'tabular' || sizingAgreement) && <MapAppearanceSlider label="Size contrast" min={0} max={3} step={0.1} value={plotAppearance.sizeContrast}
+              title={sizingAgreement ? 'Size reflects the fraction of 15 preserved input-space neighbors. Zero makes all dots equal.' : dataset?.modality === 'image'
                 ? 'Size reflects original image width × height in pixels. Zero makes all dots equal.'
                 : dataset?.modality === 'graph'
                   ? 'Size reflects the number of nodes plus edges. Zero makes all dots equal.'
@@ -2265,8 +2279,11 @@ function App() {
               <label className="field"><span>Marker outline</span><select value={plotAppearance.outline} onChange={(e) => setPlotAppearance((current) => ({ ...current, outline: e.target.value as Outline }))}>
                 <option value="none">None</option><option value="white">White</option><option value="black">Black</option>
               </select></label>
-              <label className="field"><span>Color palette</span><select value={coloringAgreement ? 'plasma' : plotAppearance.palette} disabled={coloringAgreement} onChange={(e) => setPlotAppearance((current) => ({ ...current, palette: e.target.value as PaletteId }))}>
-                {Object.entries(PALETTES).map(([key, palette]) => <option key={key} value={key}>{palette.label}</option>)}
+              <label className="field"><span>Color palette</span><select aria-label="Color palette" value={coloringAgreement ? plotAppearance.agreementPalette : plotAppearance.palette} onChange={e => {
+                const value = e.target.value
+                setPlotAppearance(current => coloringAgreement ? { ...current, agreementPalette: value as AgreementPaletteId } : { ...current, palette: value as PaletteId })
+              }}>
+                {Object.entries(coloringAgreement ? AGREEMENT_PALETTES : PALETTES).map(([key, palette]) => <option key={key} value={key}>{palette.label}</option>)}
               </select></label>
             </div>
           </section>
@@ -2333,12 +2350,14 @@ function App() {
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
           {ready && view && inspectionMode === 'path' && run && !viewportBusy && <PathOverlay plotRef={plotRef} path={activePath} shape={pathShape} width={pathWidth}
             drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathFocus(null); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
+          {ready && sizingAgreement && !coloringAgreement && !agreementColorValues && !viewportBusy &&
+            <span className="viewport-transition-status" role="status">{activeAgreementColors?.status === 'error' ? `Agreement sizing unavailable: ${activeAgreementColors.message}` : `Calculating agreement sizes… ${Math.round(100*(activeAgreementColors?.progress ?? 0))}%`}</span>}
           {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label={coloringAgreement ? "Agreement color legend" : coloringClusters ? "Cluster color legend" : "Class color legend"}>
           {coloringAgreement && <div className="class-legend agreement-color-legend" role="status">
             {activeAgreementColors?.status === 'error' ? <span title={activeAgreementColors.message}>Agreement unavailable: {activeAgreementColors.message}</span>
-              : agreementColorValues ? <><strong>Agreement · k={activeAgreementColors?.k ?? 15}</strong><span>0%</span><span className="agreement-plasma-ramp" style={{ background: `linear-gradient(to right,${AGREEMENT_PLASMA.join(',')})` }} /><span>100%</span></>
+              : agreementColorValues ? <><strong>Agreement · k={activeAgreementColors?.k ?? 15}</strong><span>0%</span><span className="agreement-color-ramp" style={{ background: `linear-gradient(to right,${agreementPalette.join(',')})` }} /><span>100%</span></>
               : <span>Calculating agreement… {Math.round(100 * (activeAgreementColors?.progress ?? 0))}%</span>}
           </div>}
           {groupedColors &&
