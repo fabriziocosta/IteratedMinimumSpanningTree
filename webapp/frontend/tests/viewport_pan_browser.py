@@ -28,7 +28,9 @@ d = s.create_dataset('Pan regression', 'tabular', [
 r = s.create_run(d['id'], {'estimator': {}, 'vectorizer': {}}, 'Map')
 cp = s.run_dir(r['id']) / 'coordinates.npy'
 np.save(cp, xy)
-s.update_run(r['id'], status='succeeded', coordinate_path=str(cp))
+fp = s.run_dir(r['id']) / 'features.npy'
+np.save(fp, xy)
+s.update_run(r['id'], status='succeeded', coordinate_path=str(cp), feature_path=str(fp))
 print(json.dumps({'datasetId': d['id'], 'runId': r['id'],
                   'modality': 'tabular', 'startMode': 'existing',
                   'viewBounds': {'xmin': -6.5, 'xmax': 6.5, 'ymin': -6.5, 'ymax': 6.5},
@@ -39,9 +41,9 @@ print(json.dumps({'datasetId': d['id'], 'runId': r['id'],
 def check(page, base, session, mode):
     page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
     page.goto(base)
-    name = "Neighborhood items" if mode == "Neighbors" else "Outlier candidates"
-    if mode == "Outliers":
-        page.get_by_role("button", name="Outliers", exact=True).click()
+    name = {"Neighbors": "Neighborhood items", "Outliers": "Outlier candidates", "Agreement": "Agreement: Shared"}[mode]
+    if mode != "Neighbors":
+        page.get_by_role("button", name=mode, exact=True).click()
     page.wait_for_function(
         """name => document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t => t.name===name && t.x.length)""",
         arg=name)
@@ -94,7 +96,7 @@ def main():
                     if os.environ.get("CHROME_EXECUTABLE"):
                         options["executable_path"] = os.environ["CHROME_EXECUTABLE"]
                     browser = playwright.chromium.launch(**options)
-                    for mode in ("Neighbors", "Outliers"):
+                    for mode in ("Neighbors", "Outliers", "Agreement"):
                         page = browser.new_page(viewport={"width": 1440, "height": 900})
                         check(page, base, session, mode)
                         page.close()

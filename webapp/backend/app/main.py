@@ -37,6 +37,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .local_refinement import refine_local_map
+from .neighborhood_agreement import neighborhood_agreement
 from .viewport_alignment import align_viewport_coordinates
 from .store import Store
 from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters
@@ -1690,6 +1691,39 @@ def neighbors(run_id: str, item_id: str, count: int = Query(100, ge=1, le=500)) 
     center.update(_map_size_fields(items[index], sizes, index))
     center.update(cluster_field(clusters, index))
     return {"center": center, "neighbors": result}
+
+
+@app.get("/api/runs/{run_id}/agreement")
+def run_neighborhood_agreement(run_id: str, item_id: str, k: int = Query(15, ge=1, le=100)) -> dict[str, Any]:
+    """Inspect exact input-space and map-space neighbors of one anchor."""
+    run = store.run(run_id)
+    if not run or run["status"] != "succeeded":
+        raise HTTPException(409, "Run is not ready.")
+    path = Path(run["feature_path"]) if run.get("feature_path") else None
+    if path is None or not path.is_file():
+        raise HTTPException(409, "Original input features are unavailable for this map.")
+    dataset = store.dataset(run["dataset_id"])
+    items = _run_rows(run, store.summaries(dataset["id"]))
+    index_by_id = {item["id"]: index for index, item in enumerate(items)}
+    if item_id not in index_by_id:
+        raise HTTPException(404, "Item not found.")
+    xy = _xy(_coordinates(run))
+    metric = (run["settings"].get("estimator") or {}).get("metric", "euclidean")
+    try:
+        result = neighborhood_agreement(_load_matrix(path), xy, index_by_id[item_id], k, metric)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    clusters = load_run_clusters(run, len(xy))
+    sizes = store.visual_sizes(dataset["id"], dataset["modality"])
+    if sizes:
+        sizes = _run_rows(run, sizes)
+    for point in result["neighbors"]:
+        index = point["row"]
+        point.update(id=items[index]["id"], x=float(xy[index, 0]), y=float(xy[index, 1]),
+                     metadata=items[index].get("metadata", {}),
+                     **_map_size_fields(items[index], sizes, index), **cluster_field(clusters, index))
+    result.update(metric=metric, item_id=item_id, total=len(xy))
+    return result
 
 
 @app.post("/api/datasets/{dataset_id}/previews")

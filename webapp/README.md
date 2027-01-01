@@ -370,3 +370,16 @@ viewport. **Forward to refit** reopens the last visited saved child with the
 same animated transition, without another fit; reopening the app also offers
 the most recent completed direct child. Repeating **Refit viewport** with
 the same selected points, source and fit settings reuses a completed map.
+
+### Inspect neighborhood agreement
+
+Choose **Agreement** in Inspect and select a map point. The comparison uses
+the exact nearest neighbors of that point in the saved input features
+(the fitted metric) and the current 2D map (Euclidean distance). It compares
+the entire current map, or the saved subset for a viewport refit. With
+`k=15`, the agreement score is the number of shared neighbors divided by
+the effective k; the colors distinguish shared (green), map-only false
+neighbors (red), and input-only missing neighbors (amber). Class legend
+filters hide corresponding outlines but do not change the comparison
+population. Click a preview to locate that point without changing the
+anchor; double-click to inspect it. The feature requires saved input features.

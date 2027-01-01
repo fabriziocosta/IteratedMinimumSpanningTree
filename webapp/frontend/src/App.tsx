@@ -28,6 +28,14 @@ type FitEmphasis = { value: number; label: string; estimator: Record<string, unk
 type Point = { id: string; row?: number; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
 type OutlierPoint = Point & { lof: number; rank: number; mutual_neighbors: number }
 type OutlierResponse = { visible_count: number; k: number; outliers: OutlierPoint[] }
+type AgreementCategory = 'shared' | 'false' | 'missing'
+type AgreementPoint = Point & { category: AgreementCategory; source_rank: number | null; map_rank: number | null; source_distance: number; map_distance: number }
+type AgreementResponse = { k: number; shared: number; total: number; metric: string; item_id: string; neighbors: AgreementPoint[] }
+const AGREEMENT_GROUPS: { category: AgreementCategory; label: string; color: string; description: string }[] = [
+  { category: 'shared', label: 'Shared', color: '#16856c', description: 'Close in both spaces' },
+  { category: 'false', label: 'False neighbors', color: '#dc1836', description: 'Close only on the map' },
+  { category: 'missing', label: 'Missing neighbors', color: '#c47b16', description: 'Close only in input space' },
+]
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
 type Item = { id: string; modality: string; text?: string; vector?: number[]; feature_names?: string[]; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
@@ -299,7 +307,12 @@ function App() {
   const [neighborTextFontSize, setNeighborTextFontSize] = useState(initialSession.neighborTextFontSize)
   const [gridShape, setGridShape] = useState<'square' | 'hex'>(initialSession.gridShape)
   const [neighbors, setNeighbors] = useState<Point[]>([])
-  const [inspectionMode, setInspectionMode] = useState<'neighbors' | 'outliers'>('neighbors')
+  const [inspectionMode, setInspectionMode] = useState<'neighbors' | 'outliers' | 'agreement'>('neighbors')
+  const [agreementK, setAgreementK] = useState(15)
+  const [agreementResult, setAgreementResult] = useState<{ key: string; result: AgreementResponse } | null>(null)
+  const [agreementError, setAgreementError] = useState<{ key: string; message: string } | null>(null)
+  const [agreementPreviews, setAgreementPreviews] = useState<Record<string, Item>>({})
+  const [agreementFocus, setAgreementFocus] = useState<{ key: string; id: string } | null>(null)
   const [outlierK, setOutlierK] = useState(15)
   const [outlierCount, setOutlierCount] = useState(24)
   const [outlierResult, setOutlierResult] = useState<{ key: string; result: OutlierResponse } | null>(null)
@@ -973,6 +986,59 @@ function App() {
     return () => controller.abort()
   }, [dataset?.id, activeOutliers])
 
+  const agreementKey = JSON.stringify([run?.id, selectedId, agreementK])
+  const activeAgreement = inspectionMode === 'agreement' && agreementResult?.key === agreementKey ? agreementResult.result : null
+  const activeAgreementError = agreementError?.key === agreementKey ? agreementError.message : null
+  const focusedAgreementId = agreementFocus?.key === agreementKey ? agreementFocus.id : null
+  useEffect(() => {
+    if (inspectionMode !== 'agreement' || !run || run.status !== 'succeeded' || !selectedId || !run.feature_path || viewportBusy) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      api<AgreementResponse>(`/api/runs/${run.id}/agreement?item_id=${encodeURIComponent(selectedId)}&k=${agreementK}`, { signal: controller.signal })
+        .then(result => {
+          if (!controller.signal.aborted) { setAgreementResult({ key: agreementKey, result }); setAgreementError(null) }
+        }).catch((error: Error) => {
+          if (!controller.signal.aborted) setAgreementError({ key: agreementKey, message: error.message })
+        })
+    }, 120)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [inspectionMode, agreementKey, run?.status, run?.feature_path, viewportBusy])
+
+  useEffect(() => {
+    if (!dataset || !activeAgreement?.neighbors.length) { setAgreementPreviews({}); return }
+    const controller = new AbortController()
+    const ids = activeAgreement.neighbors.map(point => point.id)
+    setAgreementPreviews({})
+    const missing = ids.filter(id => !previewCache.current.has(`${dataset.id}|${id}`))
+    void (async () => {
+      try {
+        for (let offset = 0; offset < missing.length && !controller.signal.aborted; offset += 120) {
+          const previews = await api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+            body: JSON.stringify({ item_ids: missing.slice(offset, offset + 120) }),
+          })
+          if (controller.signal.aborted) return
+          previews.forEach(preview => remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500))
+        }
+        if (!controller.signal.aborted) setAgreementPreviews(Object.fromEntries(ids.flatMap(id => {
+          const preview = previewCache.current.get(`${dataset.id}|${id}`)
+          return preview ? [[id, preview]] : []
+        })))
+      } catch { /* IDs and ranks remain available without previews. */ }
+    })()
+    return () => controller.abort()
+  }, [dataset?.id, activeAgreement])
+
+  const focusAgreementPoint = (point: AgreementPoint) => {
+    setAgreementFocus({ key: agreementKey, id: point.id })
+    const bounds = actualViewport(plotRef.current as PlotRoot | null) ?? viewBounds
+    if (!bounds || (groupedColors && !isCategoryVisible(pointCategory(point, colorColumn)))) return
+    if (point.x < bounds.xmin || point.x > bounds.xmax || point.y < bounds.ymin || point.y > bounds.ymax) {
+      const w = bounds.xmax - bounds.xmin, h = bounds.ymax - bounds.ymin
+      setViewBounds({ xmin: point.x - w / 2, xmax: point.x + w / 2, ymin: point.y - h / 2, ymax: point.y + h / 2 })
+    }
+  }
+
   const fullGraphKey = `${dataset?.id}|${selectedId}|force`
   useEffect(() => {
     if (!detailOpen || run?.status !== 'succeeded' || dataset?.modality !== 'graph' || !selectedId || graphLayout !== 'force') return
@@ -1069,7 +1135,7 @@ function App() {
     // Draw highlights in the same WebGL scene as the point layer. Mixing SVG
     // scatter with scattergl lets the two renderers diverge during viewport moves,
     // particularly in WebKit. Keep the markers transparent inside their red rings.
-    const highlighted = inspectionMode === 'outliers' ? activeOutliers?.outliers ?? [] : visibleNeighborhood
+    const highlighted = inspectionMode === 'outliers' ? activeOutliers?.outliers ?? [] : inspectionMode === 'neighbors' ? visibleNeighborhood : []
     const outlined = grouped
       ? highlighted.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
       : highlighted
@@ -1079,6 +1145,19 @@ function App() {
       marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 2.8 } },
       hoverinfo: 'skip', name: inspectionMode === 'outliers' ? 'Outlier candidates' : 'Neighborhood items', showlegend: false,
     })
+    if (inspectionMode === 'agreement' && activeAgreement) {
+      for (const group of AGREEMENT_GROUPS) {
+        const matching = activeAgreement.neighbors.filter(point => point.category === group.category &&
+          (!grouped || isCategoryVisible(pointCategory(point, colorColumn))))
+        if (matching.length) traces.push({
+          type: 'scattergl', mode: 'markers', meta: 'map-highlight',
+          x: matching.map(point => point.x), y: matching.map(point => point.y), customdata: matching.map(point => point.id),
+          marker: { size: matching.map(point => (sizedMarkers ? pointSize(point.word_count ?? point.item_size) : size) + line.width + (point.id === focusedAgreementId ? 10 : 5)),
+            color: 'rgba(0, 0, 0, 0)', line: { color: group.color, width: 2.8 } },
+          hoverinfo: 'skip', name: `Agreement: ${group.label}`, showlegend: false,
+        })
+      }
+    }
     // Keep the center's larger offset ring separate from the neighbor edges.
     const selectionFiltered = selectedCategories !== null || hiddenCategories.length > 0
     // Do not leave a highlight from a hidden label on an otherwise filtered map.
@@ -1088,11 +1167,11 @@ function App() {
       : null
     if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
-      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 3.5 } },
+      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: inspectionMode === 'agreement' ? '#425c77' : '#dc1836', width: 3.5 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, visibleNeighborhood, inspectionMode, activeOutliers, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
+  }, [plotGroups, visibleNeighborhood, inspectionMode, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl' && trace.meta !== 'map-highlight'
@@ -1776,8 +1855,42 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }]} /> : undefined} />
-        {ready && inspectionMode === 'outliers' ? <>
+        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }, { value: 'agreement', label: 'Agreement' }]} /> : undefined} />
+        {ready && inspectionMode === 'agreement' ? <>
+          <div className="agreement-controls">
+            <label>Neighbors (k)<input type="number" min={1} max={100} value={agreementK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setAgreementK(n) }} /></label>
+            {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}
+          </div>
+          {!run?.feature_path ? <div className="neighborhood-empty"><strong>No input features available</strong><span>Fit a map with saved input features to compare neighborhoods.</span></div>
+            : !selectedId ? <div className="neighborhood-empty"><strong>Select a point on the map</strong><span>Compare its nearest neighbors in input space and the current embedding.</span></div>
+            : activeAgreementError ? <div className="neighborhood-empty" role="alert">{activeAgreementError}</div>
+            : !activeAgreement ? <div className="neighborhood-empty" role="status">Comparing neighborhoods…</div>
+            : activeAgreement.k === 0 ? <div className="neighborhood-empty">Include at least two points in the embedding.</div>
+            : <>
+              <div className="agreement-context">Anchor: <strong>{selectedId}</strong> · {activeAgreement.metric} input distance · entire current map</div>
+              <div className="agreement-groups" aria-label="Neighborhood agreement groups">
+                {AGREEMENT_GROUPS.map(group => {
+                  const points = activeAgreement.neighbors.filter(point => point.category === group.category)
+                  return <section className="agreement-group" key={group.category} style={{ '--agreement-color': group.color } as React.CSSProperties}>
+                    <div className="agreement-group-heading"><span className="agreement-swatch" aria-hidden="true"/><strong>{group.label}</strong><span>{points.length}</span><small>{group.description}</small></div>
+                    {points.length ? <div className="agreement-grid">
+                      {points.map(point => {
+                        const hidden = groupedColors && !isCategoryVisible(pointCategory(point, colorColumn))
+                        return <button type="button" key={point.id} className={`outlier-item agreement-item${focusedAgreementId === point.id ? ' active' : ''}${hidden ? ' agreement-hidden' : ''}`}
+                          onClick={() => focusAgreementPoint(point)}
+                          onDoubleClick={() => { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) }}
+                          title={`${point.id} · Input rank ${point.source_rank ?? 'outside top k'} · Map rank ${point.map_rank ?? 'outside top k'}${hidden ? ' · Hidden by legend' : ' · Click to locate, double-click to inspect'}`}>
+                          <div className="outlier-preview agreement-preview"><NeighborPreview item={agreementPreviews[point.id]} fontSize={neighborTextFontSize} /></div>
+                          <span className="outlier-item-info"><strong>{point.id}</strong><span>In {point.source_rank ?? '—'} · Map {point.map_rank ?? '—'}</span>{hidden && <small>Hidden by legend</small>}</span>
+                        </button>
+                      })}
+                    </div> : <div className="agreement-empty-group">None</div>}
+                  </section>
+                })}
+              </div>
+            </>}
+          <div className="panel-footer neighborhood-footer" role="status">{activeAgreement ? `${activeAgreement.total.toLocaleString()} map points · k=${activeAgreement.k} · Click a tile to locate it` : 'Input features vs. 2D embedding'}</div>
+        </> : ready && inspectionMode === 'outliers' ? <>
           <div className="outlier-controls">
             <label>Neighbors (k)<input type="number" min={1} max={100} value={outlierK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierK(n) }} /></label>
             <label>Top candidates<input type="number" min={1} max={100} value={outlierCount} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierCount(n) }} /></label>
