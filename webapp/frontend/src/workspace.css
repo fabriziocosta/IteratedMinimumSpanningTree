@@ -1298,3 +1298,9 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .parameters-sidebar .dataset-source-actions button { font-size:11px; min-height:36px; }
 .parameters-sidebar .dataset-source-actions .studio-icon { flex:0 0 13px; width:13px; height:13px; }
 .parameters-sidebar .dataset-import-panel { border-top:0; padding-top:0; margin-top:10px; }
+
+/* Server uses the exact same card and header geometry as Data. */
+.explorer-shell .parameters-sidebar .server-card > summary.studio-section-heading { padding:8px 12px; cursor:pointer; }
+.explorer-shell .parameters-sidebar .server-card > summary::after { content:none; }
+.parameters-sidebar .server-card:not([open]) > summary.studio-section-heading { border-bottom:0; border-radius:3px; }
+.server-card:not([open]) .card-chevron { transform:rotate(-90deg); }

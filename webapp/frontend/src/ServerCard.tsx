@@ -130,8 +130,9 @@ export function ServerCard({ icon, restartIcon, onCleanup }: {
     }
   }
 
-  return <details className="pipeline-step server-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>{icon}Server</summary>
+  return <details className="map-entry-card server-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="studio-section-heading">{icon}Server<span className="card-caret" aria-hidden="true"><svg className="card-chevron" viewBox="0 0 12 8"><path d="m2 2 4 4 4-4" /></svg></span></summary>
+    <div className="server-body">
     <dl className="server-stats">
       <div><dt>Uptime</dt><dd>{snapshot ? uptime(snapshot.uptime_seconds) : '—'}</dd></div>
       <div><dt>IMSTE package</dt><dd>{snapshot?.imste_version ?? '—'}</dd></div>
@@ -163,5 +164,6 @@ export function ServerCard({ icon, restartIcon, onCleanup }: {
         </button>
       </div>
     </fieldset>}
+    </div>
   </details>
 }

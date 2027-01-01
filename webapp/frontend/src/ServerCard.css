@@ -1,16 +1,9 @@
-.parameters-sidebar .server-card > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 760;
-}
-.server-card > summary svg, .server-card button svg { width: 15px; height: 15px; color: var(--blue); }
-.server-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
-.server-stats dt, .server-card > p { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.server-card button svg { width: 15px; height: 15px; color: var(--blue); }
+.server-body { padding: 12px; }
+.server-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+.server-stats dt, .server-body > p { color: var(--muted); font-size: 11px; line-height: 1.45; }
 .server-stats dd { margin: 2px 0 0; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.server-card > p { margin: 8px 0; }
+.server-body > p { margin: 8px 0; }
 .parameters-sidebar .server-card .secondary-button { display: flex; gap: 7px; width: max-content; max-width: 100%; margin-inline-start: auto; align-items: center; }
 
 .server-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
