@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import threading
 import time
 import zipfile
@@ -36,6 +37,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
+from .intake_preview import inspect_upload, IMAGE
 from .local_refinement import refine_local_map
 from .neighborhood_agreement import neighborhood_agreement
 from .viewport_alignment import align_viewport_coordinates
@@ -766,6 +768,67 @@ def list_datasets() -> list[dict[str, Any]]:
     return store.datasets()
 
 
+@app.get("/api/maps")
+def saved_map_catalog():
+    """Lightweight cross-dataset picker for completed, existing maps."""
+    entries = []
+    for dataset in store.datasets():
+        if dataset.get("picker_hidden"):
+            continue
+        for run in store.runs(dataset["id"]):
+            if run["status"] != "succeeded" or not run.get("coordinate_path") or not Path(run["coordinate_path"]).is_file():
+                continue
+            lineage = run["settings"].get("viewport_refit") or {}
+            entries.append({"id": run["id"], "dataset_id": dataset["id"], "dataset_name": dataset["name"],
+                            "modality": dataset["modality"], "name": run.get("name") or dataset["name"],
+                            "count": lineage.get("count", dataset["item_count"]), "created_at": run["created_at"]})
+    return sorted(entries, key=lambda entry: entry["created_at"], reverse=True)
+
+
+@app.post("/api/intake/preview")
+async def preview_intake(file: UploadFile = File(...)):
+    """Inspect a chosen file without creating a dataset or fitting anything."""
+    try:
+        if file.size is not None and file.size > 120 * 1024**2:
+            raise ValueError("File is too large to preview automatically; choose its type manually.")
+        return await run_in_threadpool(inspect_upload, file.filename or "dataset", file.file)
+    except (ValueError, OSError, csv.Error, UnicodeError, zipfile.BadZipFile, tarfile.TarError) as exc:
+        raise HTTPException(400, f"Could not preview dataset: {exc}") from exc
+
+
+@app.post("/api/datasets/image-folder")
+async def upload_image_folder(request: Request):
+    """Import images from browser-supplied relative paths (never server file paths)."""
+    from pathlib import PurePosixPath
+    try:
+        length = request.headers.get("content-length")
+        if length and int(length) > 120 * 1024**2 + MAX_MEMBERS * 1024:
+            raise HTTPException(413, "Folder exceeds the 120 MB dataset size limit.")
+        async with request.form(max_files=MAX_MEMBERS, max_fields=2) as form:
+            name = form.get("name")
+            files = form.getlist("files")
+            if not isinstance(name, str) or not name.strip() or not files:
+                raise ValueError("Choose a folder of images.")
+            items = []
+            total = 0
+            for file in files:
+                if not isinstance(file, FormFile) or file.size is None:
+                    raise ValueError("Invalid image file.")
+                path = PurePosixPath(file.filename or "")
+                if path.is_absolute() or ".." in path.parts or path.suffix.lower() not in IMAGE:
+                    continue
+                total += file.size
+                if total > 120 * 1024**2:
+                    raise ValueError("Folder exceeds the 120 MB dataset size limit.")
+                meta = {"label": path.parent.name} if path.parent.name and form.get("folder_labels") == "true" else {}
+                items.append({"id": str(path.with_suffix("")), "asset_path": str(path), "asset_bytes": (await file.read()).hex(), "metadata": meta})
+            if not items:
+                raise ValueError("No supported images found.")
+            return await run_in_threadpool(store.create_dataset, name.strip(), "image", items)
+    except ValueError as exc:
+        raise HTTPException(400, f"Could not read image folder: {exc}") from exc
+
+
 @app.post("/api/datasets/picker-visibility")
 def update_dataset_picker_visibility(request: Request, body: dict[str, Any]):
     server_control.authorize(request, write=True)
@@ -813,6 +876,7 @@ async def upload_dataset(
     modality: str = Form(...),
     text_column: str = Form("text"),
     id_column: str = Form("id"),
+    label_column: str = Form(""),
     file: UploadFile = File(...),
     metadata: UploadFile | None = File(None),
     folder_labels: bool = Form(False),
@@ -840,7 +904,7 @@ async def upload_dataset(
             raise HTTPException(413, "The tabular CSV exceeds the upload limit.")
         if not contents:
             raise ValueError("Uploaded file is empty.")
-        items = await run_in_threadpool(parse_upload, modality, filename, contents, text_column=text_column, id_column=id_column)
+        items = await run_in_threadpool(parse_upload, modality, filename, contents, text_column=text_column, id_column=id_column, label_column=label_column)
         return await run_in_threadpool(store.create_dataset, name, modality, items)
     except (ValueError, csv.Error, zipfile.BadZipFile) as exc:
         raise HTTPException(400, f"Could not read dataset: {exc}") from exc
@@ -924,6 +988,14 @@ def _largest_class(counts: Counter) -> str | None:
     if len(ranked) == 2 and ranked[0][1] > ranked[1][1]:
         return ranked[0][0]
     return None
+
+
+@app.get("/api/datasets/{dataset_id}/sample")
+def dataset_sample(dataset_id: str):
+    if not store.dataset(dataset_id):
+        raise HTTPException(404, "Dataset not found.")
+    ids = store.item_ids(dataset_id)[:4]
+    return source_previews(dataset_id, {"item_ids": ids}) if ids else []
 
 
 @app.get("/api/datasets/{dataset_id}/categories")

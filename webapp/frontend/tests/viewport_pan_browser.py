@@ -69,7 +69,18 @@ def check(page, base, session, mode):
     page.wait_for_function(
         """before => {const r=document.querySelector('.global-plot .js-plotly-plot')._fullLayout.xaxis.range;return r[1]-r[0]<before*.75}""",
         arg=after[1]-after[0])
-    print(f"{mode}: pan and zoom retained; every trace shares the WebGL scene.")
+    selected = json.loads(session)["selectedPoint"]
+    centered = """point => {const p=document.querySelector('.global-plot .js-plotly-plot')._fullLayout;const x=p.xaxis.range,y=p.yaxis.range;return Math.abs((x[0]+x[1])/2-point.x)<1e-5 && Math.abs((y[0]+y[1])/2-point.y)<1e-5}"""
+    page.wait_for_function(centered, arg=selected)
+    # Panning is still free; the minus button recenters on the chosen point.
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 60, y + 35, steps=8)
+    page.mouse.up()
+    page.wait_for_function("""point => {const r=document.querySelector('.global-plot .js-plotly-plot')._fullLayout.xaxis.range;return Math.abs((r[0]+r[1])/2-point.x)>.1}""", arg=selected)
+    page.locator('.modebar-btn[data-title="Zoom out"]').click(force=True)
+    page.wait_for_function(centered, arg=selected)
+    print(f"{mode}: free pan, selection-centered plus/minus, synchronized WebGL traces.")
 
 
 def main():

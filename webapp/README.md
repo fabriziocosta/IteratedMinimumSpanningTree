@@ -383,3 +383,25 @@ neighbors (red), and input-only missing neighbors (amber). Class legend
 filters hide corresponding outlines but do not change the comparison
 population. Click a preview to locate that point without changing the
 anchor; double-click to inspect it. The feature requires saved input features.
+
+### Open or create maps
+
+**Open saved map** searches all completed maps across visible datasets by name,
+dataset, date or point count. Opening a map does not prepare inputs or recompute
+coordinates. It shows a compact current-dataset card and independent Display
+controls.
+
+**Create new map** guides you from a saved dataset or file/folder to a map.
+The upload preview detects supported CSV, JSON, image ZIP, text archive or
+document formats, shows a small preview and suggests ID, text and label roles.
+Review ambiguous roles or override them in Column roles before importing.
+Text and image folders can be selected or dropped; choose subfolder labels
+where appropriate. Existing datasets show representative source previews.
+Choose a feature representation (TF-IDF for text, pixels for images, numeric
+columns for tables, NSPPK for graphs) or a saved feature cache. Create map
+prepares features as needed and fits in one action, retaining progress,
+pause/resume and cancellation. Advanced IMSTE settings are collapsed by
+default; after a successful fit, the setup collapses automatically.
+The Agreement and Outliers contact sheets adapt their tile counts to panel
+width. Zoom in and out center on the selected instance without changing pan
+behavior.

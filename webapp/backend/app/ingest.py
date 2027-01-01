@@ -20,6 +20,7 @@ def parse_upload(
     *,
     text_column: str = "text",
     id_column: str = "id",
+    label_column: str = "",
 ) -> list[dict[str, Any]]:
     try:
         if modality == "text":
@@ -27,7 +28,7 @@ def parse_upload(
         if modality == "image":
             return _parse_images(payload)
         if modality == "tabular":
-            return _parse_tabular(filename, payload, id_column)
+            return _parse_tabular(filename, payload, id_column, label_column)
         if modality == "graph":
             return _parse_graphs(payload)
     except (ValueError, KeyError, UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, csv.Error) as exc:
@@ -35,7 +36,7 @@ def parse_upload(
     raise HTTPException(400, "Modality must be text, image, graph, or tabular.")
 
 
-def _parse_tabular(filename: str, payload: bytes, id_column: str) -> list[dict[str, Any]]:
+def _parse_tabular(filename: str, payload: bytes, id_column: str, label_column: str = "") -> list[dict[str, Any]]:
     """Read finite numeric CSV features without treating labels as input."""
     if not filename.lower().endswith(".csv"):
         raise ValueError("Tabular data must be a UTF-8 CSV file.")
@@ -50,7 +51,8 @@ def _parse_tabular(filename: str, payload: bytes, id_column: str) -> list[dict[s
         if len(row) != len(header):
             raise ValueError(f"CSV row {index} has {len(row)} values; expected {len(header)}.")
     id_index = header.index(id_column) if id_column in header else None
-    declared = [i for i, name in enumerate(header) if i != id_index and name.startswith("feature:")]
+    label_index = header.index(label_column) if label_column and label_column in header else None
+    declared = [i for i, name in enumerate(header) if i not in {id_index, label_index} and name.startswith("feature:")]
     reserved = {"id", "label", "labels", "class", "category", "target", "split", "name", "cell_type"}
     def safe_float(value):
         number = float(value)
@@ -74,7 +76,7 @@ def _parse_tabular(filename: str, payload: bytes, id_column: str) -> list[dict[s
     else:
         features, columns = [], []
         for i, name in enumerate(header):
-            if i != id_index and name.lower() not in reserved and not name.startswith("meta:"):
+            if i not in {id_index, label_index} and name.lower() not in reserved and not name.startswith("meta:"):
                 values = numeric_column(i)
                 if values is not None:
                     features.append(i)
@@ -161,6 +163,8 @@ def _parse_graphs(payload: bytes) -> list[dict[str, Any]]:
     if isinstance(root, dict) and "points" in root and "graphs" not in root:
         raise ValueError("This is a layout file. Use Import layout, or select a graph dataset JSON.")
     graphs = root.get("graphs", root) if isinstance(root, dict) else root
+    if isinstance(graphs, dict) and "nodes" in graphs and "edges" in graphs:
+        graphs = [graphs]
     if not isinstance(graphs, list) or not graphs:
         raise ValueError("Graph JSON must contain a non-empty graphs array.")
     result = []
