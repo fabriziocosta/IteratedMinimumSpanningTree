@@ -2066,7 +2066,7 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }, { value: 'agreement', label: 'Agreement' }]} /> : undefined} />
+        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }]} /> : undefined} />
         {ready && inspectionMode === 'agreement' ? <>
           {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>
             <span className="agreement-swatch" aria-hidden="true" /><strong>Selected point</strong>
@@ -2184,6 +2184,9 @@ const STUDIO_ICONS = {
   layers: 'm2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5',
   settings: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h12m4 0h2 M17 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM11 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  neighbors: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM5 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm14 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM5 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm14 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM6.5 6.5l3.4 3.4m4.2 4.2 3.4 3.4m0-11-3.4 3.4m-4.2 4.2-3.4 3.4',
+  outliers: 'M5 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm1-7a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM19 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
+  agreement: 'M9 6a6 6 0 1 0 0 12A6 6 0 0 0 9 6Zm6 0a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z',
   database: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0Zm0 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
   display: 'M3 4h18v13H3zM8 21h8m-4-4v4',
   focus: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m-4-12v6m-3-3h6',
@@ -2202,14 +2205,14 @@ function RendererToggle<T extends string>({ label, value, options, onChange, var
   label: string
   variant?: 'segmented' | 'tabs'
   value: T
-  options: readonly { value: T; label: string; disabled?: boolean }[]
+  options: readonly { value: T; label: string; disabled?: boolean; icon?: keyof typeof STUDIO_ICONS }[]
   onChange: (value: T) => void
 }) {
   return <div className={variant === 'tabs' ? 'inspection-tabs' : 'shape-toggle renderer-toggle'} role="group" aria-label={label}>
     {options.map((option) => <button key={option.value} type="button"
       className={value === option.value ? 'active' : ''} aria-pressed={value === option.value}
       disabled={option.disabled} title={option.disabled ? `${option.label} is unavailable on this server` : undefined}
-      onClick={() => onChange(option.value)}>{option.label}</button>)}
+      onClick={() => onChange(option.value)}>{option.icon && <StudioIcon name={option.icon} />}{option.label}</button>)}
   </div>
 }
 
