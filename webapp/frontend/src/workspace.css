@@ -1292,3 +1292,9 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .map-edit-settings > .studio-icon { width:14px; height:14px; }
 .map-edit-settings:disabled { opacity:.45; cursor:default; }
 .map-edit-notice { display:flex; flex-direction:column; align-items:flex-start; gap:3px; padding:3px 5px 8px; }
+
+/* Dataset source is a nested, equal two-way choice, not another disclosure. */
+.parameters-sidebar :is(.dataset-intake,.workflow-preprocess) .dataset-source-actions { margin:0 -2px; padding:0 2px; gap:6px; }
+.parameters-sidebar .dataset-source-actions button { font-size:11px; min-height:36px; }
+.parameters-sidebar .dataset-source-actions .studio-icon { flex:0 0 13px; width:13px; height:13px; }
+.parameters-sidebar .dataset-import-panel { border-top:0; padding-top:0; margin-top:10px; }

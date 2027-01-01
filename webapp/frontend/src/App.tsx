@@ -225,6 +225,7 @@ function App() {
   const [workspaceRevision, refreshWorkspace] = useState(0)
   const [savedInputs, setSavedInputs] = useState<{ datasetId: string; entries: Preprocess[] } | null>(null)
   const [preprocess, setPreprocess] = useState<Preprocess | null>(null)
+  const [representationSource, setRepresentationSource] = useState<'saved' | 'new'>('new')
   const [pendingPreprocessId, setPendingPreprocessId] = useState(initialSession.preprocessId)
   const [preprocessing, setPreprocessing] = useState(false)
   const [restoringPipelineConfiguration, setRestoringPipelineConfiguration] = useState(false)
@@ -307,6 +308,8 @@ function App() {
   const [modality, setModality] = useState<'text' | 'image' | 'graph' | 'tabular'>(initialSession.modality)
   const [textColumn, setTextColumn] = useState(initialSession.textColumn)
   const [idColumn, setIdColumn] = useState(initialSession.idColumn)
+  const [datasetSource, setDatasetSource] = useState<'existing' | 'import'>('existing')
+  const [intakeModality, setIntakeModality] = useState<Dataset['modality']>('text')
   const [upload, setUpload] = useState<File | null>(null)
   const [textFolder, setTextFolder] = useState<TextFolder | null>(null)
   const [textMetadata, setTextMetadata] = useState<File | null>(null)
@@ -661,7 +664,6 @@ function App() {
     const sequence = ++intakeSequence.current
     setUpload(file); setTextFolder(null); setTextMetadata(null); setImportNotice(''); setIntakeWarning(''); setIntakePreview(null); setLabelColumn('')
     if (!file) { setIntakeLoading(false); return }
-    invalidateWorkflow(); setDatasetId(''); setColorColumn(''); setTargetColumn('')
     setTextColumn('text'); setIdColumn('id')
     setIntakeLoading(true)
     try {
@@ -669,13 +671,13 @@ function App() {
       const result = await api<IntakePreview>('/api/intake/preview', { method: 'POST', body })
       if (sequence !== intakeSequence.current) return
       setIntakePreview(result)
-      setModality(result.modality === 'layout' ? 'graph' : result.modality)
+      setIntakeModality(result.modality === 'layout' ? 'graph' : result.modality)
       setTextColumn(result.text_column ?? 'text'); setIdColumn(result.id_column ?? 'id'); setLabelColumn(result.label_column ?? '')
     } catch (error) {
       if (sequence !== intakeSequence.current) return
       setIntakeWarning((error as Error).message + ' Choose the data type manually below.')
       const lower = file.name.toLowerCase()
-      setModality(TEXT_FILE.test(lower) || /\.(tgz|tar.gz)$/.test(lower) ? 'text' : lower.endsWith('.csv') ? 'tabular' : lower.endsWith('.zip') ? 'image' : 'graph')
+      setIntakeModality(TEXT_FILE.test(lower) || /\.(tgz|tar.gz)$/.test(lower) ? 'text' : lower.endsWith('.csv') ? 'tabular' : lower.endsWith('.zip') ? 'image' : 'graph')
     } finally { if (sequence === intakeSequence.current) setIntakeLoading(false) }
   }
 
@@ -688,9 +690,8 @@ function App() {
       setError('Choose a folder with at most 25,000 files and 120 MB of data.'); return
     }
     ++intakeSequence.current
-    invalidateWorkflow(); setDatasetId(''); setColorColumn(''); setTargetColumn('')
     const kind = counts.image > counts.text ? 'image' : 'text'
-    setModality(kind); setUpload(null); setTextFolder({ name, documents }); setTextMetadata(null); setError(''); setImportNotice(''); setIntakeWarning(''); setIntakeLoading(false)
+    setIntakeModality(kind); setUpload(null); setTextFolder({ name, documents }); setTextMetadata(null); setError(''); setImportNotice(''); setIntakeWarning(''); setIntakeLoading(false)
     setIntakePreview({ modality: kind, count: counts[kind], counts, columns: [], files: documents.filter(({ path }) => kind === 'image' ? IMAGE_FILE.test(path) : TEXT_FILE.test(path)).slice(0,4).map(({ path }) => path), alternatives: ['text', 'image'].filter(k => counts[k as 'text'|'image']), ambiguous: counts.image && counts.text ? ['modality'] : [] })
   }
   const pickTextFolder = (files: FileList) => {
@@ -700,7 +701,7 @@ function App() {
   }
   const dropDataset = async (event: React.DragEvent) => {
     event.preventDefault()
-    if (uploading || intakeLoading) return
+    if (workflowBusy || intakeLoading) return
     const entry = event.dataTransfer.items[0]?.webkitGetAsEntry?.() as any
     if (entry?.isDirectory) {
       const all: { file: File; path: string }[] = []
@@ -731,28 +732,28 @@ function App() {
     event.preventDefault()
     if ((!upload && !textFolder) || intakeLoading) return
     if (intakePreview?.modality === 'layout' && upload) { await importLayout(upload); return }
-    if (modality === 'text' && intakePreview?.columns.length && !textColumn) { setError('Choose the text column.'); return }
+    if (intakeModality === 'text' && intakePreview?.columns.length && !textColumn) { setError('Choose the text column.'); return }
     setError(''); setImportNotice(''); setUploading(true)
     try {
       const body = new FormData()
       if (textFolder) {
         body.append('name', textFolder.name)
-        for (const { file, path } of textFolder.documents.filter(item => modality === 'image' ? IMAGE_FILE.test(item.path) : item.path === 'metadata.csv' || TEXT_FILE.test(item.path))) body.append('files', file, path)
+        for (const { file, path } of textFolder.documents.filter(item => intakeModality === 'image' ? IMAGE_FILE.test(item.path) : item.path === 'metadata.csv' || TEXT_FILE.test(item.path))) body.append('files', file, path)
       } else if (upload) {
-        body.append('modality', modality); body.append('file', upload)
+        body.append('modality', intakeModality); body.append('file', upload)
         body.append('text_column', textColumn); body.append('id_column', idColumn || '__imste_generated_id__'); body.append('label_column', labelColumn)
       }
-      if (modality === 'text' || textFolder && modality === 'image') {
+      if (intakeModality === 'text' || textFolder && intakeModality === 'image') {
         body.append('folder_labels', String(folderLabels))
         if (textMetadata) body.append('metadata', textMetadata)
       }
       const created = await api<Dataset & { warnings?: string[]; warning_count?: number }>(
-        textFolder ? modality === 'image' ? '/api/datasets/image-folder' : '/api/datasets/text-folder' : '/api/datasets', { method: 'POST', body })
+        textFolder ? intakeModality === 'image' ? '/api/datasets/image-folder' : '/api/datasets/text-folder' : '/api/datasets', { method: 'POST', body })
       const next = await api<Dataset[]>('/api/datasets')
       const selectedLabelName = labelColumn.startsWith('meta:') ? labelColumn.slice(5) : labelColumn
       const selectedLabel = created.metadata_columns.includes(selectedLabelName) ? selectedLabelName : conventionalLabelColumn(created.metadata_columns)
       invalidateWorkflow(); setDatasets(next); setDatasetId(created.id); setRunId(''); setRuns([]); setViewBounds(null); setPreprocess(null); setSelectedId(''); setSelectedPoint(null); setUpload(null); setTextFolder(null); setTextMetadata(null)
-      setColorColumn(selectedLabel); setTargetColumn(''); setIntakePreview(null); setIntakeWarning(''); setSetupMode('create')
+      setColorColumn(selectedLabel); setTargetColumn(''); setIntakePreview(null); setIntakeWarning(''); setModality(created.modality); setDatasetSource('existing'); setSetupMode('create')
       if (created.warnings?.length) {
         const extra = (created.warning_count ?? 0) - created.warnings.length
         setImportNotice([ ...created.warnings, extra > 0 ? `Plus ${extra} more import warnings.` : '' ].filter(Boolean).join(' · '))
@@ -771,7 +772,7 @@ function App() {
       setRuns([imported.run]); setRunId(imported.run.id); setSelectedId(''); setSelectedPoint(null)
       setViewBounds(null); setNeighborCenter(null); setPreprocess(null); setLayoutUpload(null)
       const labelColumn = conventionalLabelColumn(imported.dataset.metadata_columns)
-      setColorColumn(labelColumn); setTargetColumn(labelColumn); setStartMode('existing'); setSetupMode('closed'); setUpload(null); setIntakePreview(null)
+      setColorColumn(labelColumn); setTargetColumn(labelColumn); setStartMode('existing'); setSetupMode('closed'); setDatasetSource('existing'); setUpload(null); setIntakePreview(null)
     } catch (e) { setError((e as Error).message) } finally { setUploading(false) }
   }
 
@@ -971,6 +972,7 @@ function App() {
           : { model_name: vectorizer.model_name || 'google/embeddinggemma-2', batch_size: vectorizer.batch_size ?? 32, device: vectorizer.device || 'auto', ...(vectorizer.max_seq_length != null ? { max_seq_length: vectorizer.max_seq_length } : {}) }
   }
   const featuresReady = !!dataset && preprocess?.dataset_id === dataset.id && preprocess.status === 'succeeded'
+  useEffect(() => { if (featuresReady) setRepresentationSource('saved') }, [featuresReady, preprocess?.id])
   const startPreprocess = async () => {
     if (!dataset) return
     setError(''); setPreprocessing(true)
@@ -1500,7 +1502,7 @@ function App() {
       }} />
       <span className="intake-hint" id="preprocess-pca-hint">{invalidPca ? 'Enter a non-negative whole number.' : `0 keeps ${modality === 'image' ? 'the original image vectors' : modality === 'tabular' ? 'all numeric features' : 'raw TF-IDF'}. The number of samples and features determines the actual maximum.`}</span>
     </label>
-  const textCorpus = modality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
+  const textCorpus = intakeModality === 'text' && (textFolder !== null || /\.(txt|md|tex|zip|tgz|tar\.gz)$/i.test(upload?.name ?? ''))
   const prepActive = !!preprocess && runningStatus(preprocess.status)
   const fitUsesCurrentFeatures = ready && featuresReady && run?.settings.preprocess_id === preprocess?.id
   const fitWasTuned = !!run?.settings.tuning
@@ -1510,12 +1512,13 @@ function App() {
   const fitMatches = fitUsesCurrentFeatures && fitUsesCurrentSettings && (run?.settings.target_column || '') === targetColumn
   const activeStage = !dataset ? 0 : busy || fitting ? 2 : !featuresReady ? 1 : fitMatches ? 3 : 2
   const dataUnit = modality === 'image' ? 'images' : modality === 'graph' ? 'graphs' : modality === 'tabular' ? 'rows' : 'documents'
+  const intakeDataUnit = intakeModality === 'image' ? 'images' : intakeModality === 'graph' ? 'graphs' : intakeModality === 'tabular' ? 'rows' : 'documents'
   const inspectHint = 'Select a point, then double-click a neighborhood tile to inspect it.'
   const savedFeatures = savedInputs?.datasetId === datasetId ? savedInputs.entries : []
   const featureOptions = featuresReady && preprocess && !savedFeatures.some((entry) => entry.id === preprocess.id)
     ? [preprocess, ...savedFeatures] : savedFeatures
   const showingSavedMap = startMode === 'existing' && ready && setupMode !== 'create'
-  const embeddingChoice = featuresReady ? `input:${preprocess?.id}` : 'new'
+  const embeddingChoice = featuresReady ? `input:${preprocess?.id}` : ''
   const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || viewportBusy
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
@@ -1531,13 +1534,13 @@ function App() {
   const invalidateWorkflow = () => {
     configurationRestoreSequence.current += 1; runLoadSequence.current += 1
     setRestoringPipelineConfiguration(false); setPendingPreprocessId('')
-    setStartMode('pipeline'); setSavedInputs(null); setPreprocess(null)
+    setStartMode('pipeline'); setSavedInputs(null); setPreprocess(null); setRepresentationSource('new')
     setRuns([]); setRunId(''); setSelectedId(''); setSelectedPoint(null)
     setNeighborCenter(null); setViewBounds(null); setVectorizer({})
     setEstimator({})
   }
   const chooseDataset = (id: string) => {
-    invalidateWorkflow()
+    setDatasetSource('existing'); invalidateWorkflow()
     ++intakeSequence.current; setUpload(null); setTextFolder(null); setTextMetadata(null); setIntakePreview(null); setIntakeWarning(''); setIntakeLoading(false)
     setDatasetId(id); setError('')
     const label = conventionalLabelColumn(datasets.find((entry) => entry.id === id)?.metadata_columns || [])
@@ -1555,7 +1558,7 @@ function App() {
       setColorColumn(conventionalLabelColumn(chosen?.metadata_columns ?? []))
       setTargetColumn(selected.settings.target_column || '')
       setRuns([selected]); setRunId(selected.id); setView(fullViewCache.current.get(selected.id) ?? null)
-      setStartMode('existing'); setSetupMode('closed'); setMapSearch('')
+      setStartMode('existing'); setSetupMode('closed'); setDatasetSource('existing'); setMapSearch('')
     } catch (error) { setError((error as Error).message) } finally { setOpeningMap(false) }
   }
   const deleteCatalogMap = async (entry: SavedMapEntry) => {
@@ -1579,8 +1582,8 @@ function App() {
   const reuseMapSettings = async () => {
     if (!run || run.status !== 'succeeded') return
     // Keep the active run, plot, selection and viewport intact while editing a new fit.
-    setError(''); setPendingPreprocessId(''); setPreprocess(null)
-    setFitMode('fit'); setSetupMode('create')
+    setError(''); setPendingPreprocessId(''); setPreprocess(null); setRepresentationSource('new')
+    setFitMode('fit'); setDatasetSource('existing'); setSetupMode('create')
     setCollapsedCards(current => {
       const next = new Set(current)
       for (const id of ['data', 'dataset', 'embedding', 'imste'] as const) next.delete(id)
@@ -1590,7 +1593,7 @@ function App() {
   }
   const beginCreateMap = () => {
     if (run?.status === 'succeeded') { void reuseMapSettings(); return }
-    chooseDataset(datasetId); setSetupMode('create')
+    chooseDataset(datasetId); setDatasetSource(uniqueDatasetChoices.length ? 'existing' : 'import'); setSetupMode('create')
   }
   const closeCreationSettings = () => {
     configurationRestoreSequence.current += 1
@@ -1619,6 +1622,7 @@ function App() {
     }
     if (!ready) setStartMode('pipeline')
     const saved = featureOptions.find((entry) => `input:${entry.id}` === choice)
+    setRepresentationSource(choice === 'new' ? 'new' : 'saved')
     setPreprocess(saved || null)
     if (saved) setVectorizer(!saved.settings.method && saved.settings.model_name ? { ...saved.settings, method: 'embeddinggemma' } : saved.settings)
   }
@@ -1748,9 +1752,16 @@ function App() {
           {ready && <div className="map-edit-notice"><span className="intake-hint">{restoringPipelineConfiguration ? 'Loading map settings…' : localRefit ? 'The current refit stays visible. A new map uses the full dataset.' : 'The current map stays visible. Changes create a separate map.'}</span><button type="button" className="map-edit-settings" disabled={workflowBusy} onClick={closeCreationSettings}><StudioIcon name="back" />Back to current map</button></div>}
     <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake" data-collapsed={collapsedCards.has('dataset')}>
       <StudioHeading icon="database" caret={cardCaret('dataset', '1. Dataset')}>1. Dataset</StudioHeading>
+      <div className="map-entry-actions dataset-source-actions" role="group" aria-label="Dataset source">
+        <button type="button" className={datasetSource === 'existing' ? 'active' : ''} aria-pressed={datasetSource === 'existing'} disabled={workflowBusy || restoringPipelineConfiguration}
+          onClick={() => { setDatasetSource('existing'); setError('') }}><StudioIcon name="database" />Existing dataset</button>
+        <button type="button" className={datasetSource === 'import' ? 'active' : ''} aria-pressed={datasetSource === 'import'} disabled={workflowBusy || restoringPipelineConfiguration}
+          onClick={() => { setDatasetSource('import'); setError('') }}><StudioIcon name="upload" />Import dataset</button>
+      </div>
+      {datasetSource === 'existing' && <>
       <div className="dataset-fields">
         <label className="field" htmlFor="dataset-select"><span>Existing dataset</span><select id="dataset-select" value={datasetId} disabled={workflowBusy} onChange={(e) => chooseDataset(e.target.value)}>
-          <option value="">Choose a dataset or import below</option>
+          <option value="">Choose a dataset</option>
           {(['text','image','graph','tabular'] as const).map(kind => {
             const options = uniqueDatasetChoices.filter(({ dataset: item }) => item.modality === kind)
             return options.length > 0 && <optgroup key={kind} label={DATA_TYPES[kind]}>{options.map(({ dataset: item, label }) => <option key={item.id} value={item.id}>{label} · {item.item_count.toLocaleString()}</option>)}</optgroup>
@@ -1772,9 +1783,9 @@ function App() {
             </div>)}</div>
           </div>}
         </div>}
-      <details className="settings-disclosure" open={!dataset || !!upload || !!textFolder || undefined}>
-      <summary>Import a dataset</summary>
-      <form className="dataset-upload" onSubmit={uploadDataset}>
+      </>}
+      {datasetSource === 'import' && <>
+      <form className="dataset-upload dataset-import-panel" onSubmit={uploadDataset}>
         <div className="dataset-dropzone" onDragOver={event => event.preventDefault()} onDrop={event => void dropDataset(event)}>
           <StudioIcon name="upload" /><strong>Drop a file or folder here</strong>
           <span className="intake-hint">CSV, JSON, text, image ZIP or text/image folder</span>
@@ -1786,23 +1797,23 @@ function App() {
         {intakeWarning && <p className="intake-hint" role="alert">{intakeWarning}</p>}
         {(intakePreview || intakeWarning) && <>
           {intakePreview?.modality === 'layout' ? <p className="intake-hint"><strong>Saved 2D layout · {intakePreview.count.toLocaleString()} points</strong></p> :
-            <label className="field detected-type"><span>{intakePreview ? 'Detected data type' : 'Data type'}</span><select aria-label="Data type" value={modality} onChange={e => { setModality(e.target.value as Dataset['modality']); if (e.target.value === 'text' && !textColumn && intakePreview?.columns.includes('text')) setTextColumn('text') }}>
+            <label className="field detected-type"><span>{intakePreview ? 'Detected data type' : 'Data type'}</span><select aria-label="Data type" value={intakeModality} onChange={e => { setIntakeModality(e.target.value as Dataset['modality']); if (e.target.value === 'text' && !textColumn && intakePreview?.columns.includes('text')) setTextColumn('text') }}>
               {(textFolder ? (['text','image'] as const) : (['text','image','graph','tabular'] as const)).map(kind => <option key={kind} value={kind}>{DATA_TYPES[kind]}</option>)}
             </select></label>}
           {intakePreview && <div className="intake-preview" aria-label="File preview">
-            <strong>{(intakePreview.counts?.[modality] ?? intakePreview.count).toLocaleString()} {intakePreview.modality === 'layout' ? 'points' : dataUnit}</strong>
-            {intakePreview.thumbnails?.length && modality === 'image' ? <div className="intake-image-sample">{intakePreview.thumbnails.map((url,i) => <img key={i} src={url} alt={intakePreview.files?.[i] ?? 'Image preview'} />)}</div> :
-              textFolder && modality === 'image' ? <FolderImagePreview files={textFolder.documents.filter(({path}) => IMAGE_FILE.test(path)).slice(0,4).map(({file}) => file)} /> :
+            <strong>{(intakePreview.counts?.[intakeModality] ?? intakePreview.count).toLocaleString()} {intakePreview.modality === 'layout' ? 'points' : intakeDataUnit}</strong>
+            {intakePreview.thumbnails?.length && intakeModality === 'image' ? <div className="intake-image-sample">{intakePreview.thumbnails.map((url,i) => <img key={i} src={url} alt={intakePreview.files?.[i] ?? 'Image preview'} />)}</div> :
+              textFolder && intakeModality === 'image' ? <FolderImagePreview files={textFolder.documents.filter(({path}) => IMAGE_FILE.test(path)).slice(0,4).map(({file}) => file)} /> :
               intakePreview.samples?.length ? <div className="intake-preview-table"><table><thead><tr>{Object.keys(intakePreview.samples[0]).map(key => <th key={key}>{key}</th>)}</tr></thead><tbody>{intakePreview.samples.map((row, i) => <tr key={i}>{Object.keys(intakePreview.samples![0]).map(key => <td key={key} title={row[key]}>{row[key]}</td>)}</tr>)}</tbody></table></div> :
               intakePreview.files?.length ? <ul>{intakePreview.files.map((file, i) => <li key={i} title={file}>{file}</li>)}</ul> : null}
           </div>}
-          {(modality === 'text' || modality === 'tabular') && (intakePreview?.columns.length || intakeWarning) && !textCorpus && <details className="settings-disclosure intake-columns" open={intakePreview?.ambiguous.some(key => key !== 'modality') || undefined}>
-            <summary>{intakePreview?.ambiguous.length ? 'Confirm columns' : 'Column roles'}{intakePreview?.columns.length && <small> · {idColumn || 'generated ID'}{labelColumn ? ` · ${labelColumn}` : ''}{modality === 'text' ? ` · ${textColumn || 'choose text'}` : ''}</small>}</summary>
+          {(intakeModality === 'text' || intakeModality === 'tabular') && (intakePreview?.columns.length || intakeWarning) && !textCorpus && <details className="settings-disclosure intake-columns" open={intakePreview?.ambiguous.some(key => key !== 'modality') || undefined}>
+            <summary>{intakePreview?.ambiguous.length ? 'Confirm columns' : 'Column roles'}{intakePreview?.columns.length && <small> · {idColumn || 'generated ID'}{labelColumn ? ` · ${labelColumn}` : ''}{intakeModality === 'text' ? ` · ${textColumn || 'choose text'}` : ''}</small>}</summary>
             {intakePreview?.columns.length ? <>
-              {modality === 'text' && <label className="field"><span>Text column</span><select value={textColumn} onChange={e => setTextColumn(e.target.value)}><option value="">Choose text</option>{intakePreview.columns.map(col => <option key={col}>{col}</option>)}</select></label>}
+              {intakeModality === 'text' && <label className="field"><span>Text column</span><select value={textColumn} onChange={e => setTextColumn(e.target.value)}><option value="">Choose text</option>{intakePreview.columns.map(col => <option key={col}>{col}</option>)}</select></label>}
               <label className="field"><span>ID column</span><select value={idColumn} onChange={e => setIdColumn(e.target.value)}><option value="">Generate IDs</option>{intakePreview.columns.map(col => <option key={col}>{col}</option>)}</select></label>
-              <label className="field"><span>Label column (optional)</span><select value={labelColumn} onChange={e => setLabelColumn(e.target.value)}><option value="">None</option>{intakePreview.columns.filter(col => col !== idColumn && (modality !== 'text' || col !== textColumn)).map(col => <option key={col}>{col}</option>)}</select></label>
-            </> : <>{modality === 'text' && <label className="field"><span>Text column</span><input value={textColumn} onChange={e => setTextColumn(e.target.value)} /></label>}<label className="field"><span>ID column (optional)</span><input value={idColumn} onChange={e => setIdColumn(e.target.value)} /></label></>}
+              <label className="field"><span>Label column (optional)</span><select value={labelColumn} onChange={e => setLabelColumn(e.target.value)}><option value="">None</option>{intakePreview.columns.filter(col => col !== idColumn && (intakeModality !== 'text' || col !== textColumn)).map(col => <option key={col}>{col}</option>)}</select></label>
+            </> : <>{intakeModality === 'text' && <label className="field"><span>Text column</span><input value={textColumn} onChange={e => setTextColumn(e.target.value)} /></label>}<label className="field"><span>ID column (optional)</span><input value={idColumn} onChange={e => setIdColumn(e.target.value)} /></label></>}
           </details>}
         </>}
         {textCorpus && <details className="settings-disclosure">
@@ -1812,16 +1823,17 @@ function App() {
           {textMetadata && <p className="intake-hint">Using {textMetadata.name}. <button type="button" disabled={uploading} onClick={() => setTextMetadata(null)}>Clear</button></p>}
           <BooleanSwitch label="Use category folders for missing labels" checked={folderLabels} disabled={uploading} onChange={setFolderLabels} />
         </details>}
-        {textFolder && modality === 'image' && <BooleanSwitch label="Use subfolder names as labels" checked={folderLabels} disabled={uploading} onChange={setFolderLabels} />}
-        {(upload || textFolder) && <button type="submit" className="primary-button intake-confirm" disabled={workflowBusy || intakeLoading || (modality === 'text' && !!intakePreview?.columns.length && !textColumn)}><StudioIcon name="upload" />{uploading ? 'Importing…' : intakePreview?.modality === 'layout' ? 'Open layout' : 'Use dataset'}</button>}
+        {textFolder && intakeModality === 'image' && <BooleanSwitch label="Use subfolder names as labels" checked={folderLabels} disabled={uploading} onChange={setFolderLabels} />}
+        {(upload || textFolder) && <button type="submit" className="primary-button intake-confirm" disabled={workflowBusy || intakeLoading || (intakeModality === 'text' && !!intakePreview?.columns.length && !textColumn)}><StudioIcon name="upload" />{uploading ? 'Importing…' : intakePreview?.modality === 'layout' ? 'Open layout' : 'Use dataset'}</button>}
       </form>
-      </details>
-      {importNotice && <p role="status" className="intake-hint">{importNotice}</p>}
-      {modality === 'graph' && <details className="settings-disclosure saved-layout-intake" open={layoutUpload ? true : undefined}>
+      <details className="settings-disclosure saved-layout-intake" open={layoutUpload ? true : undefined}>
           <summary><StudioIcon name="upload" />Import a 2D layout</summary>
           <p className="intake-hint">Open a saved layout JSON using its existing coordinates.</p>
           <FileIntake file={layoutUpload} accept=".json,application/json" fileLabel="2D layout JSON" onChange={setLayoutUpload} pending={workflowBusy} onImport={() => void importLayout()} action="Import layout" />
-        </details>}
+        </details>
+      </>}
+      {datasetSource === 'existing' && <>
+      {importNotice && <p role="status" className="intake-hint">{importNotice}</p>}
       {(dataset || listedDatasets.length > 0 || hiddenDatasets.length > 0) && <details className="settings-disclosure manage-saved">
           <summary>Manage saved items</summary>
           <div className="manage-actions">
@@ -1833,18 +1845,26 @@ function App() {
         {run?.status === 'succeeded' && <button className="delete-button" disabled={workflowBusy} onClick={() => void deleteEmbedding()}><StudioIcon name="trash" />Delete embedding</button>}
           </div>
         </details>}
+      </>}
     </section>
 
+    {datasetSource === 'existing' && <>
     <section id="workflow-prepare" tabIndex={-1} className="pipeline-step workflow-preprocess" data-collapsed={collapsedCards.has('embedding')}>
       <StudioHeading icon="layers" caret={cardCaret('embedding', '2. Representation')}>2. Representation</StudioHeading>
       {dataset ? <>
-        <label className="field embedding-choice"><span>Feature representation</span><select value={embeddingChoice} disabled={workflowBusy || restoringPipelineConfiguration} onChange={(event) => chooseEmbedding(event.target.value)}>
-          <option value="new">Choose new representation</option>
-          {featureOptions.length > 0 && <optgroup label="Saved input embeddings">{featureOptions.map((entry) => <option key={entry.id} value={`input:${entry.id}`}>{inputName(entry)}</option>)}</optgroup>}
-        </select></label>
-        {showingSavedMap ? <p className="intake-hint">Viewing saved coordinates. No feature generation or IMSTE fit is needed.</p>
-          : featuresReady && preprocess ? <p className="intake-hint">Input embedding ready. IMSTE will use these features without regenerating them.</p>
-          : <fieldset disabled={workflowBusy || restoringPipelineConfiguration} className="embedding-generator">
+        <div className="map-entry-actions dataset-source-actions" role="group" aria-label="Representation source">
+          <button type="button" className={representationSource === 'saved' ? 'active' : ''} aria-label="Saved representation" aria-pressed={representationSource === 'saved'} disabled={workflowBusy || restoringPipelineConfiguration}
+            onClick={() => { if (representationSource !== 'saved') { const first = featureOptions[0]; chooseEmbedding(first ? `input:${first.id}` : '') } }}><StudioIcon name="folder" />Use saved</button>
+          <button type="button" className={representationSource === 'new' ? 'active' : ''} aria-label="New representation" aria-pressed={representationSource === 'new'} disabled={workflowBusy || restoringPipelineConfiguration}
+            onClick={() => { if (representationSource !== 'new') chooseEmbedding('new') }}><StudioIcon name="plus" />Create new</button>
+        </div>
+        {representationSource === 'saved' ? <>
+          {featureOptions.length > 0 ? <label className="field embedding-choice"><span>Saved representation</span><select value={embeddingChoice} disabled={workflowBusy || restoringPipelineConfiguration} onChange={(event) => chooseEmbedding(event.target.value)}>
+            <option value="">Choose a saved representation</option>
+            {featureOptions.map((entry) => <option key={entry.id} value={`input:${entry.id}`}>{inputName(entry)}</option>)}
+          </select></label> : <p className="intake-hint">No saved representations. Choose Create new to prepare one.</p>}
+          {featuresReady && <p className="intake-hint">Input embedding ready. IMSTE will use these features without regenerating them.</p>}
+        </> : <fieldset disabled={workflowBusy || restoringPipelineConfiguration} className="embedding-generator">
       <legend>{modality === 'text' ? 'Text embedding' : modality === 'image' ? 'Image embedding' : modality === 'tabular' ? 'Numeric features' : 'Graph embedding'}</legend>
       <p className="intake-hint">{modality === 'image' ? 'Use pixels directly or generate model features.' : modality === 'text' ? vectorizer.method !== 'embeddinggemma' ? 'Compare documents by the terms they share. No model download is needed.' : 'Use a text model to turn documents into vectors.' : modality === 'tabular' ? 'Use the CSV features as-is, or normalize them and optionally apply PCA.' : 'NSPPK turns graph neighborhoods into features for IMSTE.'}</p>
       {modality === 'tabular' && <div className="pipeline-preprocess-fields primary-preprocess">
@@ -1994,13 +2014,14 @@ function App() {
           <p className="tuning-note">Each trial evaluates a new parameter set. Larger datasets and supervised targets take longer.</p>
           {!tuningAvailable && <small>Install the app dependencies and restart the Explorer to enable tuning.</small>}
         </div>}
-        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!dataset || dataset.item_count < 2 || invalidPca || workflowBusy || invalidHierarchyLevels || invalidFalseNeighborSettings || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune and create map' : 'Create map'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
+        <button type="button" className={`primary-button${activeStage === 2 ? ' workflow-action-next' : ''}`} onClick={startFit} disabled={!dataset || dataset.item_count < 2 || (representationSource === 'saved' && !featuresReady) || (representationSource === 'new' && invalidPca) || workflowBusy || invalidHierarchyLevels || invalidFalseNeighborSettings || restoringPipelineConfiguration || (fitMode === 'tune' && (!tuningAvailable || !targetColumn || tuningSamples < 1 || tuningInitialPoints < 1))}><StudioIcon name="play" />{fitting || busy ? 'Embedding…' : fitMode === 'tune' ? 'Tune and create map' : 'Create map'}</button>{fitMode === 'tune' && !targetColumn && <small>Select a metadata target before tuning.</small>}
       </div>
       </> : <div className="workflow-locked">
         <p className="intake-hint workflow-requirement">Select a dataset first.</p>
         <button type="button" className="primary-button" disabled><StudioIcon name="play" />Create map</button>
       </div>}
     </section>
+    </>}
     </div>}
           </div>
         </section>
