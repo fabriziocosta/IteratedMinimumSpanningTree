@@ -1,3 +1,4 @@
+import { rangeStyle } from './rangeStyle'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import Plotly from 'plotly.js/dist/plotly'
@@ -1600,7 +1601,7 @@ function App() {
             <div className="fit-emphasis-heading"><label htmlFor="fit-emphasis">Fit emphasis</label>
               <output htmlFor="fit-emphasis" aria-live="polite">{currentEmphasis?.label ?? 'Custom'}</output></div>
             <input id="fit-emphasis" type="range" min={0} max={100} step={25}
-              value={currentEmphasis?.value ?? 50}
+              value={currentEmphasis?.value ?? 50} style={rangeStyle(currentEmphasis?.value ?? 0, 0, 100)}
               aria-valuetext={currentEmphasis?.label ?? 'Custom settings; no preset selected'}
               aria-describedby="fit-emphasis-note" disabled={workflowBusy || restoringPipelineConfiguration}
               onChange={(event) => applyFitEmphasis(event.currentTarget.valueAsNumber)}
@@ -1711,7 +1712,7 @@ function App() {
           </section>
           <h3>Neighborhood</h3>
           <div className="grid-controls">
-            <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
+            <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} style={rangeStyle(gridSize, 3, 19)} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
             <div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>
             <button type="button" className="neighborhood-label-switch" role="switch"
               title={neighborhoodLabelColumn ? `Show ${neighborhoodLabelColumn} on neighborhood tiles` : 'Choose a map color column to label neighborhood tiles'}
@@ -1720,7 +1721,7 @@ function App() {
               <span>Labels</span><span className="label-switch-state" aria-hidden="true">{labelsChecked ? 'Yes' : 'No'}</span>
               <span className="label-switch-track" aria-hidden="true"><span /></span>
             </button>
-            {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
+            {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} style={rangeStyle(neighborTextFontSize, 6, 12)} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
           </div>
         </section>}
         <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} onCleanup={(removedEmbeddings) => {
@@ -1741,19 +1742,19 @@ function App() {
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
         <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
-            {ready && <button type="button" className="secondary-button viewport-refit-action"
+            {ready && <button type="button" className="viewport-refit-action" aria-label="Refit viewport"
               disabled={!run?.feature_path || !view || viewportBusy}
               title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
-              onClick={() => void refitViewport()}><StudioIcon name="focus" />{viewportBusy ? (mapMotion === 'animating' ? 'Animating…' : 'Refitting…') : 'Refit viewport'}</button>}
-            {ready && savedForward && <button type="button" className="secondary-button viewport-refit-action"
+              onClick={() => void refitViewport()}><StudioIcon name="focus" />{viewportBusy ? (mapMotion === 'animating' ? 'Animating…' : 'Refitting…') : 'Refit'}</button>}
+            {ready && savedForward && <button type="button" className="viewport-refit-action" aria-label="Forward to refit"
               disabled={viewportBusy} title="Reopen the saved refit without recomputing it"
-              onClick={() => void openSavedRefit()}><StudioIcon name="forward" />Forward to refit</button>}
-            {nestedRefit && localRefit && <button type="button" className="secondary-button viewport-refit-action"
+              onClick={() => void openSavedRefit()}><StudioIcon name="forward" />Forward</button>}
+            {nestedRefit && localRefit && <button type="button" className="viewport-refit-action" aria-label="Back one level" title="Back one level"
               disabled={viewportBusy || !runs.some((entry) => entry.id === localRefit.source_run_id)}
-              onClick={() => void backToMap(localRefit.source_run_id, localRefit.bounds)}><StudioIcon name="back" />Back one level</button>}
-            {localRefit && globalRefitSource && <button type="button" className="secondary-button viewport-refit-action"
+              onClick={() => void backToMap(localRefit.source_run_id, localRefit.bounds)}><StudioIcon name="back" />Back</button>}
+            {localRefit && globalRefitSource && <button type="button" className="viewport-refit-action" aria-label="Back to global" title="Back to global"
               disabled={viewportBusy || !runs.some((entry) => entry.id === globalRefitSource)}
-              onClick={() => void backToMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds)}><StudioIcon name="scatter" />Back to global</button>}
+              onClick={() => void backToMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds)}><StudioIcon name="scatter" />Global</button>}
           </div> : undefined
         } />
         <div className="global-plot" data-viewport-busy={viewportBusy}>
@@ -1781,7 +1782,7 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title={inspectionMode === 'outliers' ? 'Outliers' : 'Neighborhood'} caret={cardCaret('neighborhood', 'Neighborhood')} trailing={ready ? <RendererToggle label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }]} /> : undefined} />
+        <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }]} /> : undefined} />
         {ready && inspectionMode === 'outliers' ? <>
           <div className="outlier-controls">
             <label>Neighbors (k)<input type="number" min={1} max={100} value={outlierK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierK(n) }} /></label>
@@ -1869,13 +1870,14 @@ const STUDIO_ICONS = {
   trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
 }
 
-function RendererToggle<T extends string>({ label, value, options, onChange }: {
+function RendererToggle<T extends string>({ label, value, options, onChange, variant = 'segmented' }: {
   label: string
+  variant?: 'segmented' | 'tabs'
   value: T
   options: readonly { value: T; label: string; disabled?: boolean }[]
   onChange: (value: T) => void
 }) {
-  return <div className="shape-toggle renderer-toggle" role="group" aria-label={label}>
+  return <div className={variant === 'tabs' ? 'inspection-tabs' : 'shape-toggle renderer-toggle'} role="group" aria-label={label}>
     {options.map((option) => <button key={option.value} type="button"
       className={value === option.value ? 'active' : ''} aria-pressed={value === option.value}
       disabled={option.disabled} title={option.disabled ? `${option.label} is unavailable on this server` : undefined}
@@ -1934,7 +1936,7 @@ function JsonField({ label, value, onChange }: { label: string; value: unknown; 
 }
 
 function PanelHeading({ icon, title, trailing, caret, count }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode; caret: React.ReactNode; count?: number }) {
-  return <div className="panel-heading"><h2><StudioIcon name={icon} />{title}{count !== undefined && <span className="viewport-point-count" title="Points currently visible in the viewport">{count.toLocaleString()} {count === 1 ? 'point' : 'points'}</span>}</h2>{trailing}{caret}</div>
+  return <div className="panel-heading"><h2><StudioIcon name={icon} /><span className="panel-title">{title}</span>{count !== undefined && <span className="viewport-point-count" title="Points currently visible in the viewport">{count.toLocaleString()} {count === 1 ? 'point' : 'points'}</span>}</h2>{trailing}{caret}</div>
 }
 
 const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item?: Item; fontSize?: number }) {

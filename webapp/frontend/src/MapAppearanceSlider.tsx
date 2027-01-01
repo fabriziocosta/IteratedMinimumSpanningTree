@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { rangeStyle } from './rangeStyle'
 
 type Props = {
   label: string
@@ -25,7 +26,7 @@ export function MapAppearanceSlider({ label, name = label, title, value, min, ma
   return <div className="field plot-dot-size" title={title}>
     <span>{label}</span>
     <div className="appearance-slider-row">
-      <input type="range" min={min} max={max} step={step} value={value} aria-label={name} aria-valuetext={valueText}
+      <input type="range" min={min} max={max} step={step} value={value} style={rangeStyle(value, min, max)} aria-label={name} aria-valuetext={valueText}
         onChange={(event) => { setDraft(null); onChange(event.currentTarget.valueAsNumber) }} />
       <div className="appearance-stepper">
         <input type="number" min={min} max={max} step={step} inputMode={decimals ? 'decimal' : 'numeric'}

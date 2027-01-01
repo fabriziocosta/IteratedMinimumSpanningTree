@@ -1,3 +1,4 @@
+import { rangeStyle } from './rangeStyle'
 import { useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import './ForceLayoutSettings.css'
@@ -64,7 +65,7 @@ export function ForceLayoutSettings({ options, onChange, icon }: {
         const description = `${helpId}-${key}`
         return <label key={key} className="field force-layout-slider">
           <span className="force-layout-slider-label">{label}<output aria-hidden="true">{display}</output></span>
-          <input type="range" min={min} max={max} step={step} value={options[key]}
+          <input type="range" min={min} max={max} step={step} value={options[key]} style={rangeStyle(options[key], min, max)}
             aria-label={label} aria-valuetext={display} aria-describedby={description}
             onChange={(event) => onChange({ ...options, [key]: Number(event.currentTarget.value) })} />
           <small id={description}>{hint}</small>
