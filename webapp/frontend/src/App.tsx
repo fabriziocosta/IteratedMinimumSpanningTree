@@ -32,9 +32,9 @@ type AgreementCategory = 'shared' | 'false' | 'missing'
 type AgreementPoint = Point & { category: AgreementCategory; source_rank: number | null; map_rank: number | null; source_distance: number; map_distance: number }
 type AgreementResponse = { k: number; shared: number; total: number; metric: string; item_id: string; neighbors: AgreementPoint[] }
 const AGREEMENT_GROUPS: { category: AgreementCategory; label: string; color: string; description: string }[] = [
-  { category: 'shared', label: 'Shared', color: '#16856c', description: 'Close in both spaces' },
-  { category: 'false', label: 'False neighbors', color: '#dc1836', description: 'Close only on the map' },
-  { category: 'missing', label: 'Missing neighbors', color: '#c47b16', description: 'Close only in input space' },
+  { category: 'shared', label: 'Shared', color: '#00b83c', description: 'Close in both spaces' },
+  { category: 'false', label: 'False neighbors', color: '#f00028', description: 'Close only on the map' },
+  { category: 'missing', label: 'Missing neighbors', color: '#ff7900', description: 'Close only in input space' },
 ]
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
@@ -1256,7 +1256,7 @@ function App() {
     if (outlined.length) traces.push({
       type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
-      marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 2.8 } },
+      marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#f00028', width: 2.8 } },
       hoverinfo: 'skip', name: inspectionMode === 'outliers' ? 'Outlier candidates' : 'Neighborhood items', showlegend: false,
     })
     if (inspectionMode === 'agreement' && activeAgreement) {
@@ -1281,7 +1281,7 @@ function App() {
       : null
     if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
-      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: inspectionMode === 'agreement' ? '#425c77' : '#dc1836', width: 3.5 } },
+      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: inspectionMode === 'agreement' ? '#425c77' : '#f00028', width: 3.5 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces

@@ -1018,7 +1018,7 @@ main.explorer-shell { --header-offset: var(--header-height); }
   background: transparent;
 }
 .explorer-views .outlier-item:is(:hover, .active) { background: #edf2f7; }
-.explorer-views .outlier-item.active { box-shadow: inset 2px 0 #dc1836; }
+.explorer-views .outlier-item.active { box-shadow: inset 2px 0 #f00028; }
 .explorer-views .outlier-rank {
   position: absolute;
   top: 7px;
