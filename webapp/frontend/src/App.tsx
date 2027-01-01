@@ -25,6 +25,8 @@ type Preprocess = { id: string; dataset_id: string; status: string; progress: nu
 type Parameter = { name: string; default: unknown; kind: string }
 type FitEmphasis = { value: number; label: string; estimator: Record<string, unknown> }
 type Point = { id: string; row?: number; x: number; y: number; metadata: Record<string, unknown>; cluster?: number; distance?: number; word_count?: number; item_size?: number }
+type OutlierPoint = Point & { lof: number; rank: number; mutual_neighbors: number }
+type OutlierResponse = { visible_count: number; k: number; outliers: OutlierPoint[] }
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
 type Item = { id: string; modality: string; text?: string; vector?: number[]; feature_names?: string[]; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
@@ -288,10 +290,17 @@ function App() {
   const [neighborTextFontSize, setNeighborTextFontSize] = useState(initialSession.neighborTextFontSize)
   const [gridShape, setGridShape] = useState<'square' | 'hex'>(initialSession.gridShape)
   const [neighbors, setNeighbors] = useState<Point[]>([])
+  const [inspectionMode, setInspectionMode] = useState<'neighbors' | 'outliers'>('neighbors')
+  const [outlierK, setOutlierK] = useState(15)
+  const [outlierCount, setOutlierCount] = useState(12)
+  const [outlierResult, setOutlierResult] = useState<{ key: string; result: OutlierResponse } | null>(null)
+  const [outlierError, setOutlierError] = useState<{ key: string; message: string } | null>(null)
+  const [outlierPreviews, setOutlierPreviews] = useState<Record<string, Item>>({})
   const [sourcePreviews, setSourcePreviews] = useState<Record<string, Item>>({})
   const [neighborCenter, setNeighborCenter] = useState<NeighborResponse['center'] | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [viewBounds, setViewBounds] = useState<Bounds | null>(initialSession.viewBounds)
+  const [displayedBounds, setDisplayedBounds] = useState<{ runId: string; bounds: Bounds } | null>(null)
   const [pickedCount, setPickedCount] = useState(0)
   const [loading, setLoading] = useState(false)
   const [clockNow, setClockNow] = useState(Date.now())
@@ -640,6 +649,16 @@ function App() {
     return { xmin: Math.min(...x), xmax: Math.max(...x), ymin: Math.min(...y), ymax: Math.max(...y) }
   }
 
+  const recordPlotViewport = (_figure: unknown, root: PlotRoot) => {
+    if (!run || viewportBusy) return
+    const bounds = actualViewport(root)
+    if (!bounds) return
+    setDisplayedBounds(previous => previous?.runId === run.id &&
+      (Object.keys(bounds) as (keyof Bounds)[]).every(key =>
+        Math.abs(previous.bounds[key] - bounds[key]) <= 1e-9 * Math.max(1, Math.abs(bounds[key])))
+      ? previous : { runId: run.id, bounds })
+  }
+
   const transitionToMap = async (id: string, bounds: Bounds | null, sourceId: string, token: number) => {
     const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
     if (!current()) return
@@ -884,6 +903,56 @@ function App() {
     return () => { live = false }
   }, [run?.id, run?.status, dataset?.id, dataset?.modality, selectedId, gridSize, gridShape])
 
+  // Use the same viewport/legend selection as refitting, but score the existing
+  // two-dimensional coordinates. Results never mutate or replace the map.
+  const outlierHidden = groupedColors ? categoryValues.filter(category => !isCategoryVisible(category)) : []
+  const currentAxes = displayedBounds?.runId === run?.id ? displayedBounds?.bounds : null
+  const selectionBounds = viewBounds && currentAxes ? {
+    xmin: Math.max(viewBounds.xmin, currentAxes.xmin), xmax: Math.min(viewBounds.xmax, currentAxes.xmax),
+    ymin: Math.max(viewBounds.ymin, currentAxes.ymin), ymax: Math.min(viewBounds.ymax, currentAxes.ymax),
+  } : viewBounds ?? currentAxes
+  const outlierKey = JSON.stringify([run?.id, selectionBounds, colorColumn, outlierHidden, outlierK, outlierCount])
+  const activeOutliers = inspectionMode === 'outliers' && outlierResult?.key === outlierKey ? outlierResult.result : null
+  const activeOutlierError = outlierError?.key === outlierKey ? outlierError.message : null
+  useEffect(() => {
+    if (inspectionMode !== 'outliers' || !run || run.status !== 'succeeded' || !selectionBounds || viewportBusy) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      const bounds = selectionBounds
+      if (bounds.xmin >= bounds.xmax || bounds.ymin >= bounds.ymax) return
+      api<OutlierResponse>(`/api/runs/${run.id}/outliers`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+        body: JSON.stringify({ bounds, color_column: colorColumn, hidden_categories: outlierHidden, k: outlierK, count: outlierCount }),
+      }).then(result => {
+        if (!controller.signal.aborted) { setOutlierResult({ key: outlierKey, result }); setOutlierError(null) }
+      }).catch((error: Error) => {
+        if (!controller.signal.aborted) setOutlierError({ key: outlierKey, message: error.message })
+      })
+    }, 180)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [inspectionMode, outlierKey, run?.status, viewportBusy])
+
+  useEffect(() => {
+    if (!dataset || !activeOutliers?.outliers.length) { setOutlierPreviews({}); return }
+    const controller = new AbortController()
+    const ids = activeOutliers.outliers.map(point => point.id)
+    setOutlierPreviews({})
+    const missing = ids.filter(id => !previewCache.current.has(`${dataset.id}|${id}`))
+    const request = missing.length ? api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ item_ids: missing }),
+    }) : Promise.resolve([])
+    request.then(previews => {
+      if (controller.signal.aborted) return
+      previews.forEach(preview => remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500))
+      setOutlierPreviews(Object.fromEntries(ids.flatMap(id => {
+        const preview = previewCache.current.get(`${dataset.id}|${id}`)
+        return preview ? [[id, preview]] : []
+      })))
+    }).catch(() => { /* The ranked IDs remain inspectable if previews fail. */ })
+    return () => controller.abort()
+  }, [dataset?.id, activeOutliers])
+
   const fullGraphKey = `${dataset?.id}|${selectedId}|force`
   useEffect(() => {
     if (!detailOpen || run?.status !== 'succeeded' || dataset?.modality !== 'graph' || !selectedId || graphLayout !== 'force') return
@@ -913,6 +982,15 @@ function App() {
     }
     return { groups, grouped, count: points.length }
   }, [view, colorColumn, categoryValues, groupedColors])
+
+  const visiblePointCount = useMemo(() => {
+    if (!view?.points) return view?.visible_count ?? 0
+    const bounds = currentAxes ?? viewBounds
+    return view.points.reduce((count, point) => count + (
+      (!bounds || (point.x >= bounds.xmin && point.x <= bounds.xmax && point.y >= bounds.ymin && point.y <= bounds.ymax)) &&
+      (!groupedColors || isCategoryVisible(pointCategory(point, colorColumn))) ? 1 : 0
+    ), 0)
+  }, [view, currentAxes, viewBounds, groupedColors, colorColumn, hiddenCategories, selectedCategories])
 
   const gridCells = useMemo<Cell[]>(() => {
     const half = Math.floor(gridSize / 2)
@@ -969,14 +1047,15 @@ function App() {
     const backgroundIndex = grouped && largestClass !== null ? groups.findIndex((group) => group.name === largestClass) : -1
     if (backgroundIndex > 0) traces.unshift(...traces.splice(backgroundIndex, 1))
     // Draw the exact tile set above the map without replacing its point colors.
+    const highlighted = inspectionMode === 'outliers' ? activeOutliers?.outliers ?? [] : visibleNeighborhood
     const outlined = grouped
-      ? visibleNeighborhood.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
-      : visibleNeighborhood
+      ? highlighted.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
+      : highlighted
     if (outlined.length) traces.push({
       type: 'scatter', mode: 'markers', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
-      marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width) : size + line.width, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 1.5 } },
-      hoverinfo: 'skip', name: 'Neighborhood items', showlegend: false,
+      marker: { size: sizedMarkers ? outlined.map((point) => pointSize(point.word_count ?? point.item_size) + line.width + 5) : size + line.width + 5, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 2.8 } },
+      hoverinfo: 'skip', name: inspectionMode === 'outliers' ? 'Outlier candidates' : 'Neighborhood items', showlegend: false,
     })
     // Keep the center's larger offset ring separate from the neighbor edges.
     const selectionFiltered = selectedCategories !== null || hiddenCategories.length > 0
@@ -987,11 +1066,11 @@ function App() {
       : null
     if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
       type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
-      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
+      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#dc1836', width: 3.5 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, visibleNeighborhood, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
+  }, [plotGroups, visibleNeighborhood, inspectionMode, activeOutliers, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl'
@@ -1038,7 +1117,7 @@ function App() {
       const next = { xmin: left as number, xmax: right as number, ymin: bottom as number, ymax: top as number }
       const old = viewBounds || view?.bounds
       const zoomingIn = old && (next.xmax - next.xmin < old.xmax - old.xmin || next.ymax - next.ymin < old.ymax - old.ymin)
-      if (zoomingIn && selectedPoint) {
+      if (zoomingIn && selectedPoint && inspectionMode === 'neighbors') {
         const width = next.xmax - next.xmin; const height = next.ymax - next.ymin
         next.xmin = selectedPoint.x - width / 2; next.xmax = selectedPoint.x + width / 2
         next.ymin = selectedPoint.y - height / 2; next.ymax = selectedPoint.y + height / 2
@@ -1637,7 +1716,7 @@ function App() {
 
     <section className={`panels explorer-views${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
-        <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
+        <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="secondary-button viewport-refit-action"
               disabled={!run?.feature_path || !view || viewportBusy}
@@ -1663,6 +1742,7 @@ function App() {
               }],
             }}
             onRelayout={refreshViewport as any}
+            onInitialized={recordPlotViewport as any} onUpdate={recordPlotViewport as any}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
           {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
@@ -1675,7 +1755,28 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title="Neighborhood" caret={cardCaret('neighborhood', 'Neighborhood')} />
+        <PanelHeading icon="grid" title={inspectionMode === 'outliers' ? 'Outliers' : 'Neighborhood'} caret={cardCaret('neighborhood', 'Neighborhood')} trailing={ready ? <RendererToggle label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }]} /> : undefined} />
+        {ready && inspectionMode === 'outliers' ? <>
+          <div className="outlier-controls">
+            <label>Neighbors (k)<input type="number" min={1} max={100} value={outlierK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierK(n) }} /></label>
+            <label>Top candidates<input type="number" min={1} max={100} value={outlierCount} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierCount(n) }} /></label>
+          </div>
+          <div className="outlier-description">Zoom or pan to choose points. Local outlier factor (LOF) ranks candidates in the current map.</div>
+          {activeOutlierError ? <div className="neighborhood-empty" role="alert">{activeOutlierError}</div>
+            : !activeOutliers ? <div className="neighborhood-empty" role="status">Ranking visible points…</div>
+            : activeOutliers.visible_count < 3 ? <div className="neighborhood-empty">Include at least three points to rank outliers.</div>
+            : <div className="outlier-list" aria-label="Ranked outlier candidates">
+              {activeOutliers.outliers.map(point => <button type="button" className={`outlier-item${selectedId === point.id ? ' active' : ''}`} key={point.id}
+                onClick={() => { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }) }}
+                onDoubleClick={() => { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) }}
+                title={`Rank ${point.rank} · ${point.id} · LOF ${point.lof.toFixed(3)} · ${point.mutual_neighbors} reciprocal neighbors. Double-click to inspect.`}>
+                <span className="outlier-rank">{point.rank}</span>
+                <div className="outlier-preview"><NeighborPreview item={outlierPreviews[point.id]} fontSize={neighborTextFontSize} /></div>
+                <span className="outlier-item-info"><strong>{point.id}</strong><span>LOF {point.lof.toFixed(2)} · Mutual {point.mutual_neighbors}</span></span>
+              </button>)}
+            </div>}
+          <div className="panel-footer neighborhood-footer" role="status">{activeOutliers ? `${activeOutliers.outliers.length} candidates · ${activeOutliers.visible_count.toLocaleString()} visible points · k=${activeOutliers.k}` : 'Current viewport · original coordinates'}</div>
+        </> : <>
         {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? 'Then double-click a neighborhood tile to inspect it.' : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point
@@ -1702,6 +1803,7 @@ function App() {
           })}
         </div>}
         <div className="panel-footer neighborhood-footer">{selectedId ? `${visibleNeighborhood.length} shown · Double-click a tile to inspect it` : ''}</div>
+        </>}
       </article> :
 
       <article className="panel detail-panel" data-collapsed={collapsedCards.has('item')}>
@@ -1804,8 +1906,8 @@ function JsonField({ label, value, onChange }: { label: string; value: unknown; 
   }} />{invalid && <small>Enter valid JSON.</small>}</label>
 }
 
-function PanelHeading({ icon, title, trailing, caret }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode; caret: React.ReactNode }) {
-  return <div className="panel-heading"><h2><StudioIcon name={icon} />{title}</h2>{trailing}{caret}</div>
+function PanelHeading({ icon, title, trailing, caret, count }: { icon: keyof typeof STUDIO_ICONS; title: string; trailing?: React.ReactNode; caret: React.ReactNode; count?: number }) {
+  return <div className="panel-heading"><h2><StudioIcon name={icon} />{title}{count !== undefined && <span className="viewport-point-count" title="Points currently visible in the viewport">{count.toLocaleString()} {count === 1 ? 'point' : 'points'}</span>}</h2>{trailing}{caret}</div>
 }
 
 const NeighborPreview = memo(function NeighborPreview({ item, fontSize }: { item?: Item; fontSize?: number }) {

@@ -809,3 +809,19 @@ main.explorer-shell { --header-offset: var(--header-height); }
 
 .global-plot[data-viewport-busy="true"] .js-plotly-plot { pointer-events: none; }
 .viewport-transition-status { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--surface, #fff); color:var(--muted, #718096); border:1px solid var(--line, #e2e6ed); border-radius:4px; padding:6px 9px; font-size:11px; white-space:nowrap; z-index:3; pointer-events:none; box-shadow:0 2px 8px #0001; }
+
+/* Viewport LOF: compact ranked candidates, keeping map coordinates and colors intact. */
+.outlier-controls { display:flex; gap:12px; padding:10px 12px 6px; flex-wrap:wrap; }
+.outlier-controls label { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted,#64738b); }
+.outlier-controls input { width:60px; padding:5px; border:1px solid var(--line,#dfe5ed); border-radius:4px; color:var(--ink,#26334a); background:var(--surface,#fff); }
+.outlier-description { padding:0 12px 8px; color:var(--muted,#64738b); font-size:10px; line-height:1.45; }
+.outlier-list { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; padding:0 8px 8px; }
+.outlier-item { width:100%; min-height:58px; display:flex; align-items:center; gap:8px; padding:5px 6px; text-align:left; border:0; border-bottom:1px solid var(--line,#e6e9ef); background:transparent; color:var(--ink,#26334a); cursor:pointer; }
+.outlier-item:hover, .outlier-item.active { background:var(--action-hover,#edf1f8); }
+.outlier-rank { flex:0 0 23px; text-align:center; font-size:11px; font-weight:700; color:#dc1836; }
+.outlier-preview { flex:0 0 52px; height:46px; min-width:0; overflow:hidden; display:grid; place-items:center; }
+.outlier-preview img, .outlier-preview svg { max-height:100%; max-width:100%; object-fit:contain; }
+.outlier-item-info { min-width:0; display:flex; flex-direction:column; gap:4px; }
+.outlier-item-info strong { font-size:11px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.outlier-item-info > span { font-size:10px; color:var(--muted,#64738b); }
+.explorer-views .viewport-point-count { font-size:11px; font-weight:500; color:var(--muted,#64738b); white-space:nowrap; font-variant-numeric:tabular-nums; }

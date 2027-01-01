@@ -31,6 +31,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as FormFile
 
 from imste import IteratedMinimumSpanningTreeEmbedder, __version__ as imste_version
+from imste._outliers import _score_embedding
 from imste._preprocessing import fit_transform_input, make_preprocessor
 
 from .graphviz_style import graphviz_source
@@ -1330,7 +1331,7 @@ def _run_rows(run, values):
     return [values[index] for index in local["rows"]] if local else values
 
 
-def _viewport_refit_rows(source, body, xy):
+def _viewport_refit_rows(source, body, xy, *, allow_empty=False):
     bounds = body.get("bounds")
     names = ("xmin", "xmax", "ymin", "ymax")
     if not isinstance(bounds, dict) or any(
@@ -1358,7 +1359,7 @@ def _viewport_refit_rows(source, body, xy):
                 raise HTTPException(400, "Invalid legend column.")
             items = _run_rows(source, store.summaries(source["dataset_id"]))
             rows = [index for index in rows if str(items[index]["metadata"].get(color_column, "")) not in excluded]
-    if not len(rows):
+    if not len(rows) and not allow_empty:
         raise HTTPException(400, "This viewport has no visible points. Pan or zoom out to include at least one.")
     return {name: bounds[name] for name in names}, [int(index) for index in rows]
 
@@ -1609,6 +1610,41 @@ def pick_point(run_id: str, x: float, y: float, max_distance: float | None = Non
         "x": float(coords[int(index), 0]),
         "y": float(coords[int(index), 1]),
     }
+
+
+@app.post("/api/runs/{run_id}/outliers")
+def viewport_outliers(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Rank candidates by notebook LOF on the visible 2D embedding, without refitting."""
+    run = store.run(run_id)
+    if not run or run["status"] != "succeeded":
+        raise HTTPException(409, "Run is not ready.")
+    k, count = body.get("k", 15), body.get("count", 12)
+    if type(k) is not int or not 1 <= k <= 100 or type(count) is not int or not 1 <= count <= 100:
+        raise HTTPException(400, "Choose 1–100 neighbors and 1–100 candidates.")
+    xy = _xy(_coordinates(run))
+    _, rows = _viewport_refit_rows(run, body, xy, allow_empty=True)
+    effective_k = min(k, max(0, len(rows) - 1))
+    result = {"visible_count": len(rows), "k": effective_k, "outliers": []}
+    if len(rows) < 3:
+        return result
+    scores, mutual, ranked, _ = _score_embedding(xy[rows], effective_k)
+    dataset = store.dataset(run["dataset_id"])
+    items = _run_rows(run, store.summaries(dataset["id"]))
+    sizes = store.visual_sizes(dataset["id"], dataset["modality"])
+    if sizes:
+        sizes = _run_rows(run, sizes)
+    clusters = load_run_clusters(run, len(xy))
+    for rank, local_index in enumerate(ranked[:count], 1):
+        index = rows[int(local_index)]
+        result["outliers"].append({
+            "id": items[index]["id"], "row": index,
+            "x": float(xy[index, 0]), "y": float(xy[index, 1]),
+            "metadata": items[index].get("metadata", {}),
+            "lof": float(scores[local_index]), "mutual_neighbors": int(mutual[local_index]),
+            "rank": rank, **_map_size_fields(items[index], sizes, index),
+            **cluster_field(clusters, index),
+        })
+    return result
 
 
 @app.get("/api/runs/{run_id}/neighbors")
