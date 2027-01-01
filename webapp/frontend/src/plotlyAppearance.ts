@@ -14,8 +14,8 @@ export const PALETTES = {
 export const AGREEMENT_PALETTES = {
   plasma: { label: 'Plasma', colors: ['#0d0887','#41049d','#6a00a8','#8f0da4','#b12a90','#cc4778','#e16462','#f2844b','#fca636','#fcce25','#f0f921'] },
   viridis: { label: 'Viridis', colors: ['#440154','#482475','#414487','#355f8d','#2a788e','#21918c','#22a884','#44bf70','#7ad151','#bddf26','#fde725'] },
-  blues: { label: 'Blues', colors: ['#f7fbff','#deebf7','#c6dbef','#9ecae1','#6baed6','#4292c6','#2171b5','#08519c','#08306b'] },
-  ylgn: { label: 'Yellow–Green', colors: ['#ffffe5','#f7fcb9','#d9f0a3','#addd8e','#78c679','#41ab5d','#238443','#006837','#004529'] },
+  blues: { label: 'Blues', colors: ['#08306b','#08519c','#2171b5','#4292c6','#6baed6','#9ecae1','#c6dbef','#deebf7','#f7fbff'] },
+  ylgn: { label: 'Yellow–Green', colors: ['#004529','#006837','#238443','#41ab5d','#78c679','#addd8e','#d9f0a3','#f7fcb9','#ffffe5'] },
 } as const
 export type AgreementPaletteId = keyof typeof AGREEMENT_PALETTES
 

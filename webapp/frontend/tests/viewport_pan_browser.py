@@ -385,7 +385,7 @@ def check_agreement_colors(page, base, session):
     assert page.locator(".agreement-color-legend").inner_text()=="Agreement · k=15\n0%\n100%"
     palette=page.get_by_role("combobox",name="Color palette",exact=True)
     assert palette.locator("option").all_inner_texts()==["Plasma","Viridis","Blues","Yellow–Green"]
-    for name, color in [("viridis","#440154"),("blues","#f7fbff"),("ylgn","#ffffe5"),("plasma","#0d0887")]:
+    for name, color in [("viridis","#440154"),("blues","#08306b"),("ylgn","#004529"),("plasma","#0d0887")]:
         palette.select_option(name)
         page.wait_for_function("""color=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.colorscale[0][1]===color""",arg=color)
     assert palette.input_value()=="plasma"
