@@ -1245,7 +1245,7 @@ main.explorer-shell { --header-offset: var(--header-height); }
 
 .explorer-views .inspection-tabs > button { gap:4px; white-space:nowrap; }
 .explorer-views .inspection-tabs > button .studio-icon { width:14px; height:14px; color:currentColor; }
-@container (max-width:365px) {
+@container (max-width:410px) {
   .explorer-views .neighborhood-panel .panel-heading:has(.inspection-tabs) { flex-wrap:wrap; }
   .explorer-views .neighborhood-panel .panel-heading .inspection-tabs {
     order:3; flex-basis:100%; justify-content:flex-end; gap:9px;
