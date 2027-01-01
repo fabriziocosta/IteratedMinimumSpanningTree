@@ -116,7 +116,7 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
 }
 
 type TextFolder = { name: string; documents: { file: File; path: string }[] }
-type SavedMapEntry = { id: string; dataset_id: string; dataset_name: string; modality: Dataset['modality']; name: string; count: number; created_at: string }
+type SavedMapEntry = { id: string; dataset_id: string; dataset_name: string; modality: Dataset['modality']; name: string; count: number; created_at: string; input_details?: string; fit_details?: string }
 type IntakePreview = { modality: Dataset['modality'] | 'layout'; count: number; counts?: Record<string, number>; columns: string[]; files?: string[]; thumbnails?: string[]; samples?: Record<string, string>[]; text_column?: string; id_column?: string; label_column?: string; ambiguous: string[]; alternatives: string[] }
 const DATA_TYPES = { text: 'Text', image: 'Images', graph: 'Graphs', tabular: 'Tabular', layout: 'Saved 2D layout' } as const
 const IMAGE_FILE = /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i
@@ -197,6 +197,19 @@ function App() {
   const [setupMode, setSetupMode] = useState<'open' | 'create' | 'closed'>(initialSession.runId ? 'closed' : initialSession.datasetId ? 'create' : 'open')
   const [mapCatalog, setMapCatalog] = useState<SavedMapEntry[]>([])
   const [mapSearch, setMapSearch] = useState('')
+  const [expandedMapGroups, setExpandedMapGroups] = useState<Record<string, boolean>>({})
+  const savedMapGroups = useMemo(() => {
+    const query = mapSearch.trim().toLowerCase()
+    const groups = new Map<string, { entry: SavedMapEntry; total: number; maps: SavedMapEntry[] }>()
+    for (const entry of mapCatalog) {
+      let group = groups.get(entry.dataset_id)
+      if (!group) { group = { entry, total: 0, maps: [] }; groups.set(entry.dataset_id, group) }
+      group.total++
+      if ([entry.dataset_name, entry.name, DATA_TYPES[entry.modality], entry.count, entry.created_at,
+        new Date(entry.created_at).toLocaleDateString(), entry.input_details, entry.fit_details].join(' ').toLowerCase().includes(query)) group.maps.push(entry)
+    }
+    return [...groups.values()].filter(group => group.maps.length > 0)
+  }, [mapCatalog, mapSearch])
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [openingMap, setOpeningMap] = useState(false)
   const [deletingMapId, setDeletingMapId] = useState<string | null>(null)
@@ -1663,25 +1676,43 @@ function App() {
           <div className="data-entry-body">
           <div className="map-entry-actions">
             <button type="button" className={setupMode === 'open' ? 'active' : ''} disabled={workflowBusy || openingMap}
-              onClick={() => { setSetupMode('open'); setMapSearch(''); setError('') }}><StudioIcon name="folder" />Open saved map</button>
+              onClick={() => { setSetupMode('open'); setMapSearch(''); setExpandedMapGroups({}); setError('') }}><StudioIcon name="folder" />Open saved map</button>
             <button type="button" className={setupMode === 'create' ? 'active' : ''} disabled={workflowBusy || openingMap}
               onClick={() => { if (setupMode !== 'create') beginCreateMap() }}><StudioIcon name="plus" />Create new map</button>
           </div>
           {setupMode === 'open' && <div className="saved-map-picker">
-            <label className="field"><span>Search saved maps</span><input type="search" autoFocus value={mapSearch} placeholder="Dataset, map name or date" onChange={event => setMapSearch(event.target.value)} /></label>
+            <label className="field"><span>Search saved maps</span><input type="search" autoFocus value={mapSearch} placeholder="Dataset, map name or date" onChange={event => { setMapSearch(event.target.value); setExpandedMapGroups({}) }} /></label>
             {catalogLoading ? <p className="intake-hint" role="status">Loading saved maps…</p> : <div className="saved-map-results" aria-label="Saved maps">
-              {mapCatalog.filter(entry => [entry.dataset_name, entry.name, DATA_TYPES[entry.modality], entry.count, entry.created_at, new Date(entry.created_at).toLocaleDateString()].join(' ').toLowerCase().includes(mapSearch.trim().toLowerCase())).map(entry =>
-                <div key={entry.id} className={`saved-map-entry-row${runId === entry.id ? ' active' : ''}`}>
+              {savedMapGroups.map(group => {
+                const { entry, total, maps } = group
+                const nested = total > 1
+                const expanded = expandedMapGroups[entry.dataset_id] ?? !!mapSearch.trim()
+                const active = maps.some(item => item.id === runId)
+                const rows = maps.map(item => <div key={item.id} className={`saved-map-entry-row${runId === item.id ? ' active' : ''}`}>
                   <button type="button" disabled={openingMap || workflowBusy || !!deletingMapId} className="saved-map-row"
-                    onClick={() => void openSavedMap(entry)}>
-                    <strong>{entry.dataset_name}</strong><span className="saved-map-name">{entry.name}</span>
-                    <span className="saved-map-meta">{entry.count.toLocaleString()} points · {DATA_TYPES[entry.modality]} · {new Date(entry.created_at).toLocaleDateString()}</span>
+                    onClick={() => void openSavedMap(item)} title={item.name}>
+                    {!nested && <strong>{item.dataset_name}</strong>}
+                    <span className="saved-map-name">{nested && item.name.startsWith(item.dataset_name + ' · ') ? item.name.slice(item.dataset_name.length + 3) : item.name}</span>
+                    {item.input_details && <span className="saved-map-detail">{item.input_details}</span>}
+                    {item.fit_details && <span className="saved-map-detail">{item.fit_details}</span>}
+                    <span className="saved-map-meta">{!nested && `${item.count.toLocaleString()} points · ${DATA_TYPES[item.modality]} · `}{new Date(item.created_at).toLocaleString()}</span>
                   </button>
                   <button type="button" className="saved-map-delete" disabled={openingMap || workflowBusy || !!deletingMapId}
-                    aria-label={`Delete saved map ${entry.name}`} title={`Delete ${entry.name}`}
-                    onClick={() => void deleteCatalogMap(entry)}><StudioIcon name="trash" /></button>
-                </div>)}
-              {!mapCatalog.some(entry => [entry.dataset_name, entry.name, DATA_TYPES[entry.modality], entry.count, entry.created_at, new Date(entry.created_at).toLocaleDateString()].join(' ').toLowerCase().includes(mapSearch.trim().toLowerCase())) && <p className="intake-hint">No matching saved maps.</p>}
+                    aria-label={`Delete saved map ${item.name}`} title={`Delete ${item.name}`}
+                    onClick={() => void deleteCatalogMap(item)}><StudioIcon name="trash" /></button>
+                </div>)
+                return nested ? <div className="saved-map-group" key={entry.dataset_id}>
+                  <button type="button" className={`saved-map-group-toggle${active ? ' active' : ''}`} aria-expanded={expanded}
+                    onClick={() => setExpandedMapGroups(current => ({ ...current, [entry.dataset_id]: !expanded }))}>
+                    <StudioIcon name="database" />
+                    <span className="saved-map-group-label"><strong>{entry.dataset_name}</strong><span className="saved-map-meta">{entry.count.toLocaleString()} points · {DATA_TYPES[entry.modality]}</span></span>
+                    <span className="saved-map-group-count">{maps.length === total ? total : `${maps.length}/${total}`} maps</span>
+                    <span className="saved-map-group-caret" aria-hidden="true"/>
+                  </button>
+                  {expanded && <div className="saved-map-group-entries">{rows}</div>}
+                </div> : <div className="saved-map-single" key={entry.dataset_id}>{rows}</div>
+              })}
+              {savedMapGroups.length === 0 && <p className="intake-hint">No matching saved maps.</p>}
             </div>}
             {hiddenDatasets.length > 0 && <button type="button" className="secondary-button" disabled={workflowBusy} onClick={() => void setDatasetPickerHidden(hiddenDatasets, false)}>Show hidden datasets ({hiddenDatasets.length})</button>}
           </div>}

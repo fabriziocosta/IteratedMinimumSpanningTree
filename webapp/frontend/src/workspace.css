@@ -1267,3 +1267,18 @@ main.explorer-shell { --header-offset: var(--header-height); }
     order:3; flex-basis:100%; justify-content:flex-end; gap:9px;
   }
 }
+
+/* Group multiple maps of one dataset without repeating its name and size. */
+.saved-map-group,.saved-map-single { flex:0 0 auto; min-width:0; }
+.saved-map-group { border-bottom:1px solid #e4e9ef; }
+.saved-map-group-toggle { display:flex; align-items:center; gap:8px; width:100%; min-width:0; padding:9px 5px; text-align:left; border:0; background:transparent; color:var(--ink); cursor:pointer; }
+.saved-map-group-toggle:hover,.saved-map-group-toggle.active { background:#edf2f7; }
+.saved-map-group-toggle > .studio-icon { flex:0 0 15px; width:15px; height:15px; color:#60778f; }
+.saved-map-group-label { display:flex; flex:1 1 auto; flex-direction:column; gap:3px; min-width:0; }
+.saved-map-group-label strong { font-size:12px; font-weight:650; overflow-wrap:anywhere; }
+.saved-map-group-count { flex:0 0 auto; font-size:10px; color:var(--muted); white-space:nowrap; }
+.saved-map-group-caret { width:7px; height:7px; flex:0 0 7px; border-right:1.5px solid #60778f; border-bottom:1.5px solid #60778f; transform:rotate(-45deg); margin:0 5px 0 2px; }
+.saved-map-group-toggle[aria-expanded="true"] .saved-map-group-caret { transform:rotate(45deg); }
+.saved-map-group-entries { padding-left:15px; border-left:1px solid #d8e1ea; margin-left:11px; }
+.saved-map-group-entries .saved-map-entry-row:last-child { border-bottom:0; }
+.saved-map-detail { color:var(--muted); font-size:10px; line-height:1.35; overflow-wrap:anywhere; }

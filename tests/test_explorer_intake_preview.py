@@ -53,7 +53,7 @@ def test_catalog_cross_dataset_excludes_hidden_incomplete_and_viewport_refits(tm
     one = s.create_dataset("One", "tabular", [{"id": str(i), "vector": [i]} for i in range(4)])
     two = s.create_dataset("Two", "text", [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}])
     hidden = s.create_dataset("Hidden", "text", [{"id": "a", "text": "A"}])
-    for dataset, name, settings, n in [(one, "Full", {}, 4), (one, "Local", {"viewport_refit": {"count": 2}}, 2),
+    for dataset, name, settings, n in [(one, "Full", {"vectorizer": {"pca_dimensions": 50, "normalization": "standard"}, "estimator": {"metric": "cosine", "n_msts": 3, "n_epochs": 1200, "local_refinement": True}, "local_refinement_result": {"applied": True}}, 4), (one, "Local", {"viewport_refit": {"count": 2}}, 2),
                                         (two, "Other", {}, 2), (hidden, "Private", {}, 1)]:
         r = s.create_run(dataset["id"], settings, name)
         path = s.run_dir(r["id"]) / "coordinates.npy"
@@ -66,3 +66,16 @@ def test_catalog_cross_dataset_excludes_hidden_incomplete_and_viewport_refits(tm
     assert {e["name"]: e["count"] for e in entries} == {"Full": 4, "Other": 2}
     assert any(entry["name"] == "Local" for entry in s.runs(one["id"]))
     assert {e["dataset_name"] for e in entries} == {"One", "Two"}
+
+    full = next(e for e in entries if e["name"] == "Full")
+    assert full["input_details"] == "Numeric features · standardized · PCA 50D"
+    assert full["fit_details"] == "IMSTE + local refinement · cosine · 3 MSTs · 1200 epochs"
+
+
+def test_saved_map_details_distinguish_imports_tuned_and_skipped_refinements():
+    assert main._saved_map_details({"settings": {"imported_layout": True}}, "graph")["fit_details"] == "Imported 2D layout"
+    details = main._saved_map_details({"settings": {"vectorizer": {"method": "tfidf", "pca_dimensions": 100},
+        "estimator": {"metric": "euclidean", "n_msts": 4}, "tuning_results": {"best_params": {"n_msts": 4}},
+        "local_refinement_result": {"applied": False}}}, "text")
+    assert details["input_details"] == "TF-IDF · PCA 100D"
+    assert details["fit_details"] == "IMSTE · refinement skipped · tuned · euclidean · 4 MSTs"

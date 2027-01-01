@@ -768,6 +768,59 @@ def list_datasets() -> list[dict[str, Any]]:
     return store.datasets()
 
 
+def _saved_map_details(run: dict, modality: str) -> dict:
+    """Describe recorded fit settings, never today's defaults for an old map."""
+    settings = run.get("settings") or {}
+    if settings.get("imported_layout") or run.get("stage") == "imported":
+        return {"input_details": "", "fit_details": "Imported 2D layout"}
+    vectorizer = settings.get("vectorizer") or {}
+    estimator = settings.get("estimator") or {}
+    method = vectorizer.get("method")
+    input_parts = []
+    if modality == "tabular":
+        input_parts.append("Numeric features")
+        normalization = vectorizer.get("normalization")
+        if normalization in ("standard", "l2"):
+            input_parts.append("standardized" if normalization == "standard" else "L2-normalized")
+    elif modality == "graph":
+        input_parts.append("NSPPK")
+        for key, label in (("radius", "radius"), ("distance", "distance"), ("nbits", "bits")):
+            if key in vectorizer:
+                input_parts.append(f"{label} {vectorizer[key]}")
+    elif modality == "image" and method in (None, "none", "pixels"):
+        input_parts.append("Pixels")
+        if vectorizer.get("pixel_size"):
+            input_parts.append(f"{vectorizer['pixel_size']} px")
+        if vectorizer.get("pixel_color"):
+            input_parts.append(str(vectorizer["pixel_color"]))
+    elif method == "tfidf":
+        input_parts.append("TF-IDF")
+    elif method == "embeddinggemma" or vectorizer.get("model_name"):
+        input_parts.append(str(vectorizer.get("model_name") or "EmbeddingGemma").split("/")[-1])
+    elif method:
+        input_parts.append(str(method))
+    if vectorizer.get("pca_dimensions"):
+        input_parts.append(f"PCA {vectorizer['pca_dimensions']}D")
+    fit_parts = ["IMSTE"]
+    refinement = settings.get("local_refinement_result") or {}
+    if refinement.get("applied") is True:
+        fit_parts[0] = "IMSTE + local refinement"
+    elif refinement.get("applied") is False:
+        fit_parts.append("refinement skipped")
+    elif estimator.get("local_refinement") is True:
+        fit_parts.append("refinement requested")
+    if settings.get("tuning") or settings.get("tuning_results"):
+        fit_parts.append("tuned")
+    for key, suffix in (("metric", ""), ("n_msts", " MSTs"), ("n_epochs", " epochs"), ("lambda_rep", " repulsion")):
+        value = estimator.get(key)
+        if value is not None:
+            fit_parts.append(f"{value}{suffix}" if key != "lambda_rep" else f"repulsion {value}")
+    target = settings.get("target_column")
+    if target and ((estimator.get("label_strength") or 0) > 0 or (estimator.get("target_strength") or 0) > 0):
+        fit_parts.append(f"target {target}")
+    return {"input_details": " · ".join(input_parts), "fit_details": " · ".join(fit_parts)}
+
+
 @app.get("/api/maps")
 def saved_map_catalog():
     """Cross-dataset picker for completed full maps; retain local refits in run history."""
@@ -782,7 +835,8 @@ def saved_map_catalog():
                 continue
             entries.append({"id": run["id"], "dataset_id": dataset["id"], "dataset_name": dataset["name"],
                             "modality": dataset["modality"], "name": run.get("name") or dataset["name"],
-                            "count": dataset["item_count"], "created_at": run["created_at"]})
+                            "count": dataset["item_count"], "created_at": run["created_at"],
+                            **_saved_map_details(run, dataset["modality"])})
     return sorted(entries, key=lambda entry: entry["created_at"], reverse=True)
 
 
