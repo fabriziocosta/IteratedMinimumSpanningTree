@@ -1364,3 +1364,19 @@ main.explorer-shell { --header-offset: var(--header-height); }
 @media (max-width:720px) {
   .explorer-views .global-panel,.explorer-views .neighborhood-panel { scroll-margin-top:calc(var(--header-offset) + 8px); }
 }
+
+/* A bounded focus-and-context contact sheet: one compressed row on each side. */
+.explorer-views .path-results { display:flex; flex-direction:column; gap:5px; align-content:normal; }
+.path-band { flex:0 0 auto; min-width:0; }
+.path-band-grid { display:grid; grid-template-columns:repeat(var(--path-columns,6),minmax(0,1fr)); gap:3px; align-items:start; }
+.path-band-heading { display:flex; justify-content:space-between; align-items:baseline; gap:5px; padding:4px 3px; font-size:10px; color:var(--muted); }
+.path-band-heading strong { color:var(--ink); font-weight:650; }
+.path-band-before,.path-band-after { background:#f6f8fa; border-radius:3px; }
+.path-band-focus { border-top:1px solid #e0e6ed; border-bottom:1px solid #e0e6ed; padding:2px 0; }
+.path-band-focus .path-band-heading strong { color:#247f9b; }
+.explorer-views .path-band-before .path-tile,.explorer-views .path-band-after .path-tile { grid-template-rows:36px auto; padding:3px 2px; }
+.explorer-views .path-band-before .agreement-preview,.explorer-views .path-band-after .agreement-preview { height:36px; max-height:36px; }
+.explorer-views .path-band-before .neighbor-image,.explorer-views .path-band-after .neighbor-image { height:36px!important; width:36px!important; max-height:36px; }
+.path-tile .path-bucket-count { color:#247f9b; font-weight:700; }
+.explorer-views .collapsed-path-tile:hover { background:#e7eff5; }
+.path-footer { flex-wrap:wrap; gap:3px; }

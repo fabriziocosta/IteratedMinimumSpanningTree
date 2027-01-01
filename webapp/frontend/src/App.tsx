@@ -1,4 +1,5 @@
 import { PathOverlay } from './PathOverlay'
+import { pathBands, type PathRange } from './pathOverview'
 import { pathBounds, pathMatches, pathProgress, type MapPath, type PathShape } from './mapPath'
 import { rangeStyle } from './rangeStyle'
 import { datasetChoices } from './datasetPicker'
@@ -347,7 +348,9 @@ function App() {
   const [mapPath, setMapPath] = useState<MapPath | null>(null)
   const [pathDrawing, setPathDrawing] = useState(false)
   const [pathWidth, setPathWidth] = useState(2)
-  const [pathPage, setPathPage] = useState(0)
+  const [pathFocus, setPathFocus] = useState<{ key: string; history: PathRange[] } | null>(null)
+  const [pathCapacity, setPathCapacity] = useState({ columns: 6, rows: 4 })
+  const pathResultsRef = useRef<HTMLDivElement | null>(null)
   const [pathCandidates, setPathCandidates] = useState<{ key: string; points: Point[] } | null>(null)
   const [pathError, setPathError] = useState<{ key: string; message: string } | null>(null)
   const [pathPreviews, setPathPreviews] = useState<Record<string, Item>>({})
@@ -1228,10 +1231,42 @@ function App() {
   const matchedPath = useMemo(() => activePath && pathPoints
     ? pathMatches(pathPoints.filter(p => !groupedColors || isCategoryVisible(pointCategory(p, colorColumn))), activePath.points, pathRadius)
     : [], [activePath, pathPoints, pathRadius, groupedColors, colorColumn, hiddenCategories, selectedCategories])
-  const pathPageSize = 240
-  const pathPageCount = Math.max(1, Math.ceil(matchedPath.length / pathPageSize))
-  const currentPathPage = Math.min(pathPage, pathPageCount - 1)
-  const pathTiles = useMemo(() => matchedPath.slice(currentPathPage * pathPageSize, (currentPathPage + 1) * pathPageSize), [matchedPath, currentPathPage])
+  const pathFocusKey = JSON.stringify([pathKey, groupedColors, colorColumn, hiddenCategories, selectedCategories])
+  const pathHistory = pathFocus?.key === pathFocusKey ? pathFocus.history : []
+  const focusedRange = pathHistory.at(-1)
+  const pathLayout = useMemo(() => pathBands(matchedPath.length, pathCapacity.columns, pathCapacity.rows, focusedRange),
+    [matchedPath.length, pathCapacity, focusedRange])
+  const pathTiles = useMemo(() => pathLayout.flatMap(band => band.buckets.map(bucket => matchedPath[bucket.representative])), [pathLayout, matchedPath])
+  useEffect(() => {
+    const element = pathResultsRef.current
+    if (!element) return
+    const measure = () => {
+      if (element.clientWidth <= 0 || element.clientHeight <= 0) return
+      const columns = Math.min(12, Math.max(1, Math.floor((element.clientWidth - 16 + 3) / 81)))
+      const rows = Math.min(5, Math.max(3, Math.floor(element.clientHeight / 82)))
+      setPathCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows })
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    measure()
+    return () => observer.disconnect()
+  }, [inspectionMode, matchedPath.length, detailOpen, collapsedCards])
+  const focusPathRange = (range: PathRange) => {
+    setPathFocus({ key: pathFocusKey, history: [...pathHistory.slice(-49), range] })
+    if (pathResultsRef.current) pathResultsRef.current.scrollTop = 0
+  }
+  const backPathRange = () => {
+    setPathFocus({ key: pathFocusKey, history: pathHistory.slice(0, -1) })
+    if (pathResultsRef.current) pathResultsRef.current.scrollTop = 0
+  }
+  const resetPathRange = () => {
+    setPathFocus(null)
+    if (pathResultsRef.current) pathResultsRef.current.scrollTop = 0
+  }
+  const pathRangeText = (range: PathRange) => {
+    const start = pathProgress(matchedPath, range.start), end = pathProgress(matchedPath, range.end - 1)
+    return start === end ? `${start}%` : `${start}–${end}%`
+  }
   useEffect(() => {
     if (!dataset || !pathTiles.length) { setPathPreviews({}); return }
     const controller = new AbortController()
@@ -2219,7 +2254,7 @@ function App() {
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
           {ready && view && inspectionMode === 'path' && run && !viewportBusy && <PathOverlay plotRef={plotRef} path={activePath} shape={pathShape} width={pathWidth}
-            drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathPage(0); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
+            drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathFocus(null); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
           {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label={coloringClusters ? "Cluster color legend" : "Class color legend"}>
@@ -2239,9 +2274,9 @@ function App() {
             <div className="path-actions">
               <button type="button" className="path-action path-mobile-jump" onClick={() => { if (mapRail) toggleCard('map'); requestAnimationFrame(() => document.getElementById('workflow-explore')?.scrollIntoView({ block: 'start', behavior: 'smooth' })) }}><StudioIcon name="map2d" />Map</button>
               <button type="button" className={`path-action${pathDrawing ? ' active' : ''}`} onClick={() => { if (mapRail) toggleCard('map'); setPathDrawing(!pathDrawing) }} aria-pressed={pathDrawing}><StudioIcon name="path" />{pathDrawing ? 'Cancel' : activePath ? 'Redraw' : 'Draw'}</button>
-              <button type="button" className="path-action" disabled={!activePath} onClick={() => { setMapPath(null); setPathDrawing(true); setPathPage(0) }}><StudioIcon name="trash" />Clear</button>
+              <button type="button" className="path-action" disabled={!activePath} onClick={() => { setMapPath(null); setPathDrawing(true); setPathFocus(null) }}><StudioIcon name="trash" />Clear</button>
             </div>
-            <MapAppearanceSlider label="Path thickness" value={pathWidth} min={.2} max={20} step={.2} unit="%" valueText={`${pathWidth}%`} onChange={value => { setPathWidth(value); setPathPage(0); setPathError(null) }}
+            <MapAppearanceSlider label="Path thickness" value={pathWidth} min={.2} max={20} step={.2} unit="%" valueText={`${pathWidth}%`} onChange={value => { setPathWidth(value); setPathFocus(null); setPathError(null) }}
               title="Full corridor width as a percentage of the shorter viewport dimension when the path was drawn." />
             <div className="path-hint">{pathDrawing ? (pathShape === 'arc' ? 'Drag from start to end, then adjust the midpoint to bend the arch.' : pathShape === 'freehand' ? 'Draw freely on the map. Esc cancels.' : 'Drag from start to end on the map. Esc cancels.') : (activePath?.shape === 'arc' ? 'Drag either endpoint or the diamond midpoint to reshape the arch.' : activePath?.shape === 'line' ? 'Drag either endpoint to adjust the line. Pan and zoom normally.' : 'Pan and zoom normally. Redraw to replace the path.')}</div>
           </div>
@@ -2251,25 +2286,45 @@ function App() {
             : !matchedPath.length ? <div className="neighborhood-empty"><strong>No instances in the corridor</strong><span>Increase the thickness or draw a new path.</span></div>
             : <>
               <div className="path-results-heading"><strong>{matchedPath.length.toLocaleString()} instances</strong><span title="Progress between first and last matched instances">0% → 100%</span></div>
-              <div className="path-results agreement-grid" aria-label="Instances along path">
-                {pathTiles.map(({ point, along }, index) => <button type="button" key={point.id} className={`outlier-item agreement-item path-tile${selectedId === point.id ? ' active' : ''}`}
-                  onClick={() => {
-                    setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y })
-                    const bounds = actualViewport(plotRef.current as PlotRoot | null) ?? viewBounds
-                    if (bounds && (point.x < bounds.xmin || point.x > bounds.xmax || point.y < bounds.ymin || point.y > bounds.ymax)) {
-                      const w = bounds.xmax - bounds.xmin, h = bounds.ymax - bounds.ymin
-                      setViewBounds({ xmin: point.x-w/2, xmax: point.x+w/2, ymin: point.y-h/2, ymax: point.y+h/2 })
-                    }
-                  }}
-                  onDoubleClick={() => { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) }}
-                  title={`${point.id} · ${Math.round(along * 100)}% of drawn path · double-click to inspect`}>
-                  <div className="outlier-preview agreement-preview"><NeighborPreview item={pathPreviews[point.id]} fontSize={neighborTextFontSize} /></div>
-                  <span className="outlier-item-info"><strong>{point.id}</strong><span>{currentPathPage * pathPageSize + index + 1} · {pathProgress(matchedPath, currentPathPage * pathPageSize + index)}%</span></span>
-                </button>)}
+              <div className="path-results" ref={pathResultsRef} aria-label="Instances along path" style={{ '--path-columns': pathCapacity.columns } as React.CSSProperties}>
+                {pathLayout.map(band => <section key={band.kind} className={`path-band path-band-${band.kind}`} aria-label={band.kind === 'overview' ? 'Whole path' : band.kind === 'focus' ? 'Expanded group' : band.kind === 'before' ? 'Earlier path' : 'Later path'}>
+                  {band.kind !== 'overview' && <div className="path-band-heading">
+                    <strong>{band.kind === 'focus' ? 'Expanded' : band.kind === 'before' ? 'Earlier' : 'Later'}</strong>
+                    <span>{pathRangeText(band.range)} · {(band.range.end-band.range.start).toLocaleString()} instances</span>
+                  </div>}
+                  <div className="path-band-grid">
+                    {band.buckets.map(bucket => {
+                      const { point, along } = matchedPath[bucket.representative]
+                      const group = bucket.count > 1
+                      const range = pathRangeText(bucket)
+                      const select = () => {
+                        setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y })
+                        const bounds = actualViewport(plotRef.current as PlotRoot | null) ?? viewBounds
+                        if (bounds && (point.x < bounds.xmin || point.x > bounds.xmax || point.y < bounds.ymin || point.y > bounds.ymax)) {
+                          const w = bounds.xmax - bounds.xmin, h = bounds.ymax - bounds.ymin
+                          setViewBounds({ xmin: point.x-w/2, xmax: point.x+w/2, ymin: point.y-h/2, ymax: point.y+h/2 })
+                        }
+                      }
+                      return <button type="button" key={`${bucket.start}:${bucket.end}`} data-start={bucket.start} data-end={bucket.end} data-count={bucket.count}
+                        className={`outlier-item agreement-item path-tile${group ? ' collapsed-path-tile' : ''}${selectedId === point.id ? ' active' : ''}`}
+                        onClick={() => group ? focusPathRange(bucket) : select()}
+                        onDoubleClick={group ? undefined : () => { select(); setDetailOpen(true) }}
+                        aria-label={group ? `Expand ${bucket.count.toLocaleString()} instances, ${range}, representative ${point.id}` : `Select ${point.id}, ${range}`}
+                        title={group ? `${point.id} represents ${bucket.count.toLocaleString()} instances · ${range} · click to expand` : `${point.id} · ${Math.round(along * 100)}% of drawn path · double-click to inspect`}>
+                        <div className="outlier-preview agreement-preview"><NeighborPreview item={pathPreviews[point.id]} fontSize={neighborTextFontSize} /></div>
+                        <span className="outlier-item-info"><strong>{point.id}</strong><span>{group && <b className="path-bucket-count">×{bucket.count.toLocaleString()} · </b>}{range}</span></span>
+                      </button>
+                    })}
+                  </div>
+                </section>)}
               </div>
             </>}
-          <div className="panel-footer neighborhood-footer path-footer"><span>{matchedPath.length ? `${currentPathPage * pathPageSize + 1}–${Math.min(matchedPath.length, (currentPathPage + 1) * pathPageSize)} of ${matchedPath.length.toLocaleString()}` : 'Ordered along the path'}</span>
-            {pathPageCount > 1 && <div><button type="button" aria-label="Previous path page" disabled={currentPathPage === 0} onClick={() => setPathPage(currentPathPage - 1)}><StudioIcon name="back" /></button><button type="button" aria-label="Next path page" disabled={currentPathPage + 1 >= pathPageCount} onClick={() => setPathPage(currentPathPage + 1)}><StudioIcon name="forward" /></button></div>}
+          <div className="panel-footer neighborhood-footer path-footer">
+            <span>{matchedPath.length ? focusedRange ? 'Click a group to expand again' : 'Click a group to expand · double-click an item' : 'Ordered along the path'}</span>
+            {pathHistory.length > 0 && <div>
+              <button type="button" aria-label="Back one path level" onClick={backPathRange}><StudioIcon name="back" />Back</button>
+              <button type="button" aria-label="Reset path overview" onClick={resetPathRange}><StudioIcon name="map2d" />Overview</button>
+            </div>}
           </div>
         </> : ready && inspectionMode === 'agreement' ? <>
           {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>

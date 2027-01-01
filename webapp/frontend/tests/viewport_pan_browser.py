@@ -112,11 +112,34 @@ def check_path(page, base, session):
     page.wait_for_function("before => document.querySelector('.path-results-heading strong')?.textContent !== before && document.querySelectorAll('.path-tile').length>0", arg=small)
     wide = page.locator(".path-results-heading strong").inner_text()
     count=int(wide.split()[0].replace(",",""))
-    if count <= 240:
-        assert page.locator(".path-tile").count()==count
-        assert page.locator(".path-tile").last.locator(".outlier-item-info span").inner_text().endswith("100%")
-        assert page.locator(".path-tile").first.locator(".outlier-item-info span").inner_text().endswith("0%")
-
+    def coverage():
+        ranges=page.locator(".path-tile").evaluate_all("(tiles)=>tiles.map(t=>[Number(t.dataset.start),Number(t.dataset.end),Number(t.dataset.count)])")
+        cursor=0
+        for start,end,n in ranges:
+            assert start==cursor and n==end-start
+            cursor=end
+        assert cursor==count
+        return ranges
+    original=coverage()
+    assert len(original)<count
+    assert page.locator(".path-tile").last.locator(".outlier-item-info span").inner_text().endswith("100%")
+    assert "0" in page.locator(".path-tile").first.locator(".outlier-item-info span").inner_text()
+    groups=page.locator(".collapsed-path-tile")
+    group=groups.nth(groups.count()//2)
+    start,end=int(group.get_attribute("data-start")),int(group.get_attribute("data-end"))
+    group.click()
+    focus=page.locator(".path-band-focus .path-tile")
+    assert int(focus.first.get_attribute("data-start"))==start and int(focus.last.get_attribute("data-end"))==end
+    assert focus.count()>1
+    assert page.locator(".path-band-before").count()==1 and page.locator(".path-band-after").count()==1
+    coverage()
+    page.locator(".path-results").screenshot(path="/tmp/imste-path-focus-context.png")
+    page.get_by_role("button",name="Back one path level").click()
+    assert coverage()==original
+    group=page.locator(".collapsed-path-tile").nth(groups.count()//2)
+    group.click()
+    page.get_by_role("button",name="Reset path overview").click()
+    assert coverage()==original
     assert int(wide.split()[0].replace(",", "")) > int(small.split()[0].replace(",", ""))
     before = overlay.locator("polyline").nth(1).get_attribute("points")
     page.mouse.move(box["x"] + box["width"]*.5, box["y"] + box["height"]*.5)
@@ -152,7 +175,12 @@ def check_path(page, base, session):
     draw([(.1, .2), (.3, .7), (.6, .3), (.9, .8)])
     assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) > 3
     page.wait_for_function("document.querySelectorAll('.path-tile').length>0")
-    page.locator(".path-tile").first.dblclick()
+    for _ in range(10):
+        leaf=page.locator('.path-tile[data-count="1"]')
+        if leaf.count(): break
+        page.locator(".collapsed-path-tile").first.click()
+    assert leaf.count()>0
+    leaf.first.dblclick()
     page.get_by_role("button", name="Close selected item").click()
     assert page.locator(".path-tile").count() > 0
     page.get_by_role("button", name="Neighbors", exact=True).click()
