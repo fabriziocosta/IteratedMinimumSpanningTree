@@ -199,6 +199,7 @@ function App() {
   const [mapSearch, setMapSearch] = useState('')
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [openingMap, setOpeningMap] = useState(false)
+  const [deletingMapId, setDeletingMapId] = useState<string | null>(null)
   const [datasetSample, setDatasetSample] = useState<{ id: string; items: Item[] } | null>(null)
   const [intakePreview, setIntakePreview] = useState<IntakePreview | null>(null)
   const [intakeLoading, setIntakeLoading] = useState(false)
@@ -1540,6 +1541,24 @@ function App() {
       setStartMode('existing'); setSetupMode('closed'); setMapSearch('')
     } catch (error) { setError((error as Error).message) } finally { setOpeningMap(false) }
   }
+  const deleteCatalogMap = async (entry: SavedMapEntry) => {
+    if (workflowBusy || openingMap || deletingMapId) return
+    if (!window.confirm(`Delete “${entry.name}” from ${entry.dataset_name} (${entry.count.toLocaleString()} points)? This permanently deletes this map only. Its dataset and other saved maps are kept.`)) return
+    setDeletingMapId(entry.id); setError('')
+    try {
+      await api<{ deleted: boolean }>(`/api/runs/${encodeURIComponent(entry.id)}`, { method: 'DELETE' })
+      runLoadSequence.current += 1
+      fullViewCache.current.delete(entry.id)
+      setMapCatalog(current => current.filter(item => item.id !== entry.id))
+      setRuns(current => current.filter(item => item.id !== entry.id))
+      if (entry.id === runId) {
+        setRunId(''); setView(null); setViewBounds(null); setSelectedId(''); setSelectedPoint(null)
+        setNeighborCenter(null); setDetailOpen(false); setSetupMode('open')
+      }
+      refreshWorkspace(value => value + 1)
+    } catch (error) { setError((error as Error).message) }
+    finally { setDeletingMapId(null) }
+  }
   const beginCreateMap = () => {
     const currentDataset = datasetId
     chooseDataset(currentDataset); setSetupMode('create')
@@ -1650,11 +1669,16 @@ function App() {
             <label className="field"><span>Search saved maps</span><input type="search" autoFocus value={mapSearch} placeholder="Dataset, map name or date" onChange={event => setMapSearch(event.target.value)} /></label>
             {catalogLoading ? <p className="intake-hint" role="status">Loading saved maps…</p> : <div className="saved-map-results" aria-label="Saved maps">
               {mapCatalog.filter(entry => [entry.dataset_name, entry.name, DATA_TYPES[entry.modality], entry.count, entry.created_at, new Date(entry.created_at).toLocaleDateString()].join(' ').toLowerCase().includes(mapSearch.trim().toLowerCase())).map(entry =>
-                <button type="button" key={entry.id} disabled={openingMap || workflowBusy} className={`saved-map-row${runId === entry.id ? ' active' : ''}`}
-                  onClick={() => void openSavedMap(entry)}>
-                  <strong>{entry.dataset_name}</strong><span className="saved-map-name">{entry.name}</span>
-                  <span className="saved-map-meta">{entry.count.toLocaleString()} points · {DATA_TYPES[entry.modality]} · {new Date(entry.created_at).toLocaleDateString()}</span>
-                </button>)}
+                <div key={entry.id} className={`saved-map-entry-row${runId === entry.id ? ' active' : ''}`}>
+                  <button type="button" disabled={openingMap || workflowBusy || !!deletingMapId} className="saved-map-row"
+                    onClick={() => void openSavedMap(entry)}>
+                    <strong>{entry.dataset_name}</strong><span className="saved-map-name">{entry.name}</span>
+                    <span className="saved-map-meta">{entry.count.toLocaleString()} points · {DATA_TYPES[entry.modality]} · {new Date(entry.created_at).toLocaleDateString()}</span>
+                  </button>
+                  <button type="button" className="saved-map-delete" disabled={openingMap || workflowBusy || !!deletingMapId}
+                    aria-label={`Delete saved map ${entry.name}`} title={`Delete ${entry.name}`}
+                    onClick={() => void deleteCatalogMap(entry)}><StudioIcon name="trash" /></button>
+                </div>)}
               {!mapCatalog.some(entry => [entry.dataset_name, entry.name, DATA_TYPES[entry.modality], entry.count, entry.created_at, new Date(entry.created_at).toLocaleDateString()].join(' ').toLowerCase().includes(mapSearch.trim().toLowerCase())) && <p className="intake-hint">No matching saved maps.</p>}
             </div>}
             {hiddenDatasets.length > 0 && <button type="button" className="secondary-button" disabled={workflowBusy} onClick={() => void setDatasetPickerHidden(hiddenDatasets, false)}>Show hidden datasets ({hiddenDatasets.length})</button>}
