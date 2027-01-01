@@ -819,9 +819,11 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .viewport-transition-status { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--surface, #fff); color:var(--muted, #718096); border:1px solid var(--line, #e2e6ed); border-radius:4px; padding:6px 9px; font-size:11px; white-space:nowrap; z-index:3; pointer-events:none; box-shadow:0 2px 8px #0001; }
 
 /* Viewport LOF: compact ranked candidates, keeping map coordinates and colors intact. */
-.outlier-controls { display:flex; gap:12px; padding:10px 12px 6px; flex-wrap:wrap; }
-.outlier-controls label { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted,#64738b); }
-.outlier-controls input { width:60px; padding:5px; border:1px solid var(--line,#dfe5ed); border-radius:4px; color:var(--ink,#26334a); background:var(--surface,#fff); }
+.outlier-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 16px; padding:10px 12px 6px; }
+.outlier-controls > .plot-dot-size { min-width:0; margin:0; }
+@container (max-width:390px) {
+  .outlier-controls { grid-template-columns:minmax(0,1fr); gap:6px; }
+}
 .outlier-description { padding:0 12px 8px; color:var(--muted,#64738b); font-size:10px; line-height:1.45; }
 .outlier-list { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; padding:0 8px 8px; }
 .outlier-item { width:100%; min-height:58px; display:flex; align-items:center; gap:8px; padding:5px 6px; text-align:left; border:0; border-bottom:1px solid var(--line,#e6e9ef); background:transparent; color:var(--ink,#26334a); cursor:pointer; }
@@ -1342,11 +1344,11 @@ main.explorer-shell { --header-offset: var(--header-height); }
   .explorer-views .neighborhood-panel .inspection-tabs > button { font-size:11px; gap:2px; }
   .explorer-views .neighborhood-panel .inspection-tabs > button .studio-icon { width:11px; height:11px; }
 }
-.path-controls .appearance-stepper input[type=number] { width:100%; min-width:0; height:100%; min-height:0; padding:0 3px 0 5px; border:0; border-radius:3px; appearance:textfield; background:transparent; text-align:right; font-variant-numeric:tabular-nums; color:var(--ink); }
-.path-controls .appearance-stepper-arrows > button { display:grid; place-items:center; width:100%; height:100%; min-height:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--blue); }
-.path-controls .appearance-stepper-arrows button + button { border-top:1px solid var(--line); }
-.path-controls .appearance-slider-row { grid-template-columns:minmax(0,1fr) 76px; }
-.path-controls .appearance-slider-row input[type=range] { width:100%; min-height:20px; margin:0; padding:0; }
+:is(.path-controls,.outlier-controls) .appearance-stepper input[type=number] { width:100%; min-width:0; height:100%; min-height:0; padding:0 3px 0 5px; border:0; border-radius:3px; appearance:textfield; background:transparent; text-align:right; font-variant-numeric:tabular-nums; color:var(--ink); }
+:is(.path-controls,.outlier-controls) .appearance-stepper-arrows > button { display:grid; place-items:center; width:100%; height:100%; min-height:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--blue); }
+:is(.path-controls,.outlier-controls) .appearance-stepper-arrows button + button { border-top:1px solid var(--line); }
+:is(.path-controls,.outlier-controls) .appearance-slider-row { grid-template-columns:minmax(0,1fr) 76px; }
+:is(.path-controls,.outlier-controls) .appearance-slider-row input[type=range] { width:100%; min-height:20px; margin:0; padding:0; }
 /* Only the adjustable handles intercept gestures; the surrounding map still pans. */
 .path-handle { pointer-events:none; }
 .path-handle.editable { pointer-events:none; touch-action:none; }
@@ -1405,3 +1407,5 @@ main.explorer-shell { --header-offset: var(--header-height); }
   .path-controls > .renderer-toggle { gap:3px; }
   .path-controls > .renderer-toggle > button { padding-inline:4px; font-size:10.5px; }
 }
+
+.outlier-controls .appearance-slider-row { grid-template-columns:minmax(0,1fr) 62px; }

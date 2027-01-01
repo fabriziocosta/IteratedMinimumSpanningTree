@@ -2409,8 +2409,8 @@ function App() {
           <div className="panel-footer neighborhood-footer" role="status">{activeAgreement ? `${activeAgreement.total.toLocaleString()} map points · k=${activeAgreement.k} · Click a tile to locate it` : 'Input features vs. 2D embedding'}</div>
         </> : ready && inspectionMode === 'outliers' ? <>
           <div className="outlier-controls">
-            <label>Neighbors (k)<input type="number" min={1} max={100} value={outlierK} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierK(n) }} /></label>
-            <label>Top candidates<input type="number" min={1} max={100} value={outlierCount} onChange={e => { const n = e.target.valueAsNumber; if (Number.isInteger(n) && n >= 1 && n <= 100) setOutlierCount(n) }} /></label>
+            <MapAppearanceSlider label="Neighbors (k)" value={outlierK} min={1} max={100} step={1} valueText={String(outlierK)} onChange={setOutlierK} />
+            <MapAppearanceSlider label="Top candidates" value={outlierCount} min={1} max={100} step={1} valueText={String(outlierCount)} onChange={setOutlierCount} />
           </div>
           <div className="outlier-description">Zoom or pan to choose points. Local outlier factor (LOF) ranks candidates in the current map.</div>
           {activeOutlierError ? <div className="neighborhood-empty" role="alert">{activeOutlierError}</div>

@@ -53,6 +53,24 @@ def check(page, base, session, mode):
     assert page.evaluate("""() => document.querySelector('.global-plot .js-plotly-plot').data.every(t=>t.type==='scattergl')""")
     if mode == "Outliers":
         assert page.locator(".outlier-item").count() == 24
+        k=page.get_by_role("slider",name="Neighbors (k)",exact=True)
+        k_value=page.get_by_role("spinbutton",name="Neighbors (k) value",exact=True)
+        count=page.get_by_role("slider",name="Top candidates",exact=True)
+        count_value=page.get_by_role("spinbutton",name="Top candidates value",exact=True)
+        assert k.input_value()=="15" and k_value.input_value()=="15"
+        assert count.input_value()=="24" and count_value.input_value()=="24"
+        k.fill("20")
+        assert k_value.input_value()=="20"
+        count_value.fill("18")
+        assert count.input_value()=="18"
+        page.wait_for_function("document.querySelectorAll('.outlier-item').length===18&&document.querySelector('.neighborhood-footer').textContent.includes('k=20')")
+        page.get_by_role("button",name="Increase top candidates",exact=True).click()
+        assert count_value.input_value()=="19" and count.input_value()=="19"
+        count.fill("24")
+        k_value.fill("15")
+        k_value.press("Enter")
+        page.wait_for_function("document.querySelectorAll('.outlier-item').length===24&&document.querySelector('.neighborhood-footer').textContent.includes('k=15')")
+        page.locator(".outlier-controls").screenshot(path="/tmp/imste-outlier-sliders.png")
     box = plot.bounding_box()
     x, y = box["x"] + .57 * box["width"], box["y"] + .49 * box["height"]
     page.mouse.move(x, y)
