@@ -1,4 +1,5 @@
 import { rangeStyle } from './rangeStyle'
+import { datasetChoices } from './datasetPicker'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import Plotly from 'plotly.js/dist/plotly'
@@ -191,6 +192,7 @@ function App() {
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [datasetId, setDatasetId] = useState(initialSession.datasetId)
   const dataset = datasets.find((entry) => entry.id === datasetId)
+  const uniqueDatasetChoices = useMemo(() => datasetChoices(datasets, datasetId), [datasets, datasetId])
   const [runs, setRuns] = useState<Run[]>([])
   const [runId, setRunId] = useState(initialSession.runId)
   const [startMode, setStartMode] = useState<'pipeline' | 'existing'>(initialSession.startMode)
@@ -512,7 +514,8 @@ function App() {
     if (!entry) return
     const sequence = ++configurationRestoreSequence.current
     setRestoringPipelineConfiguration(true)
-    setVectorizer(entry.settings.vectorizer || {})
+    const vectorizer = entry.settings.vectorizer || {}
+    setVectorizer(!vectorizer.method && vectorizer.model_name ? { ...vectorizer, method: 'embeddinggemma' } : vectorizer)
     const settings = savedFitOptions(withoutRetiredFitOptions(entry.settings.estimator || {}))
     setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, ...settings })
     setTargetColumn(entry.settings.target_column || '')
@@ -1511,7 +1514,7 @@ function App() {
   const savedFeatures = savedInputs?.datasetId === datasetId ? savedInputs.entries : []
   const featureOptions = featuresReady && preprocess && !savedFeatures.some((entry) => entry.id === preprocess.id)
     ? [preprocess, ...savedFeatures] : savedFeatures
-  const showingSavedMap = startMode === 'existing' && ready
+  const showingSavedMap = startMode === 'existing' && ready && setupMode !== 'create'
   const embeddingChoice = featuresReady ? `input:${preprocess?.id}` : 'new'
   const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || viewportBusy
   const inputName = (entry: Preprocess) => {
@@ -1573,15 +1576,26 @@ function App() {
     } catch (error) { setError((error as Error).message) }
     finally { setDeletingMapId(null) }
   }
-  const beginCreateMap = () => {
-    const currentDataset = datasetId
-    chooseDataset(currentDataset); setSetupMode('create')
-  }
   const reuseMapSettings = async () => {
-    if (!run) return
-    const record = run
-    invalidateWorkflow(); setSetupMode('create')
-    await restoreRunConfiguration(record)
+    if (!run || run.status !== 'succeeded') return
+    // Keep the active run, plot, selection and viewport intact while editing a new fit.
+    setError(''); setPendingPreprocessId(''); setPreprocess(null)
+    setFitMode('fit'); setSetupMode('create')
+    setCollapsedCards(current => {
+      const next = new Set(current)
+      for (const id of ['data', 'dataset', 'embedding', 'imste'] as const) next.delete(id)
+      return next
+    })
+    await restoreRunConfiguration(run)
+  }
+  const beginCreateMap = () => {
+    if (run?.status === 'succeeded') { void reuseMapSettings(); return }
+    chooseDataset(datasetId); setSetupMode('create')
+  }
+  const closeCreationSettings = () => {
+    configurationRestoreSequence.current += 1
+    setRestoringPipelineConfiguration(false); setError('')
+    setStartMode('existing'); setSetupMode('closed')
   }
   const listedDatasets = datasets.filter((item) => item.modality === modality && !item.picker_hidden)
   const hiddenDatasets = datasets.filter((item) => item.picker_hidden)
@@ -1603,10 +1617,10 @@ function App() {
       setSelectedId(''); setSelectedPoint(null); setViewBounds(null); setNeighborCenter(null)
       return
     }
-    setStartMode('pipeline')
+    if (!ready) setStartMode('pipeline')
     const saved = featureOptions.find((entry) => `input:${entry.id}` === choice)
     setPreprocess(saved || null)
-    if (saved) setVectorizer(saved.settings)
+    if (saved) setVectorizer(!saved.settings.method && saved.settings.model_name ? { ...saved.settings, method: 'embeddinggemma' } : saved.settings)
   }
   const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.'
       : !dataset ? 'Open a saved map or create a new one.'
@@ -1722,23 +1736,24 @@ function App() {
             <strong title={dataset.name}>{dataset.name}</strong>
             <span className="active-map-name" title={runName(run)}>{runName(run)}</span>
             <small>{(localRefit?.count ?? dataset.item_count).toLocaleString()} points · {DATA_TYPES[dataset.modality]}</small>
+            {setupMode === 'closed' && ready && <button type="button" className="map-edit-settings" disabled={workflowBusy || restoringPipelineConfiguration} onClick={() => void reuseMapSettings()}><StudioIcon name="settings" />Edit map settings</button>}
             {setupMode === 'closed' && <details className="settings-disclosure active-map-details">
               <summary>Map details and management</summary>
               {datasetSummary && <div className="map-summary-statistics"><span className="intake-hint">{datasetSummary.classes.length} classes · {datasetSummary.labeled.toLocaleString()} labeled</span><div className="dataset-class-list">{datasetSummary.classes.map(item => <div className="dataset-class-row" key={item.value}><span className="dataset-class-name">{item.name}</span><b>{item.count.toLocaleString()}</b></div>)}</div></div>}
-              {run.settings.preprocess_id && <button type="button" className="secondary-button" disabled={workflowBusy} onClick={() => void reuseMapSettings()}>Reuse map settings</button>}
               {run.status === 'succeeded' && <button type="button" className="delete-button" disabled={workflowBusy} onClick={() => void deleteEmbedding()}><StudioIcon name="trash"/>Delete map</button>}
               <button type="button" className="delete-button" disabled={workflowBusy} onClick={() => void deleteDataset()}><StudioIcon name="trash"/>Delete dataset</button>
             </details>}
           </div>}
         {setupMode === 'create' && <div className="data-workflow">
+          {ready && <div className="map-edit-notice"><span className="intake-hint">{restoringPipelineConfiguration ? 'Loading map settings…' : localRefit ? 'The current refit stays visible. A new map uses the full dataset.' : 'The current map stays visible. Changes create a separate map.'}</span><button type="button" className="map-edit-settings" disabled={workflowBusy} onClick={closeCreationSettings}><StudioIcon name="back" />Back to current map</button></div>}
     <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake" data-collapsed={collapsedCards.has('dataset')}>
       <StudioHeading icon="database" caret={cardCaret('dataset', '1. Dataset')}>1. Dataset</StudioHeading>
       <div className="dataset-fields">
         <label className="field" htmlFor="dataset-select"><span>Existing dataset</span><select id="dataset-select" value={datasetId} disabled={workflowBusy} onChange={(e) => chooseDataset(e.target.value)}>
           <option value="">Choose a dataset or import below</option>
           {(['text','image','graph','tabular'] as const).map(kind => {
-            const options = datasets.filter(item => item.modality === kind && !item.picker_hidden)
-            return options.length > 0 && <optgroup key={kind} label={DATA_TYPES[kind]}>{options.map(item => <option key={item.id} value={item.id}>{item.name} · {item.item_count.toLocaleString()}</option>)}</optgroup>
+            const options = uniqueDatasetChoices.filter(({ dataset: item }) => item.modality === kind)
+            return options.length > 0 && <optgroup key={kind} label={DATA_TYPES[kind]}>{options.map(({ dataset: item, label }) => <option key={item.id} value={item.id}>{label} · {item.item_count.toLocaleString()}</option>)}</optgroup>
           })}
         </select></label>
         {dataset && <p className="dataset-loaded intake-hint" role="status"><strong>{dataset.item_count.toLocaleString()} {dataset.item_count === 1 ? dataUnit.slice(0, -1) : dataUnit} loaded</strong></p>}
@@ -1749,10 +1764,10 @@ function App() {
       {dataset && datasetSummary && <div className="existing-dataset-breakdown">
           <button className="dataset-stats-toggle" type="button" aria-expanded={showDatasetStats} onClick={() => setShowDatasetStats((open) => !open)}><span>Data and label statistics</span><span className="dataset-stats-chevron" aria-hidden="true">{showDatasetStats ? '−' : '+'}</span></button>
           {showDatasetStats && <div className="dataset-stats-content">
-            <div className="dataset-breakdown-heading"><strong>{datasetSummary.total.toLocaleString()} data points</strong><span><b>{datasetSummary.class_column}</b> → <b>{datasetSummary.name_column || datasetSummary.class_column}</b> · {datasetSummary.classes.length} classes</span></div>
-            <div className="dataset-class-list">{datasetSummary.classes.map((item, index) => <div className="dataset-class-row" key={item.value} title={`${item.value} → ${item.name}: ${item.count.toLocaleString()} items`}>
+            <div className="dataset-breakdown-heading"><strong>{datasetSummary.total.toLocaleString()} data points</strong><span><b>{datasetSummary.class_column}</b>{datasetSummary.name_column && datasetSummary.name_column !== datasetSummary.class_column && <> → <b>{datasetSummary.name_column}</b></>} · {datasetSummary.classes.length} classes</span></div>
+            <div className="dataset-class-list">{datasetSummary.classes.map((item, index) => <div className="dataset-class-row" key={item.value} title={`${item.value !== item.name ? item.value + " → " : ""}${item.name}: ${item.count.toLocaleString()} items`}>
               <i style={{ backgroundColor: paletteColor(mapPalette, categoryValues.includes(item.value) ? categoryValues.indexOf(item.value) : index) }} />
-              <code>{item.value}</code><span className="dataset-class-arrow" aria-hidden="true">→</span><span className="dataset-class-name">{item.name}</span>
+              <span className="dataset-class-name">{item.value !== item.name && <><code>{item.value}</code> <span className="dataset-class-arrow" aria-hidden="true">→</span> </>}{item.name}</span>
               <b>{item.count.toLocaleString()}</b>
             </div>)}</div>
           </div>}

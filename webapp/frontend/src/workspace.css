@@ -1282,3 +1282,13 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .saved-map-group-entries { padding-left:15px; border-left:1px solid #d8e1ea; margin-left:11px; }
 .saved-map-group-entries .saved-map-entry-row:last-child { border-bottom:0; }
 .saved-map-detail { color:var(--muted); font-size:10px; line-height:1.35; overflow-wrap:anywhere; }
+
+/* Statistics fit the available column width, even for non-numeric class IDs. */
+.existing-dataset-breakdown .dataset-class-list { gap:0; }
+.existing-dataset-breakdown .dataset-class-row { grid-template-columns:8px minmax(0,1fr) max-content; gap:8px; min-height:0; padding:5px 0; background:transparent; border:0; border-bottom:1px solid #e4e9ef; border-radius:0; }
+.existing-dataset-breakdown .dataset-class-row code { font:600 10px ui-monospace,SFMono-Regular,Menlo,monospace; color:#33435e; overflow-wrap:anywhere; }
+.existing-dataset-breakdown .dataset-class-row > b { text-align:right; font-variant-numeric:tabular-nums; }
+.map-edit-settings { display:inline-flex; align-items:center; gap:5px; align-self:flex-start; padding:5px 0; border:0; background:transparent; color:var(--blue); font-size:11px; font-weight:650; cursor:pointer; text-align:left; }
+.map-edit-settings > .studio-icon { width:14px; height:14px; }
+.map-edit-settings:disabled { opacity:.45; cursor:default; }
+.map-edit-notice { display:flex; flex-direction:column; align-items:flex-start; gap:3px; padding:3px 5px 8px; }
