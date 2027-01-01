@@ -59,6 +59,10 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
 }
 
 const CLUSTER_COLUMN = '@imste/cluster'
+const AGREEMENT_COLUMN = '@imste/agreement'
+const AGREEMENT_PLASMA = ['#0d0887','#41049d','#6a00a8','#8f0da4','#b12a90','#cc4778','#e16462','#f2844b','#fca636','#fcce25','#f0f921']
+const AGREEMENT_COLORSCALE = AGREEMENT_PLASMA.map((color, i) => [i/(AGREEMENT_PLASMA.length-1), color] as [number, string])
+type AgreementColorResponse = { status: 'running' | 'ready' | 'error'; k: number; metric: string; values?: number[]; progress?: number; message?: string }
 function clusterLabel(cluster?: number) {
   return cluster === undefined ? '' : `Cluster ${cluster}`
 }
@@ -247,13 +251,19 @@ function App() {
   const [savedColorColumn, setColorColumn] = useState(initialSession.colorColumn)
   const [clusterColorsAvailable, setClusterColorsAvailable] = useState(false)
   const clusterCount = clusterColorsAvailable && run?.status === 'succeeded' ? run.settings.bridge_cluster_count ?? 0 : 0
-  const colorColumn = savedColorColumn === CLUSTER_COLUMN && !clusterCount ? '' : savedColorColumn
+  const agreementColorAvailable = run?.status === 'succeeded' && !!run.feature_path
+  const colorColumn = (savedColorColumn === CLUSTER_COLUMN && !clusterCount) || (savedColorColumn === AGREEMENT_COLUMN && !agreementColorAvailable) ? '' : savedColorColumn
+  const coloringAgreement = colorColumn === AGREEMENT_COLUMN
+  const agreementColorCache = useRef(new Map<string, AgreementColorResponse>())
+  const [agreementColorState, setAgreementColorState] = useState<{ runId: string; response: AgreementColorResponse } | null>(null)
+  const activeAgreementColors = coloringAgreement && agreementColorState?.runId === run?.id ? agreementColorState?.response : undefined
+  const agreementColorValues = activeAgreementColors?.status === 'ready' ? activeAgreementColors.values : undefined
   const coloringClusters = colorColumn === CLUSTER_COLUMN
   const [metadataCategories, setCategoryValues] = useState<string[]>([])
   const categoryValues = useMemo(() => coloringClusters
     ? Array.from({ length: clusterCount }, (_, i) => clusterLabel(i + 1))
     : metadataCategories, [coloringClusters, clusterCount, metadataCategories])
-  const groupedColors = !!colorColumn && categoryValues.length > 0
+  const groupedColors = !coloringAgreement && !!colorColumn && categoryValues.length > 0
     && (coloringClusters || categoryValues.length <= CLASS_PALETTE.length)
   const columns = dataset?.metadata_columns ?? []
   const neighborhoodLabelColumn = [colorColumn, targetColumn, conventionalLabelColumn(columns)].find((column) => column && columns.includes(column)) ?? ''
@@ -429,7 +439,7 @@ function App() {
       return
     }
     setModality(dataset.modality)
-    if (savedColorColumn && savedColorColumn !== CLUSTER_COLUMN && !dataset.metadata_columns.includes(savedColorColumn)) setColorColumn('')
+    if (savedColorColumn && savedColorColumn !== CLUSTER_COLUMN && savedColorColumn !== AGREEMENT_COLUMN && !dataset.metadata_columns.includes(savedColorColumn)) setColorColumn('')
     if (targetColumn && !dataset.metadata_columns.includes(targetColumn)) setTargetColumn('')
   }, [datasetsLoaded, dataset, datasetId, savedColorColumn, targetColumn])
 
@@ -594,7 +604,7 @@ function App() {
 
   useEffect(() => {
     setLargestClass(null)
-    if (!dataset || !colorColumn || colorColumn === CLUSTER_COLUMN) { setCategoryValues([]); return }
+    if (!dataset || !colorColumn || colorColumn === CLUSTER_COLUMN || colorColumn === AGREEMENT_COLUMN) { setCategoryValues([]); return }
     let live = true
     api<{ categories: string[]; largest_class: string | null }>(`/api/datasets/${dataset.id}/categories?column=${encodeURIComponent(colorColumn)}`)
       .then((result) => { if (live) { setCategoryValues(result.categories); setLargestClass(result.largest_class ?? null) } })
@@ -1307,17 +1317,41 @@ function App() {
     return () => controller.abort()
   }, [dataset?.id, pathTiles])
 
+  useEffect(() => {
+    if (!coloringAgreement || !run?.id || !agreementColorAvailable) return
+    const runId = run.id
+    const cached = agreementColorCache.current.get(runId)
+    if (cached) { setAgreementColorState({ runId, response: cached }); return }
+    const controller = new AbortController()
+    let timer: number | undefined, first = true
+    const poll = async () => {
+      try {
+        const response = await api<AgreementColorResponse>(`/api/runs/${runId}/agreement-colors${first ? '?retry=true' : ''}`, { signal: controller.signal })
+        first = false
+        if (controller.signal.aborted) return
+        setAgreementColorState({ runId, response })
+        if (response.status === 'ready') remember(agreementColorCache.current, runId, response, 5)
+        else if (response.status === 'running') timer = window.setTimeout(poll, 650)
+      } catch (error) {
+        if (!controller.signal.aborted) setAgreementColorState({ runId, response: { status: 'error', k: 15, metric: '', message: (error as Error).message } })
+      }
+    }
+    setAgreementColorState({ runId, response: { status: 'running', progress: 0, k: 15, metric: '' } })
+    void poll()
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [coloringAgreement, run?.id, agreementColorAvailable])
+
   const plotGroups = useMemo(() => {
     const points = view?.points || []
     const grouped = groupedColors
     const categories = grouped ? categoryValues : ['']
     const positions = new Map(categories.map((name, index) => [name, index]))
-    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[], sizes: [] as (number | undefined)[] }))
+    const groups = categories.map((name) => ({ name, x: [] as number[], y: [] as number[], ids: [] as string[], rows: [] as (number | undefined)[], sizes: [] as (number | undefined)[] }))
     for (const point of points) {
       const index = grouped ? positions.get(pointCategory(point, colorColumn)) : 0
       if (index === undefined) continue
       const group = groups[index]
-      group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id); group.sizes.push(point.word_count ?? point.item_size)
+      group.x.push(point.x); group.y.push(point.y); group.ids.push(point.id); group.rows.push(point.row); group.sizes.push(point.word_count ?? point.item_size)
     }
     return { groups, grouped, count: points.length }
   }, [view, colorColumn, categoryValues, groupedColors])
@@ -1377,9 +1411,12 @@ function App() {
     const line = markerLine(plotAppearance.outline)
     const traces: Data[] = (grouped || count ? groups : []).map((group, index) => ({
       type: 'scattergl', mode: 'markers', x: group.x, y: group.y, customdata: group.ids,
-      marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line, color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' },
+      marker: { size: sizedMarkers ? group.sizes.map(pointSize) : size, line,
+        ...(coloringAgreement && agreementColorValues
+          ? { color: group.rows.map(row => row === undefined ? 0 : agreementColorValues[row] ?? 0), cmin: 0, cmax: 1, colorscale: AGREEMENT_COLORSCALE, showscale: false }
+          : { color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' }) },
       visible: !grouped || isCategoryVisible(group.name),
-      hovertemplate: grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
+      hovertemplate: coloringAgreement && agreementColorValues ? `Agreement (k=${activeAgreementColors?.k ?? 15}): %{marker.color:.0%}<br>ID: %{customdata}<extra></extra>` : grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}<extra></extra>` : 'ID: %{customdata}<extra></extra>',
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
     // Move the largest class behind the others without changing its palette slot.
@@ -1434,7 +1471,7 @@ function App() {
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, visibleNeighborhood, inspectionMode, matchedPath, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
+  }, [plotGroups, coloringAgreement, agreementColorValues, activeAgreementColors?.k, visibleNeighborhood, inspectionMode, matchedPath, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl' && trace.meta !== 'map-highlight'
@@ -2208,7 +2245,7 @@ function App() {
             {graphLayout === 'force' && <ForceLayoutSettings options={forceOptions} onChange={setForceOptions} icon={<StudioIcon name="settings" />} />}
           </div>}
           <h3>Global view</h3>
-          <div className="global-controls">{(columns.length > 0 || clusterCount > 0) && <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{clusterCount > 0 && <option value={CLUSTER_COLUMN}>Color: cluster</option>}{columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select>}</div>
+          <div className="global-controls">{(columns.length > 0 || clusterCount > 0 || agreementColorAvailable) && <select value={colorColumn} onChange={(e) => setColorColumn(e.target.value)} aria-label="Color by metadata"><option value="">Color: uniform</option>{clusterCount > 0 && <option value={CLUSTER_COLUMN}>Color: cluster</option>}{agreementColorAvailable && <option value={AGREEMENT_COLUMN}>Color: agreement</option>}{columns.map((column) => <option key={column} value={column}>Color: {column}</option>)}</select>}</div>
           <section className="plot-appearance" aria-label="Map appearance">
             <MapAppearanceSlider label="Dot size" min={50} max={300} step={5} unit="%" value={plotAppearance.dotSize}
               valueText={`${plotAppearance.dotSize}%`} onChange={(dotSize) => setPlotAppearance((current) => ({ ...current, dotSize }))} />
@@ -2228,7 +2265,7 @@ function App() {
               <label className="field"><span>Marker outline</span><select value={plotAppearance.outline} onChange={(e) => setPlotAppearance((current) => ({ ...current, outline: e.target.value as Outline }))}>
                 <option value="none">None</option><option value="white">White</option><option value="black">Black</option>
               </select></label>
-              <label className="field"><span>Color palette</span><select value={plotAppearance.palette} onChange={(e) => setPlotAppearance((current) => ({ ...current, palette: e.target.value as PaletteId }))}>
+              <label className="field"><span>Color palette</span><select value={coloringAgreement ? 'plasma' : plotAppearance.palette} disabled={coloringAgreement} onChange={(e) => setPlotAppearance((current) => ({ ...current, palette: e.target.value as PaletteId }))}>
                 {Object.entries(PALETTES).map(([key, palette]) => <option key={key} value={key}>{palette.label}</option>)}
               </select></label>
             </div>
@@ -2298,7 +2335,12 @@ function App() {
             drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathFocus(null); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
           {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
-        <div className="panel-footer global-legend-footer" aria-label={coloringClusters ? "Cluster color legend" : "Class color legend"}>
+        <div className="panel-footer global-legend-footer" aria-label={coloringAgreement ? "Agreement color legend" : coloringClusters ? "Cluster color legend" : "Class color legend"}>
+          {coloringAgreement && <div className="class-legend agreement-color-legend" role="status">
+            {activeAgreementColors?.status === 'error' ? <span title={activeAgreementColors.message}>Agreement unavailable: {activeAgreementColors.message}</span>
+              : agreementColorValues ? <><strong>Agreement · k={activeAgreementColors?.k ?? 15}</strong><span>0%</span><span className="agreement-plasma-ramp" style={{ background: `linear-gradient(to right,${AGREEMENT_PLASMA.join(',')})` }} /><span>100%</span></>
+              : <span>Calculating agreement… {Math.round(100 * (activeAgreementColors?.progress ?? 0))}%</span>}
+          </div>}
           {groupedColors &&
             <ClassLegend categories={categoryValues} palette={mapPalette} isVisible={isCategoryVisible} itemName={coloringClusters ? "clusters" : "labels"}
               onToggle={toggleCategory} onShowAll={selectedCategories !== null || hiddenCategories.length ? showAllCategories : undefined} />}

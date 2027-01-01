@@ -359,10 +359,39 @@ def check_path_touch(browser, base, session):
     print("Mobile Path: touch drawing, independent endpoints and midpoint, 44px targets.")
 
 
+
+def check_agreement_colors(page, base, session):
+    page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
+    page.goto(base)
+    page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
+    selector=page.get_by_role("combobox",name="Color by metadata")
+    selector.select_option("@imste/agreement")
+    page.wait_for_function("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot');return gd?.data?.some(t=>Array.isArray(t.marker?.color)&&t.marker.cmin===0&&t.marker.cmax===1)}""")
+    values=page.evaluate("""()=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1).marker.color""")
+    assert len(values)>0 and all(0<=value<=1 for value in values)
+    assert len(set(values))>1, "Nontrivial map must have different agreement fractions"
+    assert page.locator(".agreement-color-legend").inner_text()=="Agreement · k=15\n0%\n100%"
+    assert page.get_by_text("Color palette",exact=True).locator("select").is_disabled() if page.get_by_text("Color palette",exact=True).locator("select").count() else True
+    initial=page.evaluate("""()=>{const t=document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1);return Object.fromEntries(t.customdata.map((id,i)=>[id,t.marker.color[i]]))}""")
+    box=page.locator(".global-plot").bounding_box()
+    page.mouse.move(box["x"]+box["width"]*.45,box["y"]+box["height"]*.5)
+    page.mouse.down();page.mouse.move(box["x"]+box["width"]*.55,box["y"]+box["height"]*.55,steps=8);page.mouse.up()
+    page.wait_for_timeout(500)
+    actual=page.evaluate("""()=>{const t=document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.marker?.cmax===1);return Object.fromEntries(t.customdata.map((id,i)=>[id,t.marker.color[i]]))}""")
+    assert all(initial[id]==value for id,value in actual.items() if id in initial)
+    page.locator(".global-panel").screenshot(path="/tmp/imste-agreement-colormap.png")
+    selector.select_option("")
+    page.wait_for_function("!document.querySelector('.global-plot .js-plotly-plot').data.some(t=>t.marker?.cmax===1)")
+    selector.select_option("@imste/agreement")
+    page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot').data.some(t=>t.marker?.cmax===1)")
+    print("Agreement colors: continuous 0–100 Plasma, fixed k=15, stable per-row colors across pan and mode changes.")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="imste-pan-regression-") as workspace:
         env = {**os.environ, "IMSTE_WEBAPP_WORKSPACE": workspace}
         session = subprocess.check_output([BACKEND, "-c", SEED], cwd=ROOT, env=env, text=True).strip()
+        color_session = subprocess.check_output([BACKEND,"-c",SEED.replace("np.save(fp, xy)","np.save(fp, xy[np.random.default_rng(5).permutation(len(xy))])")],cwd=ROOT,env=env,text=True).strip()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -391,6 +420,9 @@ def main():
                     check_path(page, base, session)
                     page.close()
                     check_path_touch(browser, base, session)
+                    page=browser.new_page(viewport={"width":1440,"height":900})
+                    check_agreement_colors(page, base, color_session)
+                    page.close()
                     browser.close()
             finally:
                 server.terminate()

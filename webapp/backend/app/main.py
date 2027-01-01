@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import threading
 import time
 import zipfile
@@ -39,7 +40,7 @@ from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .intake_preview import inspect_upload, IMAGE
 from .local_refinement import refine_local_map
-from .neighborhood_agreement import neighborhood_agreement
+from .neighborhood_agreement import neighborhood_agreement, agreement_fractions
 from .viewport_alignment import align_viewport_coordinates
 from .store import Store
 from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters
@@ -66,6 +67,10 @@ if (_frontend_dist / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=_frontend_dist / "assets"), name="frontend-assets")
 _trees: dict[str, cKDTree] = {}
 _tree_lock = threading.Lock()
+_agreement_color_lock = threading.Lock()
+_agreement_color_jobs: dict[str, dict[str, Any]] = {}
+_agreement_color_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agreement-colors")
+AGREEMENT_COLOR_K = 15
 _run_controls: dict[str, "RunControl"] = {}
 _run_controls_lock = threading.Lock()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
@@ -662,6 +667,8 @@ def _server_summary():
             jobs = db.execute(f"SELECT id, status FROM {table} WHERE status IN ('queued', 'running', 'paused', 'stopping')")
             active += sum(status != "paused" or f"{prefix}{job_id}" in live for job_id, status in jobs)
         saved = db.execute("SELECT COUNT(*) FROM runs WHERE status = 'succeeded'").fetchone()[0]
+    with _agreement_color_lock:
+        active += sum(job["status"] == "running" for job in _agreement_color_jobs.values())
     return {"active_jobs": active, "saved_runs": saved, "datasets": datasets, "imste_version": imste_version}
 
 
@@ -1851,6 +1858,62 @@ def run_neighborhood_agreement(run_id: str, item_id: str, k: int = Query(15, ge=
                      **_map_size_fields(items[index], sizes, index), **cluster_field(clusters, index))
     result.update(metric=metric, item_id=item_id, total=len(xy))
     return result
+
+
+def _compute_agreement_colors(run, feature_path, cache_path, key):
+    temp_path = None
+    def progress(fraction):
+        with _agreement_color_lock:
+            _agreement_color_jobs[key]["progress"] = fraction
+    try:
+        xy = _xy(_coordinates(run))
+        metric = (run["settings"].get("estimator") or {}).get("metric", "euclidean")
+        values = agreement_fractions(_load_matrix(feature_path), xy, AGREEMENT_COLOR_K, metric, progress)
+        # Write atomically into the completed run directory, never recreate a
+        # run directory which was deleted while this diagnostic was computing.
+        with tempfile.NamedTemporaryFile(dir=cache_path.parent, suffix=".npy", delete=False) as handle:
+            temp_path = Path(handle.name)
+            np.save(handle, values)
+        os.replace(temp_path, cache_path)
+        with _agreement_color_lock:
+            _agreement_color_jobs.pop(key, None)
+    except Exception as exc:
+        with _agreement_color_lock:
+            _agreement_color_jobs[key] = {"status": "error", "message": str(exc)}
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+@app.get("/api/runs/{run_id}/agreement-colors")
+def run_agreement_colors(run_id: str, retry: bool = False):
+    """Start or poll an exact cached 15-neighbor agreement diagnostic."""
+    run = store.run(run_id)
+    if not run or run["status"] != "succeeded":
+        raise HTTPException(409, "Run is not ready.")
+    feature_path = Path(run["feature_path"]) if run.get("feature_path") else None
+    coordinate_path = Path(run["coordinate_path"])
+    if feature_path is None or not feature_path.is_file() or not coordinate_path.is_file():
+        raise HTTPException(409, "Original input features are unavailable for this map.")
+    xy = _xy(_coordinates(run))
+    cache_path = coordinate_path.parent / f"agreement-k{AGREEMENT_COLOR_K}-v1.npy"
+    metric = (run["settings"].get("estimator") or {}).get("metric", "euclidean")
+    version = max(feature_path.stat().st_mtime_ns, coordinate_path.stat().st_mtime_ns)
+    key = f"{cache_path}:{version}:{metric}"
+    k = min(AGREEMENT_COLOR_K, max(0, len(xy)-1))
+    with _agreement_color_lock:
+        if cache_path.is_file() and cache_path.stat().st_mtime_ns >= version:
+            try:
+                values = np.load(cache_path, allow_pickle=False)
+                if values.shape == (len(xy),) and np.isfinite(values).all():
+                    return {"status": "ready", "k": k, "values": values.tolist(), "metric": metric}
+            except (OSError, ValueError):
+                pass
+        job = _agreement_color_jobs.get(key)
+        if job is None or (retry and job["status"] == "error"):
+            job = _agreement_color_jobs[key] = {"status": "running", "progress": 0.0}
+            _agreement_color_executor.submit(_compute_agreement_colors, run, feature_path, cache_path, key)
+        return {**job, "k": k, "metric": metric}
 
 
 @app.post("/api/datasets/{dataset_id}/previews")

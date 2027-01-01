@@ -63,3 +63,52 @@ def test_api_uses_local_feature_row_ids_and_original_map_coordinates(tmp_path):
             main.run_neighborhood_agreement(run["id"], "1", 2)
         assert exc.value.status_code == 409
     np.testing.assert_array_equal(np.load(cp), xy)
+
+
+@pytest.mark.parametrize("metric,sparse", [("euclidean", False), ("cosine", False), ("cosine", True), ("euclidean", True)])
+def test_all_point_agreement_matches_single_anchor(metric, sparse):
+    from webapp.backend.app.neighborhood_agreement import agreement_fractions
+    rng = np.random.default_rng(42)
+    features = rng.normal(size=(49, 7))
+    xy = rng.normal(size=(49, 2))
+    # Include duplicate inputs and coincident map coordinates.
+    features[1:3] = features[0]
+    xy[2:5] = xy[1]
+    if sparse:
+        features = csr_matrix(features)
+    expected = np.array([neighborhood_agreement(features, xy, i, 15, metric)["shared"]/15 for i in range(len(xy))])
+    calls = []
+    actual = agreement_fractions(features, xy, 15, metric, calls.append)
+    np.testing.assert_allclose(actual, expected)
+    assert calls[-1] == 1
+    assert agreement_fractions(features[:1], xy[:1], 15, metric).tolist() == [0.]
+    zeros = np.zeros((5, 2))
+    np.testing.assert_allclose(agreement_fractions(zeros, zeros, 2, metric), 1.)
+
+
+def test_agreement_colors_job_and_persistent_cache(tmp_path):
+    import time
+    store = Store(tmp_path)
+    features = np.arange(80, dtype=float).reshape(40, 2)
+    xy = features.copy()
+    ds = store.create_dataset("Colors", "tabular", [{"id": str(i), "vector": list(v)} for i,v in enumerate(features)])
+    run = store.create_run(ds["id"], {"estimator":{"metric":"euclidean"}}, "Map")
+    directory = store.run_dir(run["id"])
+    cp, fp = directory / "coordinates.npy", directory / "features.npy"
+    np.save(cp, xy)
+    np.save(fp, features)
+    store.update_run(run["id"], status="succeeded", coordinate_path=str(cp), feature_path=str(fp))
+    with patch.object(main,"store",store):
+        response=main.run_agreement_colors(run["id"])
+        assert response["status"] in ("running","ready")
+        for _ in range(100):
+            response=main.run_agreement_colors(run["id"])
+            if response["status"]!="running":
+                break
+            time.sleep(.05)
+        assert response["status"]=="ready",response
+        assert response["k"]==15
+        assert response["values"]==[1.]*40
+        assert (directory/"agreement-k15-v1.npy").is_file()
+        with patch.object(main,"agreement_fractions",side_effect=AssertionError("Cache must be reused")):
+            assert main.run_agreement_colors(run["id"])==response
