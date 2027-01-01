@@ -2269,7 +2269,7 @@ function App() {
         {ready && inspectionMode === 'path' ? <>
           <div className="path-controls">
             <RendererToggle label="Path shape" value={pathShape} onChange={shape => { setPathShape(shape); setPathDrawing(true) }} options={[
-              { value: 'line', label: 'Line', icon: 'straight' }, { value: 'arc', label: 'Arch', icon: 'arch' }, { value: 'freehand', label: 'Freehand', icon: 'path' },
+              { value: 'line', label: 'Line', icon: 'straight' }, { value: 'arc', label: 'Arch', icon: 'arch' }, { value: 'bezier', label: 'Bézier', icon: 'bezier' }, { value: 'freehand', label: 'Freehand', icon: 'path' },
             ]} />
             <div className="path-actions">
               <button type="button" className="path-action path-mobile-jump" onClick={() => { if (mapRail) toggleCard('map'); requestAnimationFrame(() => document.getElementById('workflow-explore')?.scrollIntoView({ block: 'start', behavior: 'smooth' })) }}><StudioIcon name="map2d" />Map</button>
@@ -2278,7 +2278,7 @@ function App() {
             </div>
             <MapAppearanceSlider label="Path thickness" value={pathWidth} min={.2} max={20} step={.2} unit="%" valueText={`${pathWidth}%`} onChange={value => { setPathWidth(value); setPathFocus(null); setPathError(null) }}
               title="Full corridor width as a percentage of the shorter viewport dimension when the path was drawn." />
-            <div className="path-hint">{pathDrawing ? (pathShape === 'arc' ? 'Drag from start to end, then adjust the midpoint to bend the arch.' : pathShape === 'freehand' ? 'Draw freely on the map. Esc cancels.' : 'Drag from start to end on the map. Esc cancels.') : (activePath?.shape === 'arc' ? 'Drag either endpoint or the diamond midpoint to reshape the arch.' : activePath?.shape === 'line' ? 'Drag either endpoint to adjust the line. Pan and zoom normally.' : 'Pan and zoom normally. Redraw to replace the path.')}</div>
+            <div className="path-hint">{pathDrawing ? (pathShape === 'arc' ? 'Drag from start to end, then adjust the midpoint to bend the arch.' : pathShape === 'bezier' ? 'Drag from start to end, then adjust the two diamond anchors.' : pathShape === 'freehand' ? 'Draw freely on the map. Esc cancels.' : 'Drag from start to end on the map. Esc cancels.') : (activePath?.shape === 'arc' ? 'Drag either endpoint or the diamond midpoint to reshape the arch.' : activePath?.shape === 'bezier' ? 'Drag the two endpoints and two diamond anchors to reshape the curve.' : activePath?.shape === 'line' ? 'Drag either endpoint to adjust the line. Pan and zoom normally.' : 'Pan and zoom normally. Redraw to replace the path.')}</div>
           </div>
           {!activePath ? <div className="neighborhood-empty"><strong>Draw a path on the map</strong><span>Explore instances in order from start to end.</span></div>
             : pathError?.key === pathKey && !pathPoints ? <div className="neighborhood-empty" role="alert">{pathError.message}</div>
@@ -2456,6 +2456,7 @@ const STUDIO_ICONS = {
   map2d: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16M5.5 9h.1m6 4h.1m6-5h.1',
   straight: 'M4 19 20 5M4 19h.1M20 5h.1',
   arch: 'M3 18C7 2 17 2 21 18',
+  bezier: 'M3 17C6 0 18 24 21 7M3 17h.1M21 7h.1',
   path: 'M3 18C5 8 10 22 12 12S19 3 21 6M3 18h.1M21 6h.1',
   scatter: 'M4 4v16h16 M9 14h.1m4-4h.1m4 3h.1m2-7h.1',
   file: 'M5 2h10l4 4v16H5zM14 2v5h5M8 12h8m-8 4h8',

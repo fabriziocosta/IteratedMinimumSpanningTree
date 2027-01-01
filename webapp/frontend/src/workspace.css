@@ -1387,3 +1387,8 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .path-history-actions button:hover { background:#e7eef5; }
 .path-history-actions .path-overview-action { background:#edf3f7; color:#294762; font-weight:650; }
 .path-history-actions .studio-icon { width:14px; height:14px; }
+.path-controls > .renderer-toggle > button { display:inline-flex; align-items:center; justify-content:center; gap:4px; line-height:1.2; }
+.path-controls > .renderer-toggle > button .studio-icon { display:block; flex:0 0 14px; width:14px; height:14px; }
+@container (max-width:350px) {
+  .path-controls > .renderer-toggle > button { padding-inline:5px; gap:3px; font-size:11px; }
+}

@@ -4,8 +4,8 @@ import { makePath, movePathHandle, pathHandle, type MapPath, type PathPoint, typ
 type Axis = { range: number[]; p2d: (p: number) => number; d2p: (d: number) => number }
 type Plot = HTMLDivElement & { _fullLayout?: { _size: { l:number; t:number; w:number; h:number }; xaxis: Axis; yaxis: Axis } }
 type Props = { plotRef: { current: HTMLDivElement | null }; path: MapPath | null; shape: PathShape; width: number; drawing: boolean; runId: string; onFinish: (path: MapPath) => void; onCancel: () => void }
-const HANDLES: PathHandle[] = ['start', 'end', 'midpoint']
-const LABELS = { start: 'Path start', end: 'Path end', midpoint: 'Arch midpoint' }
+const HANDLES: PathHandle[] = ['start', 'end', 'midpoint', 'anchor1', 'anchor2']
+const LABELS = { start: 'Path start', end: 'Path end', midpoint: 'Arch midpoint', anchor1: 'Bézier anchor 1', anchor2: 'Bézier anchor 2' }
 const pathLength = (pts: PathPoint[]) => pts.slice(1).reduce((sum, b, i) => sum + Math.hypot(b.x-pts[i].x,b.y-pts[i].y),0)
 
 export function PathOverlay({ plotRef, path, shape, width, drawing, runId, onFinish, onCancel }: Props) {
@@ -124,7 +124,7 @@ export function PathOverlay({ plotRef, path, shape, width, drawing, runId, onFin
     onClick={e => e.stopPropagation()}>
     <polyline ref={band} fill="none" stroke="#2c7c9a" strokeOpacity=".19" strokeLinecap="round" strokeLinejoin="round" />
     <polyline ref={line} fill="none" stroke="#245b76" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    {HANDLES.filter(handle => handle !== 'midpoint' || handleShape === 'arc').map(handle => <g
+    {HANDLES.filter(handle => handle === 'start' || handle === 'end' || (handle === 'midpoint' ? handleShape === 'arc' : handleShape === 'bezier')).map(handle => <g
       key={handle} ref={el => { if (el) handles.current[handle] = el; else delete handles.current[handle] }}
       data-path-handle={handle} visibility="hidden" className={canEdit ? 'path-handle editable' : 'path-handle'}
       tabIndex={canEdit ? 0 : undefined} role={canEdit ? 'button' : undefined} aria-label={canEdit ? LABELS[handle] : undefined}
@@ -139,7 +139,7 @@ export function PathOverlay({ plotRef, path, shape, width, drawing, runId, onFin
         if (pathLength(updated.points) > path.span / 500) onFinish(updated)
       }}>
       {canEdit && <circle className="path-handle-hit" r="16" fill="transparent" />}
-      {handle === 'midpoint'
+      {handle !== 'start' && handle !== 'end'
         ? <rect className="path-handle-visible" x="-5" y="-5" width="10" height="10" transform="rotate(45)" fill="#fff" stroke="#245b76" strokeWidth="1.8" />
         : <circle className="path-handle-visible" r={canEdit ? 5.5 : 4} fill={handle === 'end' ? '#245b76' : '#fff'} stroke="#245b76" strokeWidth="1.8" />}
     </g>)}

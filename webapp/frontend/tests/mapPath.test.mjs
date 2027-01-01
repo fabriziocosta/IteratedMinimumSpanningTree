@@ -43,3 +43,23 @@ test('displayed sequence spans 0–100 even when matches do not reach the drawn 
  assert.deepEqual([0,1,2].map(i=>pathProgress([{along:.5},{along:.5},{along:.5}],i)),[0,50,100])
  assert.equal(pathProgress([{along:.5}],0),100)
 })
+
+test('cubic Bézier anchors lie on the curve and remain independent when edited',()=>{
+ const curve={runId:'r',shape:'bezier',span:12,points:makePath('bezier',[a,b])}
+ assert.equal(curve.points.length,61)
+ assert.ok(pathHandle(curve,'anchor1').y>0)
+ assert.ok(pathHandle(curve,'anchor2').y<0)
+ const p={x:2,y:-4},q={x:8,y:5}
+ const first=movePathHandle(curve,'anchor1',p)
+ assert.deepEqual(pathHandle(first,'anchor1'),p)
+ assert.deepEqual(pathHandle(first,'anchor2'),pathHandle(curve,'anchor2'))
+ const second=movePathHandle(first,'anchor2',q)
+ assert.deepEqual(pathHandle(second,'anchor1'),p)
+ assert.deepEqual(pathHandle(second,'anchor2'),q)
+ const shifted=movePathHandle(second,'end',{x:9,y:2})
+ assert.deepEqual(pathHandle(shifted,'start'),a)
+ assert.deepEqual(pathHandle(shifted,'end'),{x:9,y:2})
+ assert.deepEqual(pathHandle(shifted,'anchor1'),p)
+ assert.deepEqual(pathHandle(shifted,'anchor2'),q)
+ assert.equal(pathMatches([{id:'p',...p},{id:'q',...q}],shifted.points,.001).length,2)
+})

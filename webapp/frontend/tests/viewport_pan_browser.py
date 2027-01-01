@@ -174,6 +174,22 @@ def check_path(page, base, session):
     new_mid = position('midpoint')
     drag_handle('end',[end[0]-30,end[1]+35])
     assert position('midpoint') == new_mid
+    options=page.get_by_role("group",name="Path shape").locator("button")
+    assert options.all_inner_texts()==["Line","Arch","Bézier","Freehand"]
+    assert all(v=="center" for v in options.evaluate_all("(buttons)=>buttons.map(b=>getComputedStyle(b).alignItems)"))
+    page.get_by_role("button", name="Bézier", exact=True).click()
+    draw([(.15,.55),(.85,.55)])
+    assert len(overlay.locator("polyline").nth(1).get_attribute("points").split())==61
+    other=position('anchor2')
+    first=position('anchor1')
+    drag_handle('anchor1',[first[0]+10,first[1]+40])
+    assert position('anchor2')==other
+    first=position('anchor1')
+    drag_handle('anchor2',[other[0]-10,other[1]-35])
+    assert position('anchor1')==first
+    end=position('end')
+    drag_handle('end',[end[0]-30,end[1]+30])
+    assert position('anchor1')==first
     page.get_by_role("button", name="Freehand", exact=True).click()
     draw([(.1, .2), (.3, .7), (.6, .3), (.9, .8)])
     assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) > 3
@@ -235,6 +251,21 @@ def check_path_touch(browser, base, session):
     page.wait_for_function("document.querySelectorAll('.path-tile').length>0")
     # The touch targets are at least 44px, and the map did not scroll during the gesture.
     assert overlay.locator('[data-path-handle="start"] .path-handle-hit').evaluate("(el)=>el.getBoundingClientRect().width")>=44
+    page.get_by_role("button",name="Bézier",exact=True).tap()
+    overlay.scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    box=overlay.bounding_box()
+    a=[box["x"]+.2*box["width"],box["y"]+.6*box["height"]]
+    b=[box["x"]+.8*box["width"],box["y"]+.6*box["height"]]
+    touch_drag(a,b)
+    page.wait_for_function("document.querySelector('.map-path-overlay')?.classList.contains('drawing')===false")
+    other=position('anchor2')
+    edit('anchor1',[0,30])
+    assert position('anchor2')==other
+    first=position('anchor1')
+    edit('anchor2',[0,-25])
+    assert position('anchor1')==first
+    page.screenshot(path="/tmp/imste-mobile-bezier-handles.png")
     page.screenshot(path="/tmp/imste-mobile-path-handles.png")
     page.close()
     print("Mobile Path: touch drawing, independent endpoints and midpoint, 44px targets.")
