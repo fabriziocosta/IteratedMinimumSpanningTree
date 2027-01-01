@@ -185,7 +185,7 @@ main.explorer-shell {
 .parameters-sidebar .file-button:focus-within { outline: 2px solid #426e99; outline-offset: 2px; }
 
 .parameters-sidebar .view-settings h3 { margin: 10px 0 5px; font-size: 12px; color: var(--blue); }
-.parameters-sidebar .view-settings :is(.global-controls, .grid-controls) {
+.parameters-sidebar .view-settings .global-controls {
   width: 100%;
   max-width: none;
   min-width: 0;
@@ -195,11 +195,11 @@ main.explorer-shell {
   gap: 5px;
 }
 .parameters-sidebar .global-controls > select { max-width: none; border-radius: 3px; }
-.parameters-sidebar .shape-toggle { height: auto; background: var(--surface); border-color: var(--line); }
-.parameters-sidebar .shape-toggle button { min-height: 28px; }
+.neighborhood-controls .shape-toggle { height: auto; background: var(--surface); border-color: var(--line); }
+.neighborhood-controls .shape-toggle button { min-height: 28px; }
 .parameters-sidebar .renderer-toggle button:disabled { opacity: .5; cursor: default; }
 .parameters-sidebar .graph-layout-controls { display: flex; margin-bottom: 5px; }
-.parameters-sidebar .neighborhood-label-switch {
+.neighborhood-controls .neighborhood-label-switch {
   display: inline-flex;
   align-items: center;
   gap: .55rem;
@@ -214,7 +214,7 @@ main.explorer-shell {
   font-weight: 700;
   white-space: nowrap;
 }
-.parameters-sidebar .neighborhood-label-switch:disabled { opacity: .5; cursor: not-allowed; }
+.neighborhood-controls .neighborhood-label-switch:disabled { opacity: .5; cursor: not-allowed; }
 .label-switch-state { min-width: 1.35rem; color: var(--muted); text-align: start; font-weight: 650; }
 .label-switch-track {
   display: inline-flex;
@@ -240,8 +240,8 @@ main.explorer-shell {
 @media (prefers-reduced-motion: reduce) {
   .label-switch-track, .label-switch-track > span { transition: none; }
 }
-.parameters-sidebar :is(.grid-size-control, .text-font-control) { flex: 1 0 100%; margin: 3px 0; color: var(--muted); }
-.parameters-sidebar :is(.grid-size-control, .text-font-control) input { width: auto; min-width: 0; flex: 1; }
+.parameters-sidebar .text-font-control { flex: 1 0 100%; margin: 3px 0; color: var(--muted); }
+.parameters-sidebar .text-font-control input { width: auto; min-width: 0; flex: 1; }
 
 .explorer-workspace > .explorer-views {
   width: 100%;
@@ -1436,3 +1436,23 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .agreement-color-legend { display:flex; align-items:center; justify-content:center; gap:7px; min-height:30px; padding:4px 10px; flex-wrap:nowrap; font-size:11px; color:var(--muted); }
 .agreement-color-legend strong { color:var(--ink); font-weight:600; white-space:nowrap; }
 .agreement-color-ramp { flex:0 1 200px; width:200px; min-width:35px; height:9px; border-radius:2px; }
+
+/* Keep the neighborhood's controls directly above its grid, not in Display. */
+.explorer-views .neighborhood-controls {
+  flex:0 0 auto; display:flex; flex-wrap:wrap; align-items:center;
+  width:100%; max-width:none; min-width:0; overflow:visible;
+  gap:6px 12px; padding:6px 10px; border-bottom:1px solid var(--line);
+}
+.neighborhood-controls .grid-size-control {
+  flex:1 1 178px; min-width:0; color:var(--muted); white-space:nowrap;
+}
+.neighborhood-controls :is(.grid-size-control,.text-font-control) input[type="range"] {
+  flex:1; width:auto; min-width:0;
+}
+.neighborhood-controls .shape-toggle { flex:0 0 auto; }
+.neighborhood-controls .shape-toggle button.active { background:var(--active); color:var(--blue); }
+.neighborhood-controls .text-font-control { flex:1 1 150px; min-width:0; color:var(--muted); }
+@container (max-width:430px) {
+  .neighborhood-controls .grid-size-control { flex-basis:100%; }
+  .neighborhood-controls .text-font-control { flex-basis:100%; }
+}

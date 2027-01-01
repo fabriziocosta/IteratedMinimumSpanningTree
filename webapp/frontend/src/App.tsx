@@ -2287,19 +2287,6 @@ function App() {
               </select></label>
             </div>
           </section>
-          <h3>Neighborhood</h3>
-          <div className="grid-controls">
-            <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} style={rangeStyle(gridSize, 3, 19)} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
-            <div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>
-            <button type="button" className="neighborhood-label-switch" role="switch"
-              title={neighborhoodLabelColumn ? `Show ${neighborhoodLabelColumn} on neighborhood tiles` : 'Choose a map color column to label neighborhood tiles'}
-              aria-label="Show neighborhood labels" aria-checked={labelsChecked} disabled={!labelsAvailable}
-              onClick={() => setShowTargetLabels((visible) => !visible)}>
-              <span>Labels</span><span className="label-switch-state" aria-hidden="true">{labelsChecked ? 'Yes' : 'No'}</span>
-              <span className="label-switch-track" aria-hidden="true"><span /></span>
-            </button>
-            {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} style={rangeStyle(neighborTextFontSize, 6, 12)} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
-          </div>
           {dataset?.modality === 'text' && <>
             <h3 className="selected-item-display-heading">Selected item</h3>
             <label className="text-font-control selected-item-font-control" title="Text size in the selected item view"><span>Aa</span><input type="range" min={10} max={32} step={1} value={selectedTextFontSize} style={rangeStyle(selectedTextFontSize, 10, 32)} onChange={(e) => setSelectedTextFontSize(Number(e.target.value))} aria-label="Selected item text size" /><output>{selectedTextFontSize}px</output></label>
@@ -2499,6 +2486,18 @@ function App() {
             </div>}
           <div className="panel-footer neighborhood-footer" role="status">{activeOutliers ? `${activeOutliers.outliers.length} candidates · ${activeOutliers.visible_count.toLocaleString()} visible points · k=${activeOutliers.k}` : 'Current viewport · original coordinates'}</div>
         </> : <>
+        {ready && <div className="grid-controls neighborhood-controls" role="group" aria-label="Neighborhood display">
+            <label className="grid-size-control"><span>Grid size</span><output>{gridSize}×{gridSize}</output><input type="range" min={3} max={19} step={2} value={gridSize} style={rangeStyle(gridSize, 3, 19)} onChange={(e) => setGridSize(Number(e.target.value))} aria-label="Neighborhood width, odd sizes from 3 to 19" /></label>
+            <div className="shape-toggle" role="group" aria-label="Neighborhood arrangement"><button type="button" className={gridShape === 'hex' ? 'active' : ''} aria-label="Hexagonal" title="Hexagonal" aria-pressed={gridShape === 'hex'} onClick={() => setGridShape('hex')}>Hex</button><button type="button" className={gridShape === 'square' ? 'active' : ''} aria-label="Square" title="Square" aria-pressed={gridShape === 'square'} onClick={() => setGridShape('square')}>Square</button></div>
+            <button type="button" className="neighborhood-label-switch" role="switch"
+              title={neighborhoodLabelColumn ? `Show ${neighborhoodLabelColumn} on neighborhood tiles` : 'Choose a map color column to label neighborhood tiles'}
+              aria-label="Show neighborhood labels" aria-checked={labelsChecked} disabled={!labelsAvailable}
+              onClick={() => setShowTargetLabels((visible) => !visible)}>
+              <span>Labels</span><span className="label-switch-state" aria-hidden="true">{labelsChecked ? 'Yes' : 'No'}</span>
+              <span className="label-switch-track" aria-hidden="true"><span /></span>
+            </button>
+            {dataset?.modality === 'text' && <label className="text-font-control" title="Text size in the neighborhood set"><span>Aa</span><input type="range" min={6} max={12} step={1} value={neighborTextFontSize} style={rangeStyle(neighborTextFontSize, 6, 12)} onChange={(e) => setNeighborTextFontSize(Number(e.target.value))} aria-label="Text preview font size" /><output>{neighborTextFontSize}px</output></label>}
+          </div>}
         {!ready || !selectedId ? <div className="neighborhood-empty"><span className="empty-neighborhood-icon" aria-hidden="true">⌖</span><strong>{ready ? 'Select a point on the map' : 'No embedding selected'}</strong><span>{ready ? 'Then double-click a neighborhood tile to inspect it.' : 'Once a map is ready, select a point to explore nearby items.'}</span></div> : <div className={`neighborhood-grid ${gridShape}`} style={{ '--grid-size': gridSize } as React.CSSProperties}>
           {gridCells.map((cell) => {
             const point = cell.center ? undefined : cell.point

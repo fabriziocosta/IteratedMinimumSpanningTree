@@ -38,6 +38,31 @@ print(json.dumps({'datasetId': d['id'], 'runId': r['id'],
 """
 
 
+def check_neighborhood_controls(page):
+    controls = page.get_by_role("group", name="Neighborhood display")
+    slider = controls.get_by_role("slider", name="Neighborhood width, odd sizes from 3 to 19")
+    assert controls.locator("xpath=..").evaluate("(el)=>el.classList.contains('neighborhood-panel')")
+    assert not page.locator(".parameters-sidebar .grid-controls").count()
+    controls.scroll_into_view_if_needed()
+    assert controls.evaluate("(el)=>el.scrollWidth<=el.clientWidth+1")
+    assert controls.evaluate("(el)=>Array.from(el.children).every(c=>c.getBoundingClientRect().right<=el.getBoundingClientRect().right+1)")
+    initial = slider.input_value()
+    slider.fill("11" if initial != "11" else "9")
+    assert controls.locator("output").first.inner_text() == f"{slider.input_value()}×{slider.input_value()}"
+    page.wait_for_function("document.querySelector('.neighborhood-grid').style.getPropertyValue('--grid-size')===" + json.dumps(slider.input_value()))
+    original_shape = "Hexagonal" if controls.get_by_role("button", name="Hexagonal").get_attribute("aria-pressed") == "true" else "Square"
+    new_shape = "Square" if original_shape == "Hexagonal" else "Hexagonal"
+    controls.get_by_role("button", name=new_shape).click()
+    assert controls.get_by_role("button", name=new_shape).get_attribute("aria-pressed") == "true"
+    page.get_by_role("button", name="Agreement", exact=True).click()
+    assert not controls.count()
+    page.get_by_role("button", name="Neighbors", exact=True).click()
+    assert controls.get_by_role("button", name=new_shape).get_attribute("aria-pressed") == "true"
+    controls.get_by_role("button", name=original_shape).click()
+    slider.fill(initial)
+    print("Neighborhood controls: in the inspection column, responsive and retained across tabs.")
+
+
 def check(page, base, session, mode):
     page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
     page.goto(base)
@@ -429,6 +454,13 @@ def main():
                     if os.environ.get("CHROME_EXECUTABLE"):
                         options["executable_path"] = os.environ["CHROME_EXECUTABLE"]
                     browser = playwright.chromium.launch(**options)
+                    for width in (1440, 390):
+                        page = browser.new_page(viewport={"width": width, "height": 900})
+                        page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
+                        page.goto(base)
+                        page.wait_for_function("document.querySelector('.neighborhood-grid')")
+                        check_neighborhood_controls(page)
+                        page.close()
                     for mode in ("Neighbors", "Outliers", "Agreement"):
                         page = browser.new_page(viewport={"width": 1440, "height": 900})
                         check(page, base, session, mode)
