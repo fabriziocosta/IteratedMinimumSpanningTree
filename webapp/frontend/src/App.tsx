@@ -2285,7 +2285,13 @@ function App() {
             : !pathPoints ? <div className="neighborhood-empty" role="status">Finding instances along the path…</div>
             : !matchedPath.length ? <div className="neighborhood-empty"><strong>No instances in the corridor</strong><span>Increase the thickness or draw a new path.</span></div>
             : <>
-              <div className="path-results-heading"><strong>{matchedPath.length.toLocaleString()} instances</strong><span title="Progress between first and last matched instances">0% → 100%</span></div>
+              <div className="path-results-heading">
+                <strong>{matchedPath.length.toLocaleString()} instances</strong>
+                {pathHistory.length ? <div className="path-history-actions">
+                  <button type="button" aria-label="Back one path level" title="Back one level" onClick={backPathRange}><StudioIcon name="back" />Back</button>
+                  <button type="button" className="path-overview-action" aria-label="Reset path overview" title="Return to the full 0–100% path" onClick={resetPathRange}><StudioIcon name="map2d" />0–100%</button>
+                </div> : <span title="Progress between first and last matched instances">0% → 100%</span>}
+              </div>
               <div className="path-results" ref={pathResultsRef} aria-label="Instances along path" style={{ '--path-columns': pathCapacity.columns } as React.CSSProperties}>
                 {pathLayout.map(band => <section key={band.kind} className={`path-band path-band-${band.kind}`} aria-label={band.kind === 'overview' ? 'Whole path' : band.kind === 'focus' ? 'Expanded group' : band.kind === 'before' ? 'Earlier path' : 'Later path'}>
                   {band.kind !== 'overview' && <div className="path-band-heading">
@@ -2321,10 +2327,6 @@ function App() {
             </>}
           <div className="panel-footer neighborhood-footer path-footer">
             <span>{matchedPath.length ? focusedRange ? 'Click a group to expand again' : 'Click a group to expand · double-click an item' : 'Ordered along the path'}</span>
-            {pathHistory.length > 0 && <div>
-              <button type="button" aria-label="Back one path level" onClick={backPathRange}><StudioIcon name="back" />Back</button>
-              <button type="button" aria-label="Reset path overview" onClick={resetPathRange}><StudioIcon name="map2d" />Overview</button>
-            </div>}
           </div>
         </> : ready && inspectionMode === 'agreement' ? <>
           {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>

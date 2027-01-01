@@ -1380,3 +1380,10 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .path-tile .path-bucket-count { color:#247f9b; font-weight:700; }
 .explorer-views .collapsed-path-tile:hover { background:#e7eff5; }
 .path-footer { flex-wrap:wrap; gap:3px; }
+/* Keep path history navigation above the scrolling contact sheet. */
+.path-results-heading { min-height:34px; box-sizing:border-box; flex:0 0 auto; gap:6px; }
+.path-history-actions { display:flex; align-items:center; justify-content:flex-end; gap:4px; flex-wrap:wrap; }
+.path-history-actions button { display:inline-flex; align-items:center; gap:4px; padding:4px 6px; border:0; background:transparent; color:#496783; cursor:pointer; font:inherit; font-size:11px; white-space:nowrap; border-radius:3px; }
+.path-history-actions button:hover { background:#e7eef5; }
+.path-history-actions .path-overview-action { background:#edf3f7; color:#294762; font-weight:650; }
+.path-history-actions .studio-icon { width:14px; height:14px; }

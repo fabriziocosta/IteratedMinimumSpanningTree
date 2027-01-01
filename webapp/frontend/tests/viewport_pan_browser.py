@@ -138,7 +138,10 @@ def check_path(page, base, session):
     assert coverage()==original
     group=page.locator(".collapsed-path-tile").nth(groups.count()//2)
     group.click()
-    page.get_by_role("button",name="Reset path overview").click()
+    overview=page.get_by_role("button",name="Reset path overview")
+    assert overview.inner_text().strip()=="0–100%"
+    assert overview.bounding_box()["y"] < page.locator(".path-results").bounding_box()["y"]
+    overview.click()
     assert coverage()==original
     assert int(wide.split()[0].replace(",", "")) > int(small.split()[0].replace(",", ""))
     before = overlay.locator("polyline").nth(1).get_attribute("points")
