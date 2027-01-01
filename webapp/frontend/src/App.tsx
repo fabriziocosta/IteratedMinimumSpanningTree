@@ -154,7 +154,7 @@ function hexCellStyle(row: number, col: number, diameter: number): React.CSSProp
   }
 }
 
-type CardId = 'dataset' | 'embedding' | 'imste' | 'display' | 'map' | 'neighborhood' | 'item' | 'tuning'
+type CardId = 'data' | 'dataset' | 'embedding' | 'imste' | 'display' | 'map' | 'neighborhood' | 'item' | 'tuning'
 const COLLAPSED_CARDS_KEY = 'imste-explorer-collapsed-cards'
 
 function CardCaret({ title, collapsed, onToggle, compactIcon }: {
@@ -1658,7 +1658,9 @@ function App() {
 
     <div className="explorer-workspace">
       <aside className="parameters-sidebar" aria-label="Parameters">
-        <section className="map-entry-card">
+        <section className="map-entry-card" aria-labelledby="data-heading" data-collapsed={collapsedCards.has('data')}>
+          <StudioHeading icon="database" id="data-heading" caret={cardCaret('data', 'Data')}>Data</StudioHeading>
+          <div className="data-entry-body">
           <div className="map-entry-actions">
             <button type="button" className={setupMode === 'open' ? 'active' : ''} disabled={workflowBusy || openingMap}
               onClick={() => { setSetupMode('open'); setMapSearch(''); setError('') }}><StudioIcon name="folder" />Open saved map</button>
@@ -1684,7 +1686,7 @@ function App() {
             {hiddenDatasets.length > 0 && <button type="button" className="secondary-button" disabled={workflowBusy} onClick={() => void setDatasetPickerHidden(hiddenDatasets, false)}>Show hidden datasets ({hiddenDatasets.length})</button>}
           </div>}
           {setupMode !== 'create' && dataset && run && <div className="active-map-summary">
-            <span className="active-map-label"><StudioIcon name="database" />Current dataset</span>
+            <span className="active-map-label">Current dataset</span>
             <strong title={dataset.name}>{dataset.name}</strong>
             <span className="active-map-name" title={runName(run)}>{runName(run)}</span>
             <small>{(localRefit?.count ?? dataset.item_count).toLocaleString()} points · {DATA_TYPES[dataset.modality]}</small>
@@ -1696,9 +1698,7 @@ function App() {
               <button type="button" className="delete-button" disabled={workflowBusy} onClick={() => void deleteDataset()}><StudioIcon name="trash"/>Delete dataset</button>
             </details>}
           </div>}
-        </section>
-        {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
-        {setupMode === 'create' && <>
+        {setupMode === 'create' && <div className="data-workflow">
     <section id="workflow-dataset" tabIndex={-1} className="pipeline-step dataset-intake" data-collapsed={collapsedCards.has('dataset')}>
       <StudioHeading icon="database" caret={cardCaret('dataset', '1. Dataset')}>1. Dataset</StudioHeading>
       <div className="dataset-fields">
@@ -1954,7 +1954,10 @@ function App() {
         <button type="button" className="primary-button" disabled><StudioIcon name="play" />Create map</button>
       </div>}
     </section>
-    </>}
+    </div>}
+          </div>
+        </section>
+        {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
 
     {run?.status === 'succeeded' && run.settings.tuning_results && <div className="tuning-results" data-collapsed={collapsedCards.has('tuning')}><div className="tuning-results-heading"><strong>Best tuning result</strong>{cardCaret('tuning', 'Best tuning result')}</div><span>{run.settings.tuning_results.task === 'regression' ? `R² ${run.settings.tuning_results.best_r2?.toFixed(3)} · MAE ${run.settings.tuning_results.best_mae?.toFixed(3)}` : `${run.settings.tuning_results.scoring} ${run.settings.tuning_results.best_score.toFixed(3)} · accuracy ${run.settings.tuning_results.best_accuracy?.toFixed(3)}`} · coverage ${run.settings.tuning_results.best_coverage.toFixed(3)} · objective ${run.settings.tuning_results.best_objective.toFixed(3)}</span><span>Best parameters: {Object.entries(run.settings.tuning_results.best_params).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</span></div>}
 
@@ -2065,11 +2068,14 @@ function App() {
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
         <PanelHeading icon="grid" title="Inspect" caret={cardCaret('neighborhood', 'Inspect')} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors' }, { value: 'outliers', label: 'Outliers' }, { value: 'agreement', label: 'Agreement' }]} /> : undefined} />
         {ready && inspectionMode === 'agreement' ? <>
+          {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>
+            <span className="agreement-swatch" aria-hidden="true" /><strong>Selected point</strong>
+          </div>}
           <div className="agreement-controls">
             {selectedId && <button type="button" className="outlier-item agreement-item agreement-anchor"
               style={{ '--agreement-color': '#425c77' } as React.CSSProperties} title="Open the selected anchor item" aria-label={`Inspect selected anchor ${selectedId}`} onClick={() => setDetailOpen(true)}>
               <div className="outlier-preview agreement-preview agreement-anchor-preview"><NeighborPreview item={detail?.id === selectedId ? detail : sourcePreviews[selectedId]} fontSize={neighborTextFontSize} /></div>
-              <span className="outlier-item-info agreement-anchor-label"><strong>{selectedId}</strong><span>Selected point</span></span>
+              <span className="outlier-item-info agreement-anchor-label"><strong>{selectedId}</strong></span>
             </button>}
             <div className="agreement-control-values">
               {activeAgreement && <span className="agreement-score"><strong>{activeAgreement.k ? Math.round(100 * activeAgreement.shared / activeAgreement.k) : 0}%</strong><span>{activeAgreement.shared}/{activeAgreement.k} preserved</span></span>}

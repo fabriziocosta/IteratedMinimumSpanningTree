@@ -1229,3 +1229,16 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .saved-map-entry-row .saved-map-delete .studio-icon { width:15px; height:15px; color:currentColor; }
 .saved-map-entry-row .saved-map-delete:hover:not(:disabled) { color:#f00028; background:#fff1f3; }
 .saved-map-entry-row .saved-map-delete:disabled { opacity:.45; cursor:default; }
+
+/* Data is a peer of Display; its two entry paths are nested below the heading. */
+.parameters-sidebar .map-entry-card > .studio-section-heading {
+  margin:0;
+  border-radius:3px 3px 0 0;
+}
+.parameters-sidebar .map-entry-card[data-collapsed="true"] > .data-entry-body { display:none; }
+.parameters-sidebar .map-entry-card[data-collapsed="true"] > .studio-section-heading { border-bottom:0; border-radius:3px; }
+.parameters-sidebar .map-entry-card .map-entry-actions { background:var(--surface); padding-inline:10px; }
+.parameters-sidebar .data-workflow { padding:8px 8px 0; }
+.parameters-sidebar .data-workflow > .pipeline-step { margin-bottom:8px; }
+.explorer-views .agreement-anchor-heading { border-top:0; margin:0 10px; padding-top:8px; padding-bottom:2px; }
+.explorer-views .agreement-anchor-heading + .agreement-controls { padding-top:2px; }
