@@ -1315,3 +1315,35 @@ main.explorer-shell { --header-offset: var(--header-height); }
 /* Override the generic sidebar form-button height for compact header controls. */
 .explorer-shell .explorer-workspace .parameters-sidebar .studio-section-heading > .heading-icon-button { height:16px; min-height:16px; }
 .explorer-shell .explorer-workspace .parameters-sidebar[data-rail="true"] > .sidebar-rail-button { height:var(--column-rail-size); min-height:var(--column-rail-size); }
+
+/* Draw a world-coordinate path without interfering with the native map controls. */
+.map-path-overlay { position:absolute; inset:0; width:100%; height:100%; z-index:4; overflow:hidden; pointer-events:none; }
+.map-path-overlay.drawing { pointer-events:auto; cursor:crosshair; touch-action:none; }
+.path-controls { padding:9px 12px 5px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.path-controls > .renderer-toggle { flex:1 1 auto; }
+.path-controls > .plot-dot-size { flex:1 1 100%; margin:0; }
+.path-controls .path-hint { color:var(--muted); font-size:11px; line-height:1.4; flex:1 1 100%; }
+.path-actions { display:flex; gap:4px; margin-left:auto; }
+.path-action,.path-footer button { display:inline-flex; align-items:center; gap:4px; padding:4px 6px; border:0; background:transparent; color:#496783; cursor:pointer; font:inherit; font-size:11px; }
+.path-action.active,.path-action:not(:disabled):hover,.path-footer button:not(:disabled):hover { background:#e7eef5; }
+.path-action:disabled,.path-footer button:disabled { opacity:.4; cursor:default; }
+.path-action .studio-icon,.path-footer .studio-icon { width:14px; height:14px; }
+.path-results-heading { display:flex; justify-content:space-between; align-items:center; padding:6px 12px; font-size:11px; color:var(--muted); border-top:1px solid #e3e8ee; }
+.path-results-heading strong { color:var(--ink); }
+.explorer-views .path-results { flex:1 1 auto; overflow:auto; min-height:0; padding:0 8px 8px; align-content:start; grid-template-columns:repeat(auto-fill,minmax(min(100%,78px),1fr)); }
+.path-tile { --agreement-color:#247f9b; }
+.path-footer { display:flex; align-items:center; justify-content:space-between; }
+.path-footer > div { display:flex; gap:4px; }
+@container (max-width:520px) {
+  .explorer-views .neighborhood-panel .panel-heading:has(.inspection-tabs) { flex-wrap:wrap; }
+  .explorer-views .neighborhood-panel .panel-heading .inspection-tabs { order:3; flex-basis:100%; justify-content:flex-end; gap:8px; }
+}
+@container (max-width:325px) {
+  .explorer-views .neighborhood-panel .inspection-tabs > button { font-size:11px; gap:2px; }
+  .explorer-views .neighborhood-panel .inspection-tabs > button .studio-icon { width:11px; height:11px; }
+}
+.path-controls .appearance-stepper input[type=number] { width:100%; min-width:0; height:100%; min-height:0; padding:0 3px 0 5px; border:0; border-radius:3px; appearance:textfield; background:transparent; text-align:right; font-variant-numeric:tabular-nums; color:var(--ink); }
+.path-controls .appearance-stepper-arrows > button { display:grid; place-items:center; width:100%; height:100%; min-height:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--blue); }
+.path-controls .appearance-stepper-arrows button + button { border-top:1px solid var(--line); }
+.path-controls .appearance-slider-row { grid-template-columns:minmax(0,1fr) 76px; }
+.path-controls .appearance-slider-row input[type=range] { width:100%; min-height:20px; margin:0; padding:0; }

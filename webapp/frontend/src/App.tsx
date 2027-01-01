@@ -1,3 +1,5 @@
+import { PathOverlay } from './PathOverlay'
+import { pathBounds, pathMatches, type MapPath, type PathShape } from './mapPath'
 import { rangeStyle } from './rangeStyle'
 import { datasetChoices } from './datasetPicker'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -186,7 +188,7 @@ function App() {
     })
   }
   const cardCaret = (id: CardId, title: string) => <CardCaret title={title} collapsed={collapsedCards.has(id)}
-    compactIcon={id === 'neighborhood' ? <StudioIcon name="grid" /> : id === 'map' ? <StudioIcon name="scatter" /> : id === 'item' ? <StudioIcon name="file" /> : undefined}
+    compactIcon={id === 'neighborhood' ? <StudioIcon name="grid" /> : id === 'map' ? <StudioIcon name="map2d" /> : id === 'item' ? <StudioIcon name="file" /> : undefined}
     onToggle={() => toggleCard(id)} />
   const [initialSession] = useState(loadExplorerSession)
   const [datasetsLoaded, setDatasetsLoaded] = useState(false)
@@ -340,7 +342,15 @@ function App() {
   const [selectedTextFontSize, setSelectedTextFontSize] = useState(initialSession.selectedTextFontSize)
   const [gridShape, setGridShape] = useState<'square' | 'hex'>(initialSession.gridShape)
   const [neighbors, setNeighbors] = useState<Point[]>([])
-  const [inspectionMode, setInspectionMode] = useState<'neighbors' | 'outliers' | 'agreement'>('neighbors')
+  const [inspectionMode, setInspectionMode] = useState<'neighbors' | 'outliers' | 'agreement' | 'path'>('neighbors')
+  const [pathShape, setPathShape] = useState<PathShape>('line')
+  const [mapPath, setMapPath] = useState<MapPath | null>(null)
+  const [pathDrawing, setPathDrawing] = useState(false)
+  const [pathWidth, setPathWidth] = useState(2)
+  const [pathPage, setPathPage] = useState(0)
+  const [pathCandidates, setPathCandidates] = useState<{ key: string; points: Point[] } | null>(null)
+  const [pathError, setPathError] = useState<{ key: string; message: string } | null>(null)
+  const [pathPreviews, setPathPreviews] = useState<Record<string, Item>>({})
   const [agreementK, setAgreementK] = useState(15)
   const [agreementResult, setAgreementResult] = useState<{ key: string; result: AgreementResponse } | null>(null)
   const [agreementError, setAgreementError] = useState<{ key: string; message: string } | null>(null)
@@ -1189,6 +1199,59 @@ function App() {
     return () => { live = false }
   }, [detailOpen, run?.status, dataset?.id, dataset?.modality, selectedId, graphLayout, fullGraphKey])
 
+  // Path queries are tied to the map and the drawn world coordinates, not the
+  // current pan/zoom. Expanding the corridor includes points outside the viewport.
+  const activePath = inspectionMode === 'path' && mapPath?.runId === run?.id ? mapPath : null
+  const pathRadius = activePath ? activePath.span * pathWidth / 200 : 0
+  const pathKey = activePath ? JSON.stringify([activePath, pathRadius]) : ''
+  const pathPoints = pathCandidates?.key === pathKey ? pathCandidates.points : null
+  useEffect(() => {
+    if (inspectionMode === 'path' && mapPath?.runId !== run?.id) setPathDrawing(true)
+  }, [run?.id, inspectionMode])
+  useEffect(() => {
+    if (!activePath || viewportBusy) return
+    const controller = new AbortController()
+    const cached = fullViewCache.current.get(activePath.runId)
+    if (cached?.points && cached.points.length === cached.visible_count) {
+      setPathCandidates({ key: pathKey, points: cached.points })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      const bounds = pathBounds(activePath.points, pathRadius)
+      const params = new URLSearchParams({ limit: '1000000', ...Object.fromEntries(Object.entries(bounds).map(([k,v]) => [k, String(v)])) })
+      api<View>(`/api/runs/${activePath.runId}/view?${params}`, { signal: controller.signal })
+        .then(result => { if (!controller.signal.aborted) setPathCandidates({ key: pathKey, points: result.points ?? [] }) })
+        .catch((error: Error) => { if (!controller.signal.aborted) setPathError({ key: pathKey, message: error.message }) })
+    }, 120)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [pathKey, viewportBusy])
+  const matchedPath = useMemo(() => activePath && pathPoints
+    ? pathMatches(pathPoints.filter(p => !groupedColors || isCategoryVisible(pointCategory(p, colorColumn))), activePath.points, pathRadius)
+    : [], [activePath, pathPoints, pathRadius, groupedColors, colorColumn, hiddenCategories, selectedCategories])
+  const pathPageSize = 48
+  const pathPageCount = Math.max(1, Math.ceil(matchedPath.length / pathPageSize))
+  const currentPathPage = Math.min(pathPage, pathPageCount - 1)
+  const pathTiles = useMemo(() => matchedPath.slice(currentPathPage * pathPageSize, (currentPathPage + 1) * pathPageSize), [matchedPath, currentPathPage])
+  useEffect(() => {
+    if (!dataset || !pathTiles.length) { setPathPreviews({}); return }
+    const controller = new AbortController()
+    const ids = pathTiles.map(match => match.point.id)
+    const missing = ids.filter(id => !previewCache.current.has(`${dataset.id}|${id}`))
+    const request = missing.length ? api<Item[]>(`/api/datasets/${dataset.id}/previews`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ item_ids: missing }),
+    }) : Promise.resolve([])
+    request.then(previews => {
+      if (controller.signal.aborted) return
+      previews.forEach(preview => remember(previewCache.current, `${dataset.id}|${preview.id}`, preview, 500))
+      setPathPreviews(Object.fromEntries(ids.flatMap(id => {
+        const preview = previewCache.current.get(`${dataset.id}|${id}`)
+        return preview ? [[id, preview]] : []
+      })))
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [dataset?.id, pathTiles])
+
   const plotGroups = useMemo(() => {
     const points = view?.points || []
     const grouped = groupedColors
@@ -1293,6 +1356,16 @@ function App() {
         })
       }
     }
+    if (inspectionMode === 'path' && matchedPath.length) {
+      const matches = matchedPath.map(match => match.point)
+      traces.push({
+        type: 'scattergl', mode: 'markers', meta: 'map-highlight',
+        x: matches.map(p => p.x), y: matches.map(p => p.y), customdata: matches.map(p => p.id),
+        marker: { size: sizedMarkers ? matches.map(p => pointSize(p.word_count ?? p.item_size) + line.width + 4) : size + line.width + 4,
+          color: 'rgba(0,0,0,0)', line: { color: '#247f9b', width: 2 } },
+        hoverinfo: 'skip', name: 'Path instances', showlegend: false,
+      })
+    }
     // Keep the center's larger offset ring separate from the neighbor edges.
     const selectionFiltered = selectedCategories !== null || hiddenCategories.length > 0
     // Do not leave a highlight from a hidden label on an otherwise filtered map.
@@ -1306,7 +1379,7 @@ function App() {
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
-  }, [plotGroups, visibleNeighborhood, inspectionMode, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
+  }, [plotGroups, visibleNeighborhood, inspectionMode, matchedPath, activeOutliers, activeAgreement, focusedAgreementId, neighborCenter, selectedId, detail, view?.points, colorColumn, coloringClusters, hiddenCategories, selectedCategories,
     plotAppearance.dotSize, plotAppearance.outline, plotAppearance.palette, plotAppearance.sizeContrast, mapPalette, dataset?.modality, largestClass])
   // Apply only to the point layer: selected-item and neighborhood rings stay crisp.
   const plotData = useMemo<Data[]>(() => plotGeometry.map((trace) => trace.type === 'scattergl' && trace.meta !== 'map-highlight'
@@ -2106,7 +2179,7 @@ function App() {
 
     <section className={`panels explorer-views${mapRail ? ' has-map-rail' : ''}${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
-        <PanelHeading icon="scatter" onIconClick={() => toggleCard('map')} iconLabel="Collapse Global view column" caret={mapRail ? cardCaret('map', 'Global view') : undefined} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
+        <PanelHeading icon="map2d" onIconClick={() => toggleCard('map')} iconLabel="Collapse Global view column" caret={mapRail ? cardCaret('map', 'Global view') : undefined} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="viewport-refit-action" aria-label="Refit viewport"
               disabled={!run?.feature_path || !view || viewportBusy}
@@ -2120,7 +2193,7 @@ function App() {
               onClick={() => void backToMap(localRefit.source_run_id, localRefit.bounds)}><StudioIcon name="back" />Back</button>}
             {localRefit && globalRefitSource && <button type="button" className="viewport-refit-action" aria-label="Back to global" title="Back to global"
               disabled={viewportBusy || !runs.some((entry) => entry.id === globalRefitSource)}
-              onClick={() => void backToMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds)}><StudioIcon name="scatter" />Global</button>}
+              onClick={() => void backToMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds)}><StudioIcon name="map2d" />Global</button>}
           </div> : undefined
         } />
         <div className="global-plot" data-viewport-busy={viewportBusy}>
@@ -2132,6 +2205,8 @@ function App() {
             onAfterPlot={() => recordPlotViewport(null, plotRef.current as PlotRoot)}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
+          {ready && view && inspectionMode === 'path' && run && !viewportBusy && <PathOverlay plotRef={plotRef} path={activePath} shape={pathShape} width={pathWidth}
+            drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathPage(0); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
           {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label={coloringClusters ? "Cluster color legend" : "Class color legend"}>
@@ -2142,8 +2217,47 @@ function App() {
       </article>
 
       {!ready || !detailOpen ? <article className="panel neighborhood-panel" data-collapsed={collapsedCards.has('neighborhood')}>
-        <PanelHeading icon="grid" title="Inspect" onIconClick={() => toggleCard('neighborhood')} iconLabel="Collapse Inspect column" caret={neighborhoodRail ? cardCaret('neighborhood', 'Inspect') : undefined} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false) }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }]} /> : undefined} />
-        {ready && inspectionMode === 'agreement' ? <>
+        <PanelHeading icon="grid" title="Inspect" onIconClick={() => toggleCard('neighborhood')} iconLabel="Collapse Inspect column" caret={neighborhoodRail ? cardCaret('neighborhood', 'Inspect') : undefined} trailing={ready ? <RendererToggle variant="tabs" label="Inspection mode" value={inspectionMode} onChange={mode => { setInspectionMode(mode); setDetailOpen(false); setPathDrawing(mode === 'path' && mapPath?.runId !== run?.id); if (mode === 'path' && mapRail) toggleCard('map') }} options={[{ value: 'neighbors', label: 'Neighbors', icon: 'neighbors' }, { value: 'agreement', label: 'Agreement', icon: 'agreement' }, { value: 'outliers', label: 'Outliers', icon: 'outliers' }, { value: 'path', label: 'Path', icon: 'path' }]} /> : undefined} />
+        {ready && inspectionMode === 'path' ? <>
+          <div className="path-controls">
+            <RendererToggle label="Path shape" value={pathShape} onChange={shape => { setPathShape(shape); setPathDrawing(true) }} options={[
+              { value: 'line', label: 'Line', icon: 'straight' }, { value: 'arc', label: 'Arch', icon: 'arch' }, { value: 'freehand', label: 'Freehand', icon: 'path' },
+            ]} />
+            <div className="path-actions">
+              <button type="button" className={`path-action${pathDrawing ? ' active' : ''}`} onClick={() => { if (mapRail) toggleCard('map'); setPathDrawing(!pathDrawing) }} aria-pressed={pathDrawing}><StudioIcon name="path" />{pathDrawing ? 'Cancel' : activePath ? 'Redraw' : 'Draw'}</button>
+              <button type="button" className="path-action" disabled={!activePath} onClick={() => { setMapPath(null); setPathDrawing(true); setPathPage(0) }}><StudioIcon name="trash" />Clear</button>
+            </div>
+            <MapAppearanceSlider label="Path thickness" value={pathWidth} min={.2} max={20} step={.2} unit="%" valueText={`${pathWidth}%`} onChange={value => { setPathWidth(value); setPathPage(0); setPathError(null) }}
+              title="Full corridor width as a percentage of the shorter viewport dimension when the path was drawn." />
+            <div className="path-hint">{pathDrawing ? (pathShape === 'arc' ? 'Drag from start to end to draw an arch. Esc cancels.' : pathShape === 'freehand' ? 'Draw freely on the map. Esc cancels.' : 'Drag from start to end on the map. Esc cancels.') : 'Pan and zoom normally. Redraw to replace the path.'}</div>
+          </div>
+          {!activePath ? <div className="neighborhood-empty"><strong>Draw a path on the map</strong><span>Explore instances in order from start to end.</span></div>
+            : pathError?.key === pathKey && !pathPoints ? <div className="neighborhood-empty" role="alert">{pathError.message}</div>
+            : !pathPoints ? <div className="neighborhood-empty" role="status">Finding instances along the path…</div>
+            : !matchedPath.length ? <div className="neighborhood-empty"><strong>No instances in the corridor</strong><span>Increase the thickness or draw a new path.</span></div>
+            : <>
+              <div className="path-results-heading"><strong>{matchedPath.length.toLocaleString()} instances</strong><span>Start → end</span></div>
+              <div className="path-results agreement-grid" aria-label="Instances along path">
+                {pathTiles.map(({ point, along }, index) => <button type="button" key={point.id} className={`outlier-item agreement-item path-tile${selectedId === point.id ? ' active' : ''}`}
+                  onClick={() => {
+                    setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y })
+                    const bounds = actualViewport(plotRef.current as PlotRoot | null) ?? viewBounds
+                    if (bounds && (point.x < bounds.xmin || point.x > bounds.xmax || point.y < bounds.ymin || point.y > bounds.ymax)) {
+                      const w = bounds.xmax - bounds.xmin, h = bounds.ymax - bounds.ymin
+                      setViewBounds({ xmin: point.x-w/2, xmax: point.x+w/2, ymin: point.y-h/2, ymax: point.y+h/2 })
+                    }
+                  }}
+                  onDoubleClick={() => { setSelectedId(point.id); setSelectedPoint({ x: point.x, y: point.y }); setDetailOpen(true) }}
+                  title={`${point.id} · ${Math.round(along * 100)}% along path · double-click to inspect`}>
+                  <div className="outlier-preview agreement-preview"><NeighborPreview item={pathPreviews[point.id]} fontSize={neighborTextFontSize} /></div>
+                  <span className="outlier-item-info"><strong>{point.id}</strong><span>{currentPathPage * pathPageSize + index + 1} · {Math.round(along * 100)}%</span></span>
+                </button>)}
+              </div>
+            </>}
+          <div className="panel-footer neighborhood-footer path-footer"><span>{matchedPath.length ? `${currentPathPage * pathPageSize + 1}–${Math.min(matchedPath.length, (currentPathPage + 1) * pathPageSize)} of ${matchedPath.length.toLocaleString()}` : 'Ordered along the path'}</span>
+            {pathPageCount > 1 && <div><button type="button" aria-label="Previous path page" disabled={currentPathPage === 0} onClick={() => setPathPage(currentPathPage - 1)}><StudioIcon name="back" /></button><button type="button" aria-label="Next path page" disabled={currentPathPage + 1 >= pathPageCount} onClick={() => setPathPage(currentPathPage + 1)}><StudioIcon name="forward" /></button></div>}
+          </div>
+        </> : ready && inspectionMode === 'agreement' ? <>
           {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>
             <span className="agreement-swatch" aria-hidden="true" /><strong>Selected point</strong>
           </div>}
@@ -2268,6 +2382,10 @@ const STUDIO_ICONS = {
   focus: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m-4-12v6m-3-3h6',
   back: 'M19 12H5m6-6-6 6 6 6',
   forward: 'M5 12h14m-6-6 6 6-6 6',
+  map2d: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16M5.5 9h.1m6 4h.1m6-5h.1',
+  straight: 'M4 19 20 5M4 19h.1M20 5h.1',
+  arch: 'M3 18C7 2 17 2 21 18',
+  path: 'M3 18C5 8 10 22 12 12S19 3 21 6M3 18h.1M21 6h.1',
   scatter: 'M4 4v16h16 M9 14h.1m4-4h.1m4 3h.1m2-7h.1',
   file: 'M5 2h10l4 4v16H5zM14 2v5h5M8 12h8m-8 4h8',
   folder: 'M3 8V5h7l2 2h8v2M3 8h16a2 2 0 0 1 2 2l-2 8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',

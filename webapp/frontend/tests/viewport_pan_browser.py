@@ -83,6 +83,58 @@ def check(page, base, session, mode):
     print(f"{mode}: free pan, selection-centered plus/minus, synchronized WebGL traces.")
 
 
+
+def check_path(page, base, session):
+    page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
+    page.goto(base)
+    page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
+    page.get_by_role("button", name="Path", exact=True).click()
+    overlay = page.locator(".map-path-overlay")
+    box = overlay.bounding_box()
+
+    def draw(coords):
+        page.mouse.move(box["x"] + coords[0][0] * box["width"], box["y"] + coords[0][1] * box["height"])
+        page.mouse.down()
+        for x, y in coords[1:]:
+            page.mouse.move(box["x"] + x * box["width"], box["y"] + y * box["height"], steps=20)
+        page.mouse.up()
+        page.wait_for_function("document.querySelector('.map-path-overlay polyline:nth-child(2)')?.getAttribute('points')?.length>0")
+        assert overlay.evaluate("(el)=>getComputedStyle(el).pointerEvents") == "none"
+
+    draw([(.15, .5), (.85, .5)])
+    page.wait_for_function("document.querySelectorAll('.path-tile').length>0")
+    small = page.locator(".path-results-heading strong").inner_text()
+    width = page.get_by_role("spinbutton", name="Path thickness value in percent")
+    width.fill("20")
+    page.wait_for_function("before => document.querySelector('.path-results-heading strong')?.textContent !== before && document.querySelectorAll('.path-tile').length>0", arg=small)
+    wide = page.locator(".path-results-heading strong").inner_text()
+    assert int(wide.split()[0].replace(",", "")) > int(small.split()[0].replace(",", ""))
+    before = overlay.locator("polyline").nth(1).get_attribute("points")
+    page.mouse.move(box["x"] + box["width"]*.5, box["y"] + box["height"]*.5)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"]*.6, box["y"] + box["height"]*.55, steps=10)
+    page.mouse.up()
+    page.wait_for_function("before => document.querySelector('.map-path-overlay polyline:nth-child(2)').getAttribute('points')!==before", arg=before)
+    assert page.locator(".path-results-heading strong").inner_text() == wide, "Panning must not change path membership"
+    page.get_by_role("button", name="Arch", exact=True).click()
+    draw([(.15, .65), (.85, .65)])
+    assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) == 49
+    page.get_by_role("button", name="Freehand", exact=True).click()
+    draw([(.1, .2), (.3, .7), (.6, .3), (.9, .8)])
+    assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) > 3
+    page.wait_for_function("document.querySelectorAll('.path-tile').length>0")
+    page.locator(".path-tile").first.dblclick()
+    page.get_by_role("button", name="Close selected item").click()
+    assert page.locator(".path-tile").count() > 0
+    page.get_by_role("button", name="Neighbors", exact=True).click()
+    assert overlay.count() == 0
+    page.get_by_role("button", name="Path", exact=True).click()
+    assert overlay.evaluate("(el)=>getComputedStyle(el).pointerEvents") == "none"
+    page.get_by_role("button", name="Clear", exact=True).click()
+    assert overlay.evaluate("(el)=>getComputedStyle(el).pointerEvents") == "auto"
+    print("Path: straight, arch, freehand, expanding corridor, stable membership during pan, inspect/return, mode switch and clear.")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="imste-pan-regression-") as workspace:
         env = {**os.environ, "IMSTE_WEBAPP_WORKSPACE": workspace}
@@ -111,6 +163,9 @@ def main():
                         page = browser.new_page(viewport={"width": 1440, "height": 900})
                         check(page, base, session, mode)
                         page.close()
+                    page = browser.new_page(viewport={"width": 1440, "height": 900})
+                    check_path(page, base, session)
+                    page.close()
                     browser.close()
             finally:
                 server.terminate()
