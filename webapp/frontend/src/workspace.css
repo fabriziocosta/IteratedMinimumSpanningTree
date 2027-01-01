@@ -1409,3 +1409,9 @@ main.explorer-shell { --header-offset: var(--header-height); }
 }
 
 .outlier-controls .appearance-slider-row { grid-template-columns:minmax(0,1fr) 62px; }
+
+/* Outlier rows scroll instead of shrinking their captions into the next row. */
+.explorer-views .outlier-list { grid-auto-rows:max-content; align-items:start; align-content:start; }
+.explorer-views .outlier-list > .outlier-item { grid-template-rows:56px max-content; min-height:max-content; align-self:start; }
+.explorer-views .outlier-list > .outlier-item .outlier-item-info { min-width:0; width:100%; }
+.explorer-views .outlier-list > .outlier-item .outlier-item-info > span { max-width:100%; white-space:normal; overflow-wrap:break-word; }

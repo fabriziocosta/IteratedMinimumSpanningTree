@@ -71,6 +71,17 @@ def check(page, base, session, mode):
         k_value.press("Enter")
         page.wait_for_function("document.querySelectorAll('.outlier-item').length===24&&document.querySelector('.neighborhood-footer').textContent.includes('k=15')")
         page.locator(".outlier-controls").screenshot(path="/tmp/imste-outlier-sliders.png")
+        count.fill("100")
+        page.wait_for_function("document.querySelectorAll('.outlier-list > .outlier-item').length===100")
+        # Grid rows must honor their content even when the list is much taller
+        # than the visible panel; scroll rather than overlapping captions.
+        def check_card_layout():
+            assert page.locator(".outlier-list").evaluate("(el)=>el.scrollHeight>el.clientHeight")
+            assert page.locator(".outlier-list > .outlier-item").evaluate_all("""cards=>cards.every((card,i)=>{const box=card.getBoundingClientRect(),info=card.querySelector('.outlier-item-info').getBoundingClientRect(),preview=card.querySelector('.outlier-preview').getBoundingClientRect();return info.top>=preview.bottom-1&&info.bottom<=box.bottom+1&&cards.slice(0,i).every(other=>{const b=other.getBoundingClientRect();return Math.min(box.right,b.right)-Math.max(box.left,b.left)<=1||Math.min(box.bottom,b.bottom)-Math.max(box.top,b.top)<=1})})""")
+        check_card_layout()
+        page.locator(".outlier-list").screenshot(path="/tmp/imste-outlier-no-overlap.png")
+        count.fill("24")
+        page.wait_for_function("document.querySelectorAll('.outlier-list > .outlier-item').length===24")
     box = plot.bounding_box()
     x, y = box["x"] + .57 * box["width"], box["y"] + .49 * box["height"]
     page.mouse.move(x, y)
