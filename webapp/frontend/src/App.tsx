@@ -2160,7 +2160,7 @@ function App() {
       </details>}
       <div className="preprocess-next">
         <span className="intake-hint" role="status">{restoringPipelineConfiguration ? 'Checking saved inputs…' : prepActive ? 'See the progress above.' : 'Create map will prepare these features automatically.'}</span>
-        {!prepActive && <button type="button" className="optional-prepare" onClick={startPreprocess} disabled={dataset.item_count < 2 || invalidPca}>Prepare separately</button>}
+        {!prepActive && <button type="button" className="secondary-button optional-prepare" onClick={startPreprocess} disabled={dataset.item_count < 2 || invalidPca}><StudioIcon name="play" />Prepare separately</button>}
       </div>
       {dataset.item_count < 2 && <p className="intake-hint">At least two items are required.</p>}
       {preprocess?.status === 'failed' && <div className="error-banner">Generation failed: {preprocess.error || preprocess.stage}</div>}
