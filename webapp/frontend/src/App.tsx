@@ -2287,10 +2287,6 @@ function App() {
               </select></label>
             </div>
           </section>
-          {dataset?.modality === 'text' && <>
-            <h3 className="selected-item-display-heading">Selected item</h3>
-            <label className="text-font-control selected-item-font-control" title="Text size in the selected item view"><span>Aa</span><input type="range" min={10} max={32} step={1} value={selectedTextFontSize} style={rangeStyle(selectedTextFontSize, 10, 32)} onChange={(e) => setSelectedTextFontSize(Number(e.target.value))} aria-label="Selected item text size" /><output>{selectedTextFontSize}px</output></label>
-          </>}
         </section>}
         <ServerCard icon={<StudioIcon name="server" />} restartIcon={<StudioIcon name="restart" />} onCleanup={(removedEmbeddings) => {
           configurationRestoreSequence.current += 1
@@ -2529,6 +2525,7 @@ function App() {
 
       <article className="panel detail-panel" data-collapsed={collapsedCards.has('item')}>
         <PanelHeading icon="file" title="Selected item" onIconClick={() => toggleCard('item')} iconLabel="Collapse Selected item column" caret={neighborhoodRail ? cardCaret('item', 'Selected item') : undefined} trailing={<div className="detail-heading-actions"><button className="detail-close" type="button" onClick={() => setDetailOpen(false)} aria-label="Close selected item" title="Back to neighborhood">×</button></div>} />
+        {dataset?.modality === 'text' && <label className="text-font-control selected-item-font-control" title="Text size in the selected item view"><span>Aa</span><input type="range" min={10} max={32} step={1} value={selectedTextFontSize} style={rangeStyle(selectedTextFontSize, 10, 32)} onChange={(e) => setSelectedTextFontSize(Number(e.target.value))} aria-label="Selected item text size" /><output>{selectedTextFontSize}px</output></label>}
         <div className={`detail-content ${detail?.modality === 'text' ? 'text-content' : ''}`}>
           {!detail ? <div className="empty-detail"><div className="detail-placeholder">↖</div><span>{selectedId ? "Loading selected item…" : "Choose an item from the map or neighborhood."}</span></div> : detail.modality === 'image' ? <div className={`image-detail ${imageNaturalSize ? 'natural-size' : 'fit-size'}`}><img src={detail.asset_url} alt={`Dataset item ${detail.id}`} draggable={false} onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); setImageNaturalSize((current) => !current) }} title={`Double-click to ${imageNaturalSize ? 'fit image to panel' : 'show natural image size'}`} style={imageNaturalSize ? undefined : { display: 'block', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', objectFit: 'contain', imageRendering: 'auto' }} /></div> : detail.modality === 'text' ? <div className="text-detail"><div className="quote-mark">“</div><p style={{ fontSize: `${selectedTextFontSize}px` }}>{detail.text}</p></div> : detail.modality === 'tabular' ? <VectorDetail key={detail.id} values={detail.vector ?? []} names={detail.feature_names ?? []} /> : renderGraph()}
         </div>

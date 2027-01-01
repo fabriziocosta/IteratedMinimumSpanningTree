@@ -240,8 +240,6 @@ main.explorer-shell {
 @media (prefers-reduced-motion: reduce) {
   .label-switch-track, .label-switch-track > span { transition: none; }
 }
-.parameters-sidebar .text-font-control { flex: 1 0 100%; margin: 3px 0; color: var(--muted); }
-.parameters-sidebar .text-font-control input { width: auto; min-width: 0; flex: 1; }
 
 .explorer-workspace > .explorer-views {
   width: 100%;
@@ -1456,3 +1454,10 @@ main.explorer-shell { --header-offset: var(--header-height); }
   .neighborhood-controls .grid-size-control { flex-basis:100%; }
   .neighborhood-controls .text-font-control { flex-basis:100%; }
 }
+
+/* Selected text size is local to the detail view. */
+.explorer-views .selected-item-font-control {
+  flex:0 0 auto; min-width:0; gap:6px; padding:6px 10px;
+  border-bottom:1px solid var(--line); color:var(--muted);
+}
+.explorer-views .selected-item-font-control input[type="range"] { flex:1; width:auto; min-width:0; }
