@@ -2185,6 +2185,7 @@ function App() {
               disabled={!run?.feature_path || !view || viewportBusy}
               title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
               onClick={() => void refitViewport()}><StudioIcon name="focus" />{viewportBusy ? (mapMotion === 'animating' ? 'Animating…' : 'Refitting…') : 'Refit'}</button>}
+            {ready && inspectionMode === 'path' && <button type="button" className="viewport-refit-action path-mobile-jump" onClick={() => document.querySelector('.neighborhood-panel')?.scrollIntoView({ block: 'start', behavior: 'smooth' })}><StudioIcon name="path" />Results</button>}
             {ready && savedForward && <button type="button" className="viewport-refit-action" aria-label="Forward to refit"
               disabled={viewportBusy} title="Reopen the saved refit without recomputing it"
               onClick={() => void openSavedRefit()}><StudioIcon name="forward" />Forward</button>}
@@ -2224,12 +2225,13 @@ function App() {
               { value: 'line', label: 'Line', icon: 'straight' }, { value: 'arc', label: 'Arch', icon: 'arch' }, { value: 'freehand', label: 'Freehand', icon: 'path' },
             ]} />
             <div className="path-actions">
+              <button type="button" className="path-action path-mobile-jump" onClick={() => { if (mapRail) toggleCard('map'); requestAnimationFrame(() => document.getElementById('workflow-explore')?.scrollIntoView({ block: 'start', behavior: 'smooth' })) }}><StudioIcon name="map2d" />Map</button>
               <button type="button" className={`path-action${pathDrawing ? ' active' : ''}`} onClick={() => { if (mapRail) toggleCard('map'); setPathDrawing(!pathDrawing) }} aria-pressed={pathDrawing}><StudioIcon name="path" />{pathDrawing ? 'Cancel' : activePath ? 'Redraw' : 'Draw'}</button>
               <button type="button" className="path-action" disabled={!activePath} onClick={() => { setMapPath(null); setPathDrawing(true); setPathPage(0) }}><StudioIcon name="trash" />Clear</button>
             </div>
             <MapAppearanceSlider label="Path thickness" value={pathWidth} min={.2} max={20} step={.2} unit="%" valueText={`${pathWidth}%`} onChange={value => { setPathWidth(value); setPathPage(0); setPathError(null) }}
               title="Full corridor width as a percentage of the shorter viewport dimension when the path was drawn." />
-            <div className="path-hint">{pathDrawing ? (pathShape === 'arc' ? 'Drag from start to end to draw an arch. Esc cancels.' : pathShape === 'freehand' ? 'Draw freely on the map. Esc cancels.' : 'Drag from start to end on the map. Esc cancels.') : 'Pan and zoom normally. Redraw to replace the path.'}</div>
+            <div className="path-hint">{pathDrawing ? (pathShape === 'arc' ? 'Drag from start to end, then adjust the midpoint to bend the arch.' : pathShape === 'freehand' ? 'Draw freely on the map. Esc cancels.' : 'Drag from start to end on the map. Esc cancels.') : (activePath?.shape === 'arc' ? 'Drag either endpoint or the diamond midpoint to reshape the arch.' : activePath?.shape === 'line' ? 'Drag either endpoint to adjust the line. Pan and zoom normally.' : 'Pan and zoom normally. Redraw to replace the path.')}</div>
           </div>
           {!activePath ? <div className="neighborhood-empty"><strong>Draw a path on the map</strong><span>Explore instances in order from start to end.</span></div>
             : pathError?.key === pathKey && !pathPoints ? <div className="neighborhood-empty" role="alert">{pathError.message}</div>

@@ -1317,10 +1317,10 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-shell .explorer-workspace .parameters-sidebar[data-rail="true"] > .sidebar-rail-button { height:var(--column-rail-size); min-height:var(--column-rail-size); }
 
 /* Draw a world-coordinate path without interfering with the native map controls. */
-.map-path-overlay { position:absolute; inset:0; width:100%; height:100%; z-index:4; overflow:hidden; pointer-events:none; }
+.map-path-overlay { position:absolute; inset:0; width:100%; height:100%; z-index:4; overflow:hidden; pointer-events:none; touch-action:none; }
 .map-path-overlay.drawing { pointer-events:auto; cursor:crosshair; touch-action:none; }
 .path-controls { padding:9px 12px 5px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.path-controls > .renderer-toggle { flex:1 1 auto; }
+.path-controls > .renderer-toggle { flex:0 0 auto; width:max-content; max-width:100%; }
 .path-controls > .plot-dot-size { flex:1 1 100%; margin:0; }
 .path-controls .path-hint { color:var(--muted); font-size:11px; line-height:1.4; flex:1 1 100%; }
 .path-actions { display:flex; gap:4px; margin-left:auto; }
@@ -1347,3 +1347,20 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .path-controls .appearance-stepper-arrows button + button { border-top:1px solid var(--line); }
 .path-controls .appearance-slider-row { grid-template-columns:minmax(0,1fr) 76px; }
 .path-controls .appearance-slider-row input[type=range] { width:100%; min-height:20px; margin:0; padding:0; }
+/* Only the adjustable handles intercept gestures; the surrounding map still pans. */
+.path-handle { pointer-events:none; }
+.path-handle.editable { pointer-events:none; touch-action:none; }
+.path-handle.editable .path-handle-hit { pointer-events:all; cursor:grab; touch-action:none; }
+.path-handle.editable .path-handle-hit:active { cursor:grabbing; }
+.path-handle.editable:hover .path-handle-visible,.path-handle.editable:focus-visible .path-handle-visible { stroke:#1283a6; stroke-width:2.5; }
+@media (pointer:coarse) {
+  .path-handle.editable .path-handle-hit { r:22px; }
+  .path-handle.editable circle.path-handle-visible { r:7px; }
+}
+.explorer-views .path-mobile-jump,.explorer-views .panel-heading .path-mobile-jump { display:none; }
+@media (max-width:720px) {
+  .explorer-views .path-mobile-jump,.explorer-views .panel-heading .path-mobile-jump { display:inline-flex; }
+}
+@media (max-width:720px) {
+  .explorer-views .global-panel,.explorer-views .neighborhood-panel { scroll-margin-top:calc(var(--header-offset) + 8px); }
+}

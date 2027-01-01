@@ -1,15 +1,17 @@
 export type PathPoint = { x: number; y: number }
 export type PathShape = 'line' | 'arc' | 'freehand'
-export type MapPath = { runId: string; points: PathPoint[]; span: number }
+export type MapPath = { runId: string; points: PathPoint[]; span: number; shape: PathShape }
 export type PathMatch<T> = { point: T; along: number; distance: number }
 
-export function makePath(shape: PathShape, points: PathPoint[]): PathPoint[] {
+export function makePath(shape: PathShape, points: PathPoint[], midpoint?: PathPoint): PathPoint[] {
   if (points.length < 2) return []
   const a = points[0], b = points[points.length - 1]
   if (shape === 'line') return [a, b]
   if (shape === 'arc') {
     // Quadratic arch on the left of the direction of travel.
-    const c = { x: (a.x + b.x) / 2 - (b.y - a.y) * .75, y: (a.y + b.y) / 2 + (b.x - a.x) * .75 }
+    const c = midpoint
+      ? { x: 2 * midpoint.x - (a.x + b.x) / 2, y: 2 * midpoint.y - (a.y + b.y) / 2 }
+      : { x: (a.x + b.x) / 2 - (b.y - a.y) * .75, y: (a.y + b.y) / 2 + (b.x - a.x) * .75 }
     return Array.from({ length: 49 }, (_, i) => {
       const t = i / 48, u = 1 - t
       return { x: u*u*a.x + 2*u*t*c.x + t*t*b.x, y: u*u*a.y + 2*u*t*c.y + t*t*b.y }
@@ -18,6 +20,23 @@ export function makePath(shape: PathShape, points: PathPoint[]): PathPoint[] {
   // Bound the cost of distance-to-polyline queries on long freehand strokes.
   if (points.length <= 160) return points
   return Array.from({ length: 160 }, (_, i) => points[Math.round(i * (points.length - 1) / 159)])
+}
+
+export type PathHandle = 'start' | 'end' | 'midpoint'
+
+export function pathHandle(path: MapPath, handle: PathHandle): PathPoint | undefined {
+  if (!path.points.length) return undefined
+  if (handle === 'start') return path.points[0]
+  if (handle === 'end') return path.points.at(-1)
+  return path.shape === 'arc' ? path.points[(path.points.length - 1) / 2] : undefined
+}
+
+export function movePathHandle(path: MapPath, handle: PathHandle, position: PathPoint): MapPath {
+  if (path.shape === 'freehand' || (handle === 'midpoint' && path.shape !== 'arc')) return path
+  const start = handle === 'start' ? position : pathHandle(path, 'start')!
+  const end = handle === 'end' ? position : pathHandle(path, 'end')!
+  const midpoint = handle === 'midpoint' ? position : pathHandle(path, 'midpoint')
+  return { ...path, points: makePath(path.shape, [start, end], midpoint) }
 }
 
 export function pathBounds(points: PathPoint[], radius: number) {

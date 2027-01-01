@@ -90,6 +90,9 @@ def check_path(page, base, session):
     page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
     page.get_by_role("button", name="Path", exact=True).click()
     overlay = page.locator(".map-path-overlay")
+    group = page.locator(".path-controls .renderer-toggle")
+    group_box, last_box = group.bounding_box(), group.locator("button").last.bounding_box()
+    assert group_box["x"] + group_box["width"] - last_box["x"] - last_box["width"] < 8, "Segment background must hug its last alternative"
     box = overlay.bounding_box()
 
     def draw(coords):
@@ -116,9 +119,29 @@ def check_path(page, base, session):
     page.mouse.up()
     page.wait_for_function("before => document.querySelector('.map-path-overlay polyline:nth-child(2)').getAttribute('points')!==before", arg=before)
     assert page.locator(".path-results-heading strong").inner_text() == wide, "Panning must not change path membership"
+    def position(handle):
+        return overlay.locator(f'[data-path-handle="{handle}"]').evaluate("(el)=>{const r=el.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")
+    def drag_handle(handle, dest):
+        start=position(handle)
+        page.mouse.move(*start)
+        page.mouse.down()
+        page.mouse.move(*dest,steps=10)
+        page.mouse.up()
+        page.wait_for_function("""([handle,dest])=>{const r=document.querySelector('[data-path-handle="'+handle+'"]').getBoundingClientRect();return Math.hypot(r.x+r.width/2-dest[0],r.y+r.height/2-dest[1])<2}""",arg=[handle,dest])
+    old_end=position('end')
+    start=position('start')
+    drag_handle('start',[start[0]+40,start[1]+45])
+    assert position('end') == old_end, "Moving one endpoint must not move the other"
     page.get_by_role("button", name="Arch", exact=True).click()
     draw([(.15, .65), (.85, .65)])
     assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) == 49
+    start, end, mid = position('start'), position('end'), position('midpoint')
+    drag_handle('midpoint',[mid[0]+10,mid[1]+95])
+    assert position('start') == start and position('end') == end
+    assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) == 49
+    new_mid = position('midpoint')
+    drag_handle('end',[end[0]-30,end[1]+35])
+    assert position('midpoint') == new_mid
     page.get_by_role("button", name="Freehand", exact=True).click()
     draw([(.1, .2), (.3, .7), (.6, .3), (.9, .8)])
     assert len(overlay.locator("polyline").nth(1).get_attribute("points").split()) > 3
@@ -133,6 +156,51 @@ def check_path(page, base, session):
     page.get_by_role("button", name="Clear", exact=True).click()
     assert overlay.evaluate("(el)=>getComputedStyle(el).pointerEvents") == "auto"
     print("Path: straight, arch, freehand, expanding corridor, stable membership during pan, inspect/return, mode switch and clear.")
+
+
+def check_path_touch(browser, base, session):
+    page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,device_scale_factor=2)
+    page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
+    page.goto(base)
+    page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
+    page.get_by_role("button", name="Path", exact=True).tap()
+    page.get_by_role("button", name="Arch", exact=True).tap()
+    overlay=page.locator(".map-path-overlay")
+    overlay.scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    cdp=page.context.new_cdp_session(page)
+    def touch_drag(start,end):
+        cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":start[0],"y":start[1]}]})
+        for i in range(1,16):
+            t=i/15
+            cdp.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":start[0]+(end[0]-start[0])*t,"y":start[1]+(end[1]-start[1])*t}]})
+        cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+    box=overlay.bounding_box()
+    a=[box["x"]+.2*box["width"],box["y"]+.6*box["height"]]
+    b=[box["x"]+.8*box["width"],box["y"]+.6*box["height"]]
+    touch_drag(a,b)
+    page.wait_for_function("document.querySelector('.map-path-overlay')?.classList.contains('drawing')===false")
+    def position(handle):
+        return overlay.locator(f'[data-path-handle="{handle}"]').evaluate("(el)=>{const r=el.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")
+    def edit(handle, delta):
+        start=position(handle); dest=[start[0]+delta[0],start[1]+delta[1]]
+        touch_drag(start,dest)
+        page.wait_for_function("""([handle,dest])=>{const r=document.querySelector('[data-path-handle="'+handle+'"]').getBoundingClientRect();return Math.hypot(r.x+r.width/2-dest[0],r.y+r.height/2-dest[1])<3}""",arg=[handle,dest])
+    end=position('end')
+    scroll=page.evaluate('window.scrollY')
+    edit('start',[25,30])
+    assert position('end')==end
+    mid=position('midpoint')
+    edit('midpoint',[0,70])
+    assert position('midpoint')[1]>mid[1]+65
+    assert position('end')==end
+    assert page.evaluate('window.scrollY') == scroll
+    page.wait_for_function("document.querySelectorAll('.path-tile').length>0")
+    # The touch targets are at least 44px, and the map did not scroll during the gesture.
+    assert overlay.locator('[data-path-handle="start"] .path-handle-hit').evaluate("(el)=>el.getBoundingClientRect().width")>=44
+    page.screenshot(path="/tmp/imste-mobile-path-handles.png")
+    page.close()
+    print("Mobile Path: touch drawing, independent endpoints and midpoint, 44px targets.")
 
 
 def main():
@@ -166,6 +234,7 @@ def main():
                     page = browser.new_page(viewport={"width": 1440, "height": 900})
                     check_path(page, base, session)
                     page.close()
+                    check_path_touch(browser, base, session)
                     browser.close()
             finally:
                 server.terminate()
