@@ -58,7 +58,7 @@ def check(page, base, session, mode):
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + 72, y + 45, steps=8)
-    assert abs(page.evaluate(ranges)[0] - initial[0]) > .5, "Pan must move the actual axes during drag"
+    page.wait_for_function("before=>Math.abs(document.querySelector('.global-plot .js-plotly-plot')._fullLayout.xaxis.range[0]-before)>.5", arg=initial[0])
     page.mouse.up()
     page.wait_for_function(
         """before => Math.abs(JSON.parse(sessionStorage.getItem('imste-explorer-session-v1')).viewBounds.xmin-before)>0.5""",
@@ -80,7 +80,24 @@ def check(page, base, session, mode):
     page.wait_for_function("""point => {const r=document.querySelector('.global-plot .js-plotly-plot')._fullLayout.xaxis.range;return Math.abs((r[0]+r[1])/2-point.x)>.1}""", arg=selected)
     page.locator('.modebar-btn[data-title="Zoom out"]').click(force=True)
     page.wait_for_function(centered, arg=selected)
-    print(f"{mode}: free pan, selection-centered plus/minus, synchronized WebGL traces.")
+    selected_id = json.loads(session)["selectedId"]
+    assert page.evaluate("""id=>{const gd=document.querySelector('.global-plot .js-plotly-plot');const t=gd.data.find(t=>t.name==='Selected item');return t?.marker?.line?.color==='#2874c6'&&t.customdata[0]===id&&gd.data.filter(t=>t.meta==='map-highlight'&&t.name!=='Selected item').every(t=>!Array.from(t.customdata??[]).includes(id))}""",arg=selected_id)
+    # Find a truly blank location in screen coordinates and click it. This is
+    # independent of the current map's world scale and does not rely on an API miss.
+    empty=page.evaluate("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot'), f=gd._fullLayout, r=gd.getBoundingClientRect(), pts=gd.data.filter(t=>t.meta!=='map-highlight'&&t.visible!==false).flatMap(t=>Array.from(t.x,(x,i)=>[f.xaxis.d2p(x),f.yaxis.d2p(t.y[i])]));for(let y=40;y<f._size.h-10;y+=9)for(let x=10;x<f._size.w-10;x+=9)if(pts.every(p=>Math.hypot(p[0]-x,p[1]-y)>16))return [r.left+f._size.l+x,r.top+f._size.t+y];return null}""")
+    assert empty
+    page.mouse.click(*empty)
+    page.wait_for_function("JSON.parse(sessionStorage.getItem('imste-explorer-session-v1')).selectedId===''")
+    page.wait_for_function("!document.querySelector('.global-plot .js-plotly-plot').data.some(t=>t.name==='Selected item')")
+    page.wait_for_timeout(350)
+    if mode=="Outliers":
+        assert page.get_by_role("button",name="Outliers",exact=True).get_attribute("aria-pressed")=="true"
+    point=page.evaluate("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot'), f=gd._fullLayout, r=gd.getBoundingClientRect();for(const t of gd.data){if(t.meta==='map-highlight'||t.visible===false)continue;for(let i=0;i<t.x.length;i++){const x=f.xaxis.d2p(t.x[i]),y=f.yaxis.d2p(t.y[i]);if(x>15&&x<f._size.w-15&&y>35&&y<f._size.h-15)return [r.left+f._size.l+x,r.top+f._size.t+y]}}return null}""")
+    assert point
+    page.mouse.click(*point)
+    page.wait_for_function("JSON.parse(sessionStorage.getItem('imste-explorer-session-v1')).selectedId!==''")
+    page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot').data.some(t=>t.name==='Selected item'&&t.marker.line.color==='#2874c6')")
+    print(f"{mode}: free pan, selection-centered plus/minus, blue selection and empty-space deselection.")
 
 
 
@@ -92,6 +109,7 @@ def check_path(page, base, session):
     overlay = page.locator(".map-path-overlay")
     group = page.locator(".path-controls .renderer-toggle")
     group_box, last_box = group.bounding_box(), group.locator("button").last.bounding_box()
+    assert float(group.evaluate("(el)=>parseFloat(getComputedStyle(el).columnGap)"))>=5
     assert group_box["x"] + group_box["width"] - last_box["x"] - last_box["width"] < 8, "Segment background must hug its last alternative"
     box = overlay.bounding_box()
 
@@ -199,6 +217,8 @@ def check_path(page, base, session):
         if leaf.count(): break
         page.locator(".collapsed-path-tile").first.click()
     assert leaf.count()>0
+    leaf.first.click()
+    page.wait_for_function("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot'), t=gd.data.find(t=>t.name==='Selected item'),id=JSON.parse(sessionStorage.getItem('imste-explorer-session-v1')).selectedId;return t?.customdata[0]===id&&t.marker.line.color==='#2874c6'&&!gd.data.some(t=>t.name==='Path instances'&&Array.from(t.customdata??[]).includes(id))}""")
     leaf.first.dblclick()
     page.get_by_role("button", name="Close selected item").click()
     assert page.locator(".path-tile").count() > 0
@@ -218,6 +238,8 @@ def check_path_touch(browser, base, session):
     page.wait_for_function("document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.x.length)")
     page.get_by_role("button", name="Path", exact=True).tap()
     page.get_by_role("button", name="Arch", exact=True).tap()
+    shape_group=page.get_by_role("group",name="Path shape")
+    assert shape_group.evaluate("(el)=>el.scrollWidth<=el.clientWidth+1")
     overlay=page.locator(".map-path-overlay")
     overlay.scroll_into_view_if_needed()
     page.wait_for_timeout(200)
@@ -266,6 +288,13 @@ def check_path_touch(browser, base, session):
     edit('anchor2',[0,-25])
     assert position('anchor1')==first
     page.screenshot(path="/tmp/imste-mobile-bezier-handles.png")
+    page.wait_for_function("document.querySelectorAll('.path-tile').length>0")
+    empty=page.evaluate("""()=>{const gd=document.querySelector('.global-plot .js-plotly-plot'), f=gd._fullLayout, r=gd.getBoundingClientRect(), pts=gd.data.filter(t=>t.meta!=='map-highlight'&&t.visible!==false).flatMap(t=>Array.from(t.x,(x,i)=>[f.xaxis.d2p(x),f.yaxis.d2p(t.y[i])]));for(let y=40;y<f._size.h-10;y+=9)for(let x=10;x<f._size.w-10;x+=9){const xx=r.left+f._size.l+x, yy=r.top+f._size.t+y;if(yy>0&&yy<innerHeight&&gd.contains(document.elementFromPoint(xx,yy))&&pts.every(p=>Math.hypot(p[0]-x,p[1]-y)>20))return [xx,yy]}return null}""")
+    assert empty
+    page.touchscreen.tap(*empty)
+    page.wait_for_function("JSON.parse(sessionStorage.getItem('imste-explorer-session-v1')).selectedId===''")
+    assert page.locator(".map-path-overlay").count()==1
+
     page.screenshot(path="/tmp/imste-mobile-path-handles.png")
     page.close()
     print("Mobile Path: touch drawing, independent endpoints and midpoint, 44px targets.")

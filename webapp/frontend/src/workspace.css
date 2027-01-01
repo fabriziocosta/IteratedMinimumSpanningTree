@@ -633,8 +633,8 @@ main.explorer-shell { --header-offset: var(--header-height); }
 }
 .explorer-views .class-legend-measure .class-legend-item { white-space: nowrap; }
 .explorer-views .neighbor-cell.center-item-cell > :is(.neighbor-image, .neighbor-text, .neighbor-graph) {
-  outline-color: #000;
-  outline-style: dashed;
+  outline-color: #2874c6;
+  outline-style: solid;
 }
 
 
@@ -1391,4 +1391,17 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .path-controls > .renderer-toggle > button .studio-icon { display:block; flex:0 0 14px; width:14px; height:14px; }
 @container (max-width:350px) {
   .path-controls > .renderer-toggle > button { padding-inline:5px; gap:3px; font-size:11px; }
+}
+
+.explorer-views .neighbor-cell.center-item-cell > .vector-thumbnail { outline:2px solid #2874c6; outline-offset:1px; }
+.explorer-views .path-tile.active { --agreement-color:#2874c6; }
+.path-controls > .renderer-toggle { gap:8px; padding-inline:3px; }
+.path-controls > .renderer-toggle > button { padding-inline:11px; }
+@container (max-width:350px) {
+  .path-controls > .renderer-toggle { gap:5px; }
+  .path-controls > .renderer-toggle > button { padding-inline:7px; }
+}
+@container (max-width:300px) {
+  .path-controls > .renderer-toggle { gap:3px; }
+  .path-controls > .renderer-toggle > button { padding-inline:4px; font-size:10.5px; }
 }

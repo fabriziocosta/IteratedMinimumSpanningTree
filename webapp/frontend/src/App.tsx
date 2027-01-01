@@ -1,4 +1,5 @@
 import { PathOverlay } from './PathOverlay'
+import { pickVisibleMarker } from './mapPicking'
 import { pathBands, type PathRange } from './pathOverview'
 import { pathBounds, pathMatches, pathProgress, type MapPath, type PathShape } from './mapPath'
 import { rangeStyle } from './rangeStyle'
@@ -35,6 +36,7 @@ type OutlierResponse = { visible_count: number; k: number; outliers: OutlierPoin
 type AgreementCategory = 'shared' | 'false' | 'missing'
 type AgreementPoint = Point & { category: AgreementCategory; source_rank: number | null; map_rank: number | null; source_distance: number; map_distance: number }
 type AgreementResponse = { k: number; shared: number; total: number; metric: string; item_id: string; neighbors: AgreementPoint[] }
+const SELECTED_INSTANCE_BLUE = '#2874c6'
 const AGREEMENT_GROUPS: { category: AgreementCategory; label: string; color: string; description: string }[] = [
   { category: 'shared', label: 'Shared', color: '#00b83c', description: 'Close in both spaces' },
   { category: 'false', label: 'False neighbors', color: '#f00028', description: 'Close only on the map' },
@@ -1381,9 +1383,7 @@ function App() {
     // scatter with scattergl lets the two renderers diverge during viewport moves,
     // particularly in WebKit. Keep the markers transparent inside their red rings.
     const highlighted = inspectionMode === 'outliers' ? activeOutliers?.outliers ?? [] : inspectionMode === 'neighbors' ? visibleNeighborhood : []
-    const outlined = grouped
-      ? highlighted.filter((point) => isCategoryVisible(pointCategory(point, colorColumn)))
-      : highlighted
+    const outlined = highlighted.filter(point => point.id !== selectedId && (!grouped || isCategoryVisible(pointCategory(point, colorColumn))))
     if (outlined.length) traces.push({
       type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: outlined.map((point) => point.x), y: outlined.map((point) => point.y),
       customdata: outlined.map((point) => point.id),
@@ -1392,7 +1392,7 @@ function App() {
     })
     if (inspectionMode === 'agreement' && activeAgreement) {
       for (const group of AGREEMENT_GROUPS) {
-        const matching = activeAgreement.neighbors.filter(point => point.category === group.category &&
+        const matching = activeAgreement.neighbors.filter(point => point.id !== selectedId && point.category === group.category &&
           (!grouped || isCategoryVisible(pointCategory(point, colorColumn))))
         if (matching.length) traces.push({
           type: 'scattergl', mode: 'markers', meta: 'map-highlight',
@@ -1403,8 +1403,8 @@ function App() {
         })
       }
     }
-    if (inspectionMode === 'path' && matchedPath.length) {
-      const matches = matchedPath.map(match => match.point)
+    if (inspectionMode === 'path' && matchedPath.some(match => match.point.id !== selectedId)) {
+      const matches = matchedPath.map(match => match.point).filter(point => point.id !== selectedId)
       traces.push({
         type: 'scattergl', mode: 'markers', meta: 'map-highlight',
         x: matches.map(p => p.x), y: matches.map(p => p.y), customdata: matches.map(p => p.id),
@@ -1413,16 +1413,18 @@ function App() {
         hoverinfo: 'skip', name: 'Path instances', showlegend: false,
       })
     }
-    // Keep the center's larger offset ring separate from the neighbor edges.
+    // A single blue ring marks the selected instance in every inspection mode.
+    // Prefer the displayed coordinates so the ring appears immediately on click.
+    const selectedViewPoint = selectedId ? view?.points?.find(point => point.id === selectedId) : undefined
+    const selectedMapPoint = selectedViewPoint ?? (neighborCenter?.id === selectedId ? neighborCenter : undefined)
     const selectionFiltered = selectedCategories !== null || hiddenCategories.length > 0
-    // Do not leave a highlight from a hidden label on an otherwise filtered map.
-    const selectedCategory = grouped && selectionFiltered && neighborCenter?.id === selectedId
-      ? coloringClusters ? clusterLabel(neighborCenter.cluster)
-        : String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
+    const selectedCategory = grouped && selectionFiltered && selectedMapPoint
+      ? coloringClusters ? clusterLabel(selectedMapPoint.cluster)
+        : String((selectedViewPoint?.metadata ?? (detail?.id === selectedId ? detail.metadata : undefined))?.[colorColumn] ?? '')
       : null
-    if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
-      type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
-      marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: inspectionMode === 'agreement' ? '#425c77' : '#f00028', width: 3.5 } },
+    if (selectedMapPoint && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
+      type: 'scattergl', mode: 'markers', meta: 'map-highlight', x: [selectedMapPoint.x], y: [selectedMapPoint.y], customdata: [selectedId],
+      marker: { size: (sizedMarkers ? pointSize(selectedMapPoint.word_count ?? selectedMapPoint.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: SELECTED_INSTANCE_BLUE, width: 3.5 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
     return traces
@@ -1494,36 +1496,69 @@ function App() {
     }
   }
 
+  const mapGesture = useRef<{ id: number; x: number; y: number; active: boolean; moved: boolean; touch: boolean } | null>(null)
   useEffect(() => {
-    const root = plotRef.current as (HTMLDivElement & { _fullLayout?: any }) | null
+    const root = plotRef.current as (HTMLDivElement & { _fullLayout?: any; data?: any[] }) | null
     if (!root || !run || !view) return
-    let pendingPick: AbortController | undefined
-    const handleMapClick = (click: MouseEvent) => {
+    const down = (event: PointerEvent) => {
+      if (event.button !== 0) return
+      if (mapGesture.current?.active && mapGesture.current.id !== event.pointerId) {
+        mapGesture.current.moved = true
+        return
+      }
+      mapGesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, active: true, moved: false, touch: event.pointerType === 'touch' }
+    }
+    const move = (event: PointerEvent) => {
+      const gesture = mapGesture.current
+      if (gesture?.active && event.pointerId === gesture.id &&
+          Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 6) gesture.moved = true
+    }
+    const up = (event: PointerEvent) => {
+      move(event)
+      const gesture = mapGesture.current
+      if (gesture?.id === event.pointerId) {
+        gesture.active = false
+        // Plotly may consume the synthetic click from a touch gesture; handle a
+        // stationary finger release directly before the chart's own handlers.
+        if (gesture.touch && !gesture.moved && root.contains(event.target as Node)) selectAt(event, true)
+      }
+    }
+    const cancel = (event: PointerEvent) => {
+      if (mapGesture.current?.id === event.pointerId) { mapGesture.current.active = false; mapGesture.current.moved = true }
+    }
+    const selectAt = (click: MouseEvent | PointerEvent, touch: boolean) => {
       const full = root._fullLayout
-      if (!full || (click.target as HTMLElement)?.closest('.modebar')) return
+      if (!full || viewportBusy || click.button !== 0 || (click.target as HTMLElement)?.closest('.modebar')) return
       const rect = root.getBoundingClientRect()
       const px = click.clientX - rect.left - full._size.l
       const py = click.clientY - rect.top - full._size.t
       if (px < 0 || py < 0 || px > full._size.w || py > full._size.h) return
-      const x = full.xaxis.p2d(px); const y = full.yaxis.p2d(py)
-      const span = Math.max(Math.abs((viewBounds?.xmax || 1) - (viewBounds?.xmin || 0)), Math.abs((viewBounds?.ymax || 1) - (viewBounds?.ymin || 0)))
-      const maxDistance = Math.max(span * 0.025, 1e-8)
-      pendingPick?.abort()
-      const pick = new AbortController()
-      pendingPick = pick
-      api<{ id: string; x: number; y: number }>(`/api/runs/${run.id}/pick?x=${x}&y=${y}&max_distance=${maxDistance}`, { signal: pick.signal })
-        .then((picked) => {
-          if (pick.signal.aborted) return
-          // Update the selection without switching between Neighborhood and Selected item.
-          setSelectedId(picked.id); setSelectedPoint(picked)
-        }).catch(() => {})
+      const picked = pickVisibleMarker(root.data ?? [], full.xaxis, full.yaxis, px, py, touch ? 8 : 4)
+      if (picked) {
+        // Keep the current inspection mode or selected item panel.
+        setSelectedId(picked.id); setSelectedPoint(picked)
+      } else {
+        setSelectedId(''); setSelectedPoint(null); setDetailOpen(false); setAgreementFocus(null)
+      }
     }
+    const handleMapClick = (click: MouseEvent) => {
+      const gesture = mapGesture.current
+      if (gesture?.touch || gesture?.moved) return
+      selectAt(click, false)
+    }
+    root.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', cancel, true)
     root.addEventListener('click', handleMapClick)
     return () => {
-      pendingPick?.abort()
+      root.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', cancel, true)
       root.removeEventListener('click', handleMapClick)
     }
-  }, [run?.id, run?.status, view, viewBounds])
+  }, [run?.id, run?.status, view, viewportBusy])
 
   const invalidHierarchyLevels = estimator.n_levels != null &&
     (!Number.isSafeInteger(estimator.n_levels) || Number(estimator.n_levels) < 0)
@@ -2329,12 +2364,12 @@ function App() {
             <span>{matchedPath.length ? focusedRange ? 'Click a group to expand again' : 'Click a group to expand · double-click an item' : 'Ordered along the path'}</span>
           </div>
         </> : ready && inspectionMode === 'agreement' ? <>
-          {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': '#425c77' } as React.CSSProperties}>
+          {selectedId && <div className="agreement-group-heading agreement-anchor-heading" style={{ '--agreement-color': SELECTED_INSTANCE_BLUE } as React.CSSProperties}>
             <span className="agreement-swatch" aria-hidden="true" /><strong>Selected point</strong>
           </div>}
           <div className="agreement-controls">
             {selectedId && <button type="button" className="outlier-item agreement-item agreement-anchor"
-              style={{ '--agreement-color': '#425c77' } as React.CSSProperties} title="Open the selected anchor item" aria-label={`Inspect selected anchor ${selectedId}`} onClick={() => setDetailOpen(true)}>
+              style={{ '--agreement-color': SELECTED_INSTANCE_BLUE } as React.CSSProperties} title="Open the selected anchor item" aria-label={`Inspect selected anchor ${selectedId}`} onClick={() => setDetailOpen(true)}>
               <div className="outlier-preview agreement-preview agreement-anchor-preview"><NeighborPreview item={detail?.id === selectedId ? detail : sourcePreviews[selectedId]} fontSize={neighborTextFontSize} /></div>
               <span className="outlier-item-info agreement-anchor-label"><strong>{selectedId}</strong></span>
             </button>}
