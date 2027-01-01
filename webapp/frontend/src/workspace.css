@@ -806,3 +806,6 @@ main.explorer-shell { --header-offset: var(--header-height); }
   border-radius: 0;
 }
 .explorer-views.has-neighborhood-rail .neighborhood-panel .card-caret:focus-visible { outline-offset: -3px; }
+
+.global-plot[data-viewport-busy="true"] .js-plotly-plot { pointer-events: none; }
+.viewport-transition-status { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--surface, #fff); color:var(--muted, #718096); border:1px solid var(--line, #e2e6ed); border-radius:4px; padding:6px 9px; font-size:11px; white-space:nowrap; z-index:3; pointer-events:none; box-shadow:0 2px 8px #0001; }

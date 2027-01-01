@@ -1,0 +1,42 @@
+/** Shared viewport morph: the same 3s cubic ease-in-out as Semantic Studio. */
+export type MapBounds = { xmin: number; xmax: number; ymin: number; ymax: number }
+export type MapPoint = { id: string; x: number; y: number }
+export type MapTrace = { x?: ArrayLike<number>; y?: ArrayLike<number>; customdata?: ArrayLike<unknown> }
+
+export const VIEWPORT_TRANSITION_MS = 3000
+export function easeViewport(progress: number) {
+  const p = Math.max(0, Math.min(1, progress))
+  return p < .5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2
+}
+
+/** Match Plotly's equal-scale axes without cropping any of the requested map. */
+export function fitViewportAspect(bounds: MapBounds, width: number, height: number): MapBounds {
+  const aspect = width / height, w = bounds.xmax - bounds.xmin, h = bounds.ymax - bounds.ymin
+  if (!(aspect > 0) || !(w > 0) || !(h > 0)) return bounds
+  const cx = (bounds.xmin + bounds.xmax) / 2, cy = (bounds.ymin + bounds.ymax) / 2
+  const nextW = Math.max(w, h * aspect), nextH = Math.max(h, w / aspect)
+  return { xmin: cx - nextW / 2, xmax: cx + nextW / 2, ymin: cy - nextH / 2, ymax: cy + nextH / 2 }
+}
+
+/** Express destination screen positions in the source axes during the morph.
+ * Switching to the destination axes at the end then causes no visible jump.
+ */
+export function viewportTargets(traces: MapTrace[], points: MapPoint[], source: MapBounds, target: MapBounds) {
+  const byId = new Map(points.map(p => [p.id, p]))
+  const targetWidth = target.xmax - target.xmin, targetHeight = target.ymax - target.ymin
+  const sourceWidth = source.xmax - source.xmin, sourceHeight = source.ymax - source.ymin
+  const result = traces.map(trace => {
+    const x = Array.from(trace.x ?? []), y = Array.from(trace.y ?? [])
+    const tx = x.slice(), ty = y.slice()
+    let found = false
+    for (let i = 0; i < x.length; i++) {
+      const point = byId.get(String(trace.customdata?.[i] ?? ''))
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) continue
+      found = true
+      tx[i] = source.xmin + (point.x - target.xmin) / targetWidth * sourceWidth
+      ty[i] = source.ymin + (point.y - target.ymin) / targetHeight * sourceHeight
+    }
+    return { x, y, tx, ty, found }
+  })
+  return result
+}

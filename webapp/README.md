@@ -293,9 +293,13 @@ on all items with visible labels. There is no
 point-count cap. If only one item is visible, Explorer opens it on its own
 without running IMSTE.
 The refit uses the source map’s input features and fit parameters, not its
-projected coordinates. It opens in Plotly with live styling and its own
-neighborhoods. Zoom and refit again at any depth. **Back one level** restores the parent viewport, while
-**Back to global** jumps straight to the original map and zoom. Finished
+projected coordinates. The source map stays visible while the refit runs.
+When the child is ready, its coordinates are similarity-aligned to the parent
+(rotation, reflection, translation and uniform scale); matching item IDs move
+to their new positions over a three-second eased transition. The new map opens
+with live styling and its own neighborhoods. Zoom and refit again at any depth.
+**Back one level** and **Back to global** animate back to the saved source map
+and zoom. Reduced-motion preferences skip the animation. Finished
 viewport refits are saved separately; their source maps are not changed.
 
 

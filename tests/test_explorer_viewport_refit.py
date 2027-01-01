@@ -111,3 +111,37 @@ class ViewportRefitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_similarity_alignment_keeps_geometry_and_matches_source():
+    from webapp.backend.app.viewport_alignment import align_viewport_coordinates
+    from scipy.spatial.distance import pdist
+    z = np.array([[0., 1.], [0., 0.], [2., 0.], [3., 4.]])
+    target = 2.5 * z[:, ::-1] + [12, -6]
+    aligned = align_viewport_coordinates(z, target)
+    np.testing.assert_allclose(aligned,target,atol=1e-10)
+    np.testing.assert_allclose(pdist(aligned),2.5*pdist(z))
+    np.testing.assert_array_equal(z,np.array([[0.,1.],[0.,0.],[2.,0.],[3.,4.]]))
+
+
+def test_align_requested_local_map_preserves_source_and_nearest_neighbors(tmp_path):
+    from webapp.backend.app.viewport_alignment import align_viewport_coordinates
+    s = Store(tmp_path)
+    dataset = s.create_dataset("Aligned", "tabular", [{"id": str(i),"vector":[float(i),float(i*i)]} for i in range(4)])
+    source = s.create_run(dataset["id"], {"estimator":{"n_epochs":4,"local_refinement":False}}, "Source")
+    folder = s.run_dir(source["id"])
+    z=np.array([[0.,1.],[0.,0.],[2.,0.],[3.,4.]])
+    target=2.5*z[:,::-1]+[12,-6]
+    cp,fp=folder/"coordinates.npy",folder/"features.npy"
+    np.save(cp,target);np.save(fp,z)
+    s.update_run(source["id"],coordinate_path=str(cp),feature_path=str(fp),status="succeeded")
+    with patch.object(main,"store",s):
+        refit=main.refit_viewport(source["id"],{"bounds":{"xmin":0.,"xmax":30.,"ymin":-20.,"ymax":20.},"align_to_source":True},BackgroundTasks())
+        with patch.object(main,"IteratedMinimumSpanningTreeEmbedder") as estimator:
+            estimator.return_value.fit_transform.return_value=z
+            main._run_fit(refit["id"])
+        result=s.run(refit["id"])
+        assert result["status"]=="succeeded",result["error"]
+        np.testing.assert_allclose(np.load(result["coordinate_path"]),target,atol=1e-5)
+        np.testing.assert_array_equal(np.load(cp),target)
+        assert main.pick_point(refit["id"],*target[2])["id"]=="2"

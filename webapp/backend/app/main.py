@@ -36,6 +36,7 @@ from imste._preprocessing import fit_transform_input, make_preprocessor
 from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .local_refinement import refine_local_map
+from .viewport_alignment import align_viewport_coordinates
 from .store import Store
 from .run_clusters import CLUSTER_COLUMN, cluster_field, load_run_clusters
 from .run_quality import class_columns_default, evaluate_run_quality
@@ -498,10 +499,19 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 store.update_run(run_id, status="running", stage="optimizing", progress=0.1, feature_path=str(feature_path))
         _operation_checkpoint(run_id, control, "optimizing", max(0.1, store.run(run_id)["progress"]))
 
+        def align_local(coordinates):
+            if not local or not local.get("align_to_source"):
+                return coordinates
+            parent = store.run(local["source_run_id"])
+            if parent is None or not parent.get("coordinate_path"):
+                return coordinates
+            source_xy = _xy(_coordinates(parent))[local["source_rows"]]
+            return align_viewport_coordinates(coordinates, source_xy)
+
         if local and len(local["rows"]) == 1:
             # A lone item has no spanning tree or coordinates to optimize.
             coordinates_path = work_dir / "coordinates.npy"
-            np.save(coordinates_path, np.zeros((1, 2), dtype=np.float32))
+            np.save(coordinates_path, np.asarray(align_local(np.zeros((1, 2))), dtype=np.float32))
             store.update_run_settings(run_id, {**settings, "multilevel_level_sizes": []})
             store.update_run(run_id, status="succeeded", stage="single point", progress=1.0,
                              feature_path=str(feature_path), coordinate_path=str(coordinates_path))
@@ -614,7 +624,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 coordinates = refined
         _operation_checkpoint(run_id, control, "finalizing map", max(0.1, store.run(run_id)["progress"]))
         coordinates_path = work_dir / "coordinates.npy"
-        np.save(coordinates_path, np.asarray(coordinates, dtype=np.float32))
+        np.save(coordinates_path, np.asarray(align_local(coordinates), dtype=np.float32))
         level_sizes = getattr(estimator, "multilevel_level_sizes_", None)
         if isinstance(level_sizes, list):
             settings["multilevel_level_sizes"] = level_sizes
@@ -1361,6 +1371,9 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
     if not source.get("feature_path") or not Path(source["feature_path"]).is_file():
         raise HTTPException(409, "This map has no saved input features to refit.")
     bounds, source_rows = _viewport_refit_rows(source, body, _xy(_coordinates(source)))
+    align_to_source = body.get("align_to_source", False)
+    if type(align_to_source) is not bool:
+        raise HTTPException(400, "Invalid viewport alignment setting.")
     base = source["settings"]
     parent = base.get("viewport_refit")
     # Coordinates and features share parent's local indices; map back to original IDs.
@@ -1380,7 +1393,7 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
         "target_column": base.get("target_column"),
         "viewport_refit": {"source_run_id": run_id, "source_rows": source_rows, "rows": rows,
                            "bounds": bounds, "count": len(rows), "depth": depth,
-                           "root_run_id": root_run_id, "root_bounds": root_bounds},
+                           "root_run_id": root_run_id, "root_bounds": root_bounds, "align_to_source": align_to_source},
     }, f"Viewport refit · level {depth} · {len(rows):,} points")
     _run_control(local["id"])
     background_tasks.add_task(_run_fit, local["id"])

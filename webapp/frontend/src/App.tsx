@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
+import Plotly from 'plotly.js/dist/plotly'
+import { easeViewport, fitViewportAspect, viewportTargets, VIEWPORT_TRANSITION_MS } from './viewportTransition'
 import type { Data, Layout } from 'plotly.js'
 import { VectorDetail, VectorThumbnail } from './VectorDetail'
 import { ServerCard } from './ServerCard'
@@ -235,6 +237,14 @@ function App() {
   const [hiddenCategories, setHiddenCategories] = useState<string[]>(initialSession.hiddenCategories)
   const [selectedCategories, setSelectedCategories] = useState<string[] | null>(initialSession.selectedCategories)
   const [refitStarting, setRefitStarting] = useState(false)
+  const [pendingRefitId, setPendingRefitId] = useState<string | null>(null)
+  const [mapMotion, setMapMotion] = useState<'loading' | 'animating' | null>(null)
+  const pendingRefitRun = runs.find((entry) => entry.id === pendingRefitId)
+  const progressRun = pendingRefitRun ?? run
+  const viewportBusy = refitStarting || !!pendingRefitId || !!mapMotion
+  const activeRunRef = useRef(runId)
+  activeRunRef.current = runId
+  const transitionSequence = useRef(0)
   const localRefit = run?.settings.viewport_refit
   const globalRefitSource = localRefit?.root_run_id ?? localRefit?.source_run_id
   const nestedRefit = !!localRefit && globalRefitSource !== localRefit.source_run_id
@@ -548,10 +558,10 @@ function App() {
   }, [preprocess?.id, preprocess?.status])
 
   useEffect(() => {
-    if (!run || !['queued', 'running', 'paused', 'stopping'].includes(run.status)) return
+    if (!progressRun || !['queued', 'running', 'paused', 'stopping'].includes(progressRun.status)) return
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [run?.id, run?.status])
+  }, [progressRun?.id, progressRun?.status])
 
   useEffect(() => {
     if (!preprocess || !['queued', 'running', 'paused', 'stopping'].includes(preprocess.status)) return
@@ -620,34 +630,115 @@ function App() {
     } catch (e) { setError((e as Error).message) } finally { setUploading(false) }
   }
 
-  const changeMap = (id: string, bounds: Bounds | null) => {
+  type PlotRoot = HTMLDivElement & {
+    data?: { x?: ArrayLike<number>; y?: ArrayLike<number>; customdata?: ArrayLike<unknown> }[];
+    _fullLayout?: { xaxis?: { range?: number[] }; yaxis?: { range?: number[] }; _size?: { w?: number; h?: number } }
+  }
+  const actualViewport = (root: PlotRoot | null): Bounds | null => {
+    const x = root?._fullLayout?.xaxis?.range, y = root?._fullLayout?.yaxis?.range
+    if (!x || !y || x.length !== 2 || y.length !== 2 || [...x, ...y].some(n => !Number.isFinite(n))) return null
+    return { xmin: Math.min(...x), xmax: Math.max(...x), ymin: Math.min(...y), ymax: Math.max(...y) }
+  }
+
+  const transitionToMap = async (id: string, bounds: Bounds | null, sourceId: string, token: number) => {
+    const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
+    if (!current()) return
+    setMapMotion('loading')
     if (refreshTimer.current !== undefined) {
       window.clearTimeout(refreshTimer.current); refreshTimer.current = undefined
     }
-    setStartMode('existing'); setRunId(id); setViewBounds(bounds)
-    setView(null); setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null)
+    const params = new URLSearchParams({ limit: '1000000' })
+    if (bounds) for (const [key, value] of Object.entries(bounds)) params.set(key, String(value))
+    const target = !bounds ? fullViewCache.current.get(id) ?? await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
+      : await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
+    if (!current()) return
+    if (!bounds && (target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
+    const root = plotRef.current as PlotRoot | null
+    const sourceBounds = actualViewport(root)
+    const size = root?._fullLayout?._size
+    const destBounds = fitViewportAspect(bounds ?? target.bounds, size?.w ?? root?.clientWidth ?? 1, size?.h ?? root?.clientHeight ?? 1)
+    if (root && sourceBounds && root.data?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const frames = viewportTargets(root.data, target.points ?? [], sourceBounds, destBounds)
+      const indices = frames.flatMap((frame, index) => frame.found ? [index] : [])
+      if (indices.length) {
+        setMapMotion('animating')
+        const started = performance.now()
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const tick = async (now: number) => {
+              if (!current() || plotRef.current !== root) { resolve(); return }
+              const progress = Math.min(1, (now - started) / VIEWPORT_TRANSITION_MS)
+              const eased = easeViewport(progress)
+              const x = indices.map(i => frames[i].x.map((value, j) => value + (frames[i].tx[j] - value) * eased))
+              const y = indices.map(i => frames[i].y.map((value, j) => value + (frames[i].ty[j] - value) * eased))
+              try {
+                await Plotly.restyle(root, { x, y }, indices)
+                if (progress >= 1) resolve(); else requestAnimationFrame(tick)
+              } catch (error) { reject(error) }
+            }
+            requestAnimationFrame(tick)
+          })
+        } catch (error) {
+          // In case the animation fails, put back the still-selected source map.
+          if (current()) await Plotly.restyle(root, {
+            x: indices.map(i => frames[i].x), y: indices.map(i => frames[i].y),
+          }, indices).catch(() => {})
+          throw error
+        }
+      }
+    }
+    if (!current()) return
+    // All of these state updates commit together. Never unmount the plot between maps.
+    setStartMode('existing'); setRunId(id); setView(target); setViewBounds(destBounds)
+    setPickedCount(target.visible_count); setSelectedId(''); setSelectedPoint(null); setNeighborCenter(null)
+    setLoading(false)
+  }
+
+  const backToMap = async (id: string, bounds: Bounds | null) => {
+    if (!run || viewportBusy) return
+    const token = ++transitionSequence.current
+    setError(''); setMapMotion('loading')
+    try { await transitionToMap(id, bounds, run.id, token) }
+    catch (error) { setError((error as Error).message) }
+    finally { if (transitionSequence.current === token) setMapMotion(null) }
   }
 
   const refitViewport = async () => {
-    if (!run || run.status !== 'succeeded' || !run.feature_path || refitStarting) return
-    // Read the axes that Plotly actually displays (zoom changes are debounced in React).
-    const axes = (plotRef.current as (HTMLDivElement & { _fullLayout?: {
-      xaxis?: {range?: number[]}; yaxis?: {range?: number[]}
-    } }) | null)?._fullLayout
-    const x = axes?.xaxis?.range, y = axes?.yaxis?.range
-    if (!x || !y || x.length !== 2 || y.length !== 2 || [...x, ...y].some((n) => !Number.isFinite(n))) return
-    const bounds = { xmin: Math.min(...x), xmax: Math.max(...x), ymin: Math.min(...y), ymax: Math.max(...y) }
+    if (!run || run.status !== 'succeeded' || !run.feature_path || viewportBusy) return
+    // Read the actual Plotly axes (zoom updates are debounced in React).
+    const bounds = actualViewport(plotRef.current as PlotRoot | null)
+    if (!bounds) return
+    const sourceId = run.id, token = ++transitionSequence.current
+    const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
     const hidden = groupedColors
       ? categoryValues.filter((category) => !isCategoryVisible(category)) : []
     setError(''); setRefitStarting(true)
     try {
-      const result = await api<Run>(`/api/runs/${encodeURIComponent(run.id)}/viewport-refit`, {
+      let result = await api<Run>(`/api/runs/${encodeURIComponent(sourceId)}/viewport-refit`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bounds, color_column: colorColumn, hidden_categories: hidden }),
+        body: JSON.stringify({ bounds, color_column: colorColumn, hidden_categories: hidden, align_to_source: true }),
       })
-      setRuns((current) => [result, ...current.filter((entry) => entry.id !== result.id)])
-      changeMap(result.id, null)
-    } catch (e) { setError((e as Error).message) } finally { setRefitStarting(false) }
+      if (!current()) return
+      setRuns((existing) => [result, ...existing.filter((entry) => entry.id !== result.id)])
+      setPendingRefitId(result.id)
+      setRefitStarting(false)
+      // Keep the parent selected and visible while polling the separate child run.
+      while (runningStatus(result.status)) {
+        await new Promise(resolve => window.setTimeout(resolve, 1200))
+        if (!current()) return
+        const next = await api<Run>(`/api/runs/${encodeURIComponent(result.id)}`)
+        if (!current()) return
+        result = next
+        setRuns((all) => all.map((entry) => entry.id === next.id ? next : entry))
+      }
+      if (result.status === 'succeeded') await transitionToMap(result.id, null, sourceId, token)
+      else if (result.status !== 'cancelled') setError(result.error || 'Viewport refit did not finish.')
+    } catch (e) { if (current()) setError((e as Error).message) }
+    finally {
+      if (transitionSequence.current === token) {
+        setRefitStarting(false); setPendingRefitId(null); setMapMotion(null)
+      }
+    }
   }
 
   const effectiveFitOptions = (settings: Record<string, unknown>) => {
@@ -712,9 +803,9 @@ function App() {
   }
 
   const controlRun = async (action: 'pause' | 'resume' | 'stop') => {
-    if (!run) return
+    if (!progressRun) return
     try {
-      const updated = await api<Run>(`/api/runs/${run.id}/${action}`, { method: 'POST' })
+      const updated = await api<Run>(`/api/runs/${progressRun.id}/${action}`, { method: 'POST' })
       setRuns((all) => all.map((item) => item.id === updated.id ? updated : item))
     } catch (e) { setError((e as Error).message) }
   }
@@ -895,7 +986,7 @@ function App() {
         : String((detail?.id === selectedId ? detail.metadata : view?.points?.find((point) => point.id === selectedId)?.metadata)?.[colorColumn] ?? '')
       : null
     if (neighborCenter?.id === selectedId && (selectedCategory === null || isCategoryVisible(selectedCategory))) traces.push({
-      type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y],
+      type: 'scatter', mode: 'markers', x: [neighborCenter.x], y: [neighborCenter.y], customdata: [neighborCenter.id],
       marker: { size: (sizedMarkers ? pointSize(neighborCenter.word_count ?? neighborCenter.item_size) : size) + line.width + 8, color: 'rgba(0, 0, 0, 0)', line: { color: '#c62828', width: 2 } },
       hoverinfo: 'skip', name: 'Selected item', showlegend: false,
     })
@@ -931,6 +1022,7 @@ function App() {
   }
 
   const refreshViewport = (event: Record<string, unknown>) => {
+    if (viewportBusy) return
     if (event['xaxis.autorange'] === true || event['yaxis.autorange'] === true) {
       resetViewport()
       return
@@ -1119,7 +1211,7 @@ function App() {
     ? [preprocess, ...savedFeatures] : savedFeatures
   const showingSavedMap = startMode === 'existing' && ready
   const embeddingChoice = showingSavedMap || localRefit ? `map:${runId}` : featuresReady ? `input:${preprocess?.id}` : 'new'
-  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || refitStarting
+  const workflowBusy = busy || fitting || prepActive || preprocessing || uploading || viewportBusy
   const inputName = (entry: Preprocess) => {
     const settings = entry.settings
     const pca = settings.pca_dimensions ? ` + PCA (up to ${settings.pca_dimensions}D)` : ''
@@ -1177,17 +1269,17 @@ function App() {
 
   const terminal = ready || run?.status === 'failed' || run?.status === 'cancelled'
   const progress = (() => {
-    if (run && runningStatus(run.status)) {
-      const elapsed = Math.max(0, (clockNow - Date.parse(run.created_at)) / 1000)
-      const trials = run.settings.tuning_progress
+    if (progressRun && runningStatus(progressRun.status)) {
+      const elapsed = Math.max(0, (clockNow - Date.parse(progressRun.created_at)) / 1000)
+      const trials = progressRun.settings.tuning_progress
       return {
-        title: run.settings.tuning ? 'Tuning embedding' : 'Building embedding',
+        title: pendingRefitId ? 'Refitting viewport' : progressRun.settings.tuning ? 'Tuning embedding' : 'Building embedding',
         label: 'Overall fit',
-        description: trials && Number.isFinite(trials.best_score) ? `${run.stage} · Best score ${trials.best_score.toFixed(3)}` : run.stage,
-        status: run.status,
-        fraction: run.progress,
+        description: trials && Number.isFinite(trials.best_score) ? `${progressRun.stage} · Best score ${trials.best_score.toFixed(3)}` : progressRun.stage,
+        status: progressRun.status,
+        fraction: progressRun.progress,
         elapsed: formatDuration(elapsed),
-        eta: run.progress > .05 ? formatDuration(elapsed * (1 / run.progress - 1)) : undefined,
+        eta: progressRun.progress > .05 ? formatDuration(elapsed * (1 / progressRun.progress - 1)) : undefined,
         subprogress: trials && trials.total > 0 ? { label: `Trials · ${trials.completed} of ${trials.total}`, fraction: trials.completed / trials.total } : undefined,
         onPause: () => void controlRun('pause'),
         onResume: () => void controlRun('resume'),
@@ -1548,18 +1640,18 @@ function App() {
         <PanelHeading icon="scatter" caret={cardCaret('map', 'Global view')} title={localRefit ? localRefit.count === 1 ? 'Viewport · 1 point' : `Viewport refit · ${localRefit.count.toLocaleString()} points` : 'Global view'} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="secondary-button viewport-refit-action"
-              disabled={!run?.feature_path || !view || refitStarting}
+              disabled={!run?.feature_path || !view || viewportBusy}
               title={run?.feature_path ? 'Fit IMSTE on the points currently in view' : 'Input features are not available for this map'}
-              onClick={() => void refitViewport()}><StudioIcon name="focus" />{refitStarting ? 'Starting…' : 'Refit viewport'}</button>}
+              onClick={() => void refitViewport()}><StudioIcon name="focus" />{viewportBusy ? (mapMotion === 'animating' ? 'Animating…' : 'Refitting…') : 'Refit viewport'}</button>}
             {nestedRefit && localRefit && <button type="button" className="secondary-button viewport-refit-action"
-              disabled={refitStarting || !runs.some((entry) => entry.id === localRefit.source_run_id)}
-              onClick={() => { setError(''); changeMap(localRefit.source_run_id, localRefit.bounds) }}><StudioIcon name="back" />Back one level</button>}
+              disabled={viewportBusy || !runs.some((entry) => entry.id === localRefit.source_run_id)}
+              onClick={() => void backToMap(localRefit.source_run_id, localRefit.bounds)}><StudioIcon name="back" />Back one level</button>}
             {localRefit && globalRefitSource && <button type="button" className="secondary-button viewport-refit-action"
-              disabled={refitStarting || !runs.some((entry) => entry.id === globalRefitSource)}
-              onClick={() => { setError(''); changeMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds) }}><StudioIcon name="scatter" />Back to global</button>}
+              disabled={viewportBusy || !runs.some((entry) => entry.id === globalRefitSource)}
+              onClick={() => void backToMap(globalRefitSource, localRefit.root_bounds ?? localRefit.bounds)}><StudioIcon name="scatter" />Back to global</button>}
           </div> : undefined
         } />
-        <div className="global-plot">
+        <div className="global-plot" data-viewport-busy={viewportBusy}>
           {ready && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
             data={plotData} layout={plotLayout} config={{
@@ -1573,6 +1665,7 @@ function App() {
             onRelayout={refreshViewport as any}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
+          {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label={coloringClusters ? "Cluster color legend" : "Class color legend"}>
           {groupedColors &&
