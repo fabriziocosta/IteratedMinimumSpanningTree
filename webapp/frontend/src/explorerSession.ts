@@ -30,6 +30,7 @@ export type ExplorerSession = {
   graphLayout: 'dot' | 'force' | null
   gridSize: number
   neighborTextFontSize: number
+  selectedTextFontSize: number
   gridShape: 'square' | 'hex'
   viewBounds: Bounds | null
   detailOpen: boolean
@@ -121,6 +122,7 @@ export function loadExplorerSession(): ExplorerSession {
     graphLayout: stored.graphLayout === 'dot' || stored.graphLayout === 'force' ? stored.graphLayout : null,
     gridSize: 1 + 2 * gridRadius,
     neighborTextFontSize: Math.round(number(stored.neighborTextFontSize, 12, 6, 12)),
+    selectedTextFontSize: Math.round(number(stored.selectedTextFontSize, 16, 10, 32)),
     gridShape: stored.gridShape === 'hex' ? 'hex' : 'square',
     viewBounds: runId && finite(bounds.xmin) && finite(bounds.xmax) && finite(bounds.ymin) && finite(bounds.ymax)
       && bounds.xmin < bounds.xmax && bounds.ymin < bounds.ymax
