@@ -396,6 +396,8 @@ def optimize_embedding(
     sampled_msts_per_epoch: int | None = None,
     sampled_later_edges: int | None = None,
     coordinate_callback=None,
+    snapshot_callback=None,
+    snapshot_epochs=(),
 ) -> None:
     """Optimize in place using rank scheduling or explicit edge weights.
 
@@ -523,5 +525,7 @@ def optimize_embedding(
             timing_callback(sampling_elapsed, perf_counter() - update_started)
         if coordinate_callback is not None and epoch + 1 in coordinate_callback:
             coordinate_callback(embedding, epoch + 1)
+        if snapshot_callback is not None and epoch + 1 in snapshot_epochs:
+            snapshot_callback(embedding.copy(), epoch + 1, n_epochs)
         if progress_callback is not None:
             progress_callback(epoch + 1, n_epochs)

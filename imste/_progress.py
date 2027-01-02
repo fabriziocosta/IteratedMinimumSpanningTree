@@ -47,6 +47,8 @@ class IMSTEProgressReporter:
         params = self.estimator.get_params(deep=False)
         params.pop("progress_callback", None)
         params.pop("mst_progress_callback", None)
+        params.pop("embedding_snapshot_callback", None)
+        params.pop("embedding_snapshot_epochs", None)
         init_coordinates = params.pop("init_coordinates")
         params["init_coordinates"] = init_coordinates is not None
         visible = {key: value for key, value in params.items() if key != "verbose"}

@@ -40,6 +40,7 @@ from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .intake_preview import inspect_upload, IMAGE
 from .local_refinement import refine_local_map
+from .live_embedding import LiveEmbeddings, preview_epochs
 from .neighborhood_agreement import neighborhood_agreement, agreement_fractions
 from .viewport_alignment import align_viewport_coordinates
 from .store import Store
@@ -73,8 +74,10 @@ _agreement_color_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix
 AGREEMENT_COLOR_K = 15
 _run_controls: dict[str, "RunControl"] = {}
 _run_controls_lock = threading.Lock()
+_live_embeddings = LiveEmbeddings()
 _estimator_signature = inspect.signature(IteratedMinimumSpanningTreeEmbedder)
-_excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor"}
+_excluded_params = {"progress_callback", "mst_progress_callback", "input_preprocessor",
+                    "embedding_snapshot_callback", "embedding_snapshot_epochs"}
 _LEGACY_MULTILEVEL_OPTIONS = {"multilevel_init", "multilevel_base_size", "multilevel_reduction_ratio"}
 _EXPLORER_FIT_DEFAULTS = {
     name: _estimator_signature.parameters[name].default
@@ -461,6 +464,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     work_dir = store.run_dir(run_id)
     settings = run["settings"]
     local = settings.get("viewport_refit")
+    preview_generation = _live_embeddings.begin(run_id)
     try:
         # Never turn a queued legacy display-only request into a full fit.
         if settings.get("decrowd_cache_only"):
@@ -610,9 +614,14 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         else:
             estimator_options["progress_callback"] = report_optimization
             estimator_options["mst_progress_callback"] = report_mst
+            def report_snapshot(coordinates: np.ndarray, epoch: int, total: int) -> None:
+                _live_embeddings.publish(run_id, preview_generation, epoch, total, align_local(coordinates))
+
             estimator.set_params(**{
                 "progress_callback": report_optimization,
                 "mst_progress_callback": report_mst,
+                "embedding_snapshot_callback": report_snapshot,
+                "embedding_snapshot_epochs": preview_epochs(int(estimator_options.get("n_epochs", _EXPLORER_FIT_DEFAULTS["n_epochs"]))),
             })
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
         if local_refinement:
@@ -652,6 +661,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     except Exception as exc:  # expose a concise job failure to the UI
         store.update_run(run_id, status="failed", stage="failed", error=f"{type(exc).__name__}: {exc}")
     finally:
+        _live_embeddings.finish(run_id, preview_generation)
         if store.run(run_id)["status"] != "paused":
             with _run_controls_lock:
                 _run_controls.pop(run_id, None)
@@ -1709,7 +1719,23 @@ def view_points(
     run = store.run(run_id)
     if not run or run["status"] != "succeeded":
         raise HTTPException(409, "Run is not ready.")
-    coords = _coordinates(run)
+    return _view_points(run, _coordinates(run), xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax, limit=limit)
+
+
+@app.get("/api/runs/{run_id}/preview")
+def preview_points(run_id: str, after_epoch: int = 0, generation: str | None = None) -> dict[str, Any] | None:
+    """Next available frame; saved-map endpoints remain completed-map only."""
+    run = get_run(run_id)
+    if run["status"] not in {"queued", "running", "paused", "stopping"}:
+        return None
+    frame = _live_embeddings.next(run_id, after_epoch, generation)
+    if frame is None:
+        return None
+    return {**_view_points(run, frame.coordinates, limit=1_000_000, preview=True),
+            "generation": frame.generation, "epoch": frame.epoch, "total_epochs": frame.total}
+
+
+def _view_points(run, coords, *, xmin=None, xmax=None, ymin=None, ymax=None, limit=10_000, preview=False):
     dataset = store.dataset(run["dataset_id"])
     items = _run_rows(run, store.summaries(dataset["id"]))
     xy = _xy(coords)
@@ -1726,7 +1752,7 @@ def view_points(
     indexes = np.flatnonzero(mask)
     result: dict[str, Any] = {"visible_count": int(len(indexes)), "bounds": bounds}
     if len(indexes) <= limit:
-        clusters = load_run_clusters(run, len(xy))
+        clusters = None if preview else load_run_clusters(run, len(xy))
         sizes = store.visual_sizes(dataset["id"], dataset["modality"])
         if sizes:
             sizes = _run_rows(run, sizes)

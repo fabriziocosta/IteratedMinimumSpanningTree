@@ -46,6 +46,8 @@ const AGREEMENT_GROUPS: { category: AgreementCategory; label: string; color: str
 ]
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
+type LiveView = View & { generation: string; epoch: number; total_epochs: number }
+type LiveFrame = Pick<LiveView, "generation" | "epoch" | "total_epochs"> & { runId: string }
 type Item = { id: string; modality: string; text?: string; vector?: number[]; feature_names?: string[]; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
 type NeighborResponse = { center: { id: string; x: number; y: number; metadata?: Record<string, unknown>; cluster?: number; word_count?: number; item_size?: number }; neighbors: Point[]; legend_filtered?: boolean }
@@ -289,7 +291,14 @@ function App() {
   const [mapMotion, setMapMotion] = useState<'loading' | 'animating' | null>(null)
   const pendingRefitRun = runs.find((entry) => entry.id === pendingRefitId)
   const progressRun = pendingRefitRun ?? run
-  const viewportBusy = refitStarting || !!pendingRefitId || !!mapMotion
+  const [liveFrame, setLiveFrame] = useState<LiveFrame | null>(null)
+  const liveFrameRef = useRef<LiveFrame | null>(null)
+  const previewActive = !!run && ["queued", "running", "paused", "stopping"].includes(run.status) && !run.settings.tuning
+  const previewMorphing = useRef(false)
+  const previewActiveRef = useRef(previewActive)
+  previewActiveRef.current = previewActive
+  const finalizingPreview = run?.status === 'succeeded' && liveFrame?.runId === run.id
+  const viewportBusy = refitStarting || !!pendingRefitId || !!mapMotion || finalizingPreview
   const activeRunRef = useRef(runId)
   activeRunRef.current = runId
   const transitionSequence = useRef(0)
@@ -823,7 +832,7 @@ function App() {
   }
 
   const recordPlotViewport = (_figure: unknown, root: PlotRoot) => {
-    if (!run || viewportBusy) return
+    if (run?.status !== "succeeded" || viewportBusy || previewMorphing.current) return
     const bounds = actualViewport(root)
     if (!bounds) return
     setDisplayedBounds(previous => previous?.runId === run.id &&
@@ -832,26 +841,16 @@ function App() {
       ? previous : { runId: run.id, bounds })
   }
 
-  const transitionToMap = async (id: string, bounds: Bounds | null, sourceId: string, token: number) => {
-    const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
-    if (!current()) return
-    setMapMotion('loading')
-    const params = new URLSearchParams({ limit: '1000000' })
-    if (bounds) for (const [key, value] of Object.entries(bounds)) params.set(key, String(value))
-    const target = !bounds ? fullViewCache.current.get(id) ?? await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
-      : await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
-    if (!current()) return
-    if (!bounds && (target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
+  const animateMapView = async (target: View, bounds: Bounds | null, current: () => boolean, onAnimate?: () => void): Promise<Bounds> => {
     const root = plotRef.current as PlotRoot | null
     const sourceBounds = actualViewport(root)
-    if (sourceBounds) remember(visitedViewports.current, sourceId, sourceBounds, 100)
     const size = root?._fullLayout?._size
     const destBounds = fitViewportAspect(bounds ?? target.bounds, size?.w ?? root?.clientWidth ?? 1, size?.h ?? root?.clientHeight ?? 1)
     if (root && sourceBounds && root.data?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const frames = viewportTargets(root.data, target.points ?? [], sourceBounds, destBounds)
       const indices = frames.flatMap((frame, index) => frame.found ? [index] : [])
       if (indices.length) {
-        setMapMotion('animating')
+        onAnimate?.()
         const started = performance.now()
         try {
           await new Promise<void>((resolve, reject) => {
@@ -877,6 +876,22 @@ function App() {
         }
       }
     }
+    return destBounds
+  }
+
+  const transitionToMap = async (id: string, bounds: Bounds | null, sourceId: string, token: number) => {
+    const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
+    if (!current()) return
+    setMapMotion('loading')
+    const params = new URLSearchParams({ limit: '1000000' })
+    if (bounds) for (const [key, value] of Object.entries(bounds)) params.set(key, String(value))
+    const target = !bounds ? fullViewCache.current.get(id) ?? await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
+      : await api<View>(`/api/runs/${encodeURIComponent(id)}/view?${params}`)
+    if (!current()) return
+    if (!bounds && (target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
+    const sourceBounds = actualViewport(plotRef.current as PlotRoot | null)
+    if (sourceBounds) remember(visitedViewports.current, sourceId, sourceBounds, 100)
+    const destBounds = await animateMapView(target, bounds, current, () => setMapMotion('animating'))
     if (!current()) return
     // All of these state updates commit together. Never unmount the plot between maps.
     setStartMode('existing'); setRunId(id); setView(target); setViewBounds(destBounds)
@@ -1033,7 +1048,69 @@ function App() {
   }
 
   useEffect(() => {
-    if (!run || run.status !== 'succeeded') { setView(null); setNeighbors([]); return }
+    if (liveFrameRef.current && liveFrameRef.current.runId !== run?.id) {
+      liveFrameRef.current = null; setLiveFrame(null)
+    }
+  }, [run?.id])
+
+  useEffect(() => {
+    if (!run || !previewActive) return
+    const id = run.id
+    let live = true, timer: number | undefined
+    const current = () => live && previewActiveRef.current && activeRunRef.current === id
+    const poll = async () => {
+      try {
+        const previous = liveFrameRef.current?.runId === id ? liveFrameRef.current : null
+        const params = new URLSearchParams({ after_epoch: String(previous?.epoch ?? 0) })
+        if (previous) params.set('generation', previous.generation)
+        const target = await api<LiveView | null>(`/api/runs/${encodeURIComponent(id)}/preview?${params}`)
+        if (!current()) return
+        if (target?.points?.length) {
+          let bounds = target.bounds
+          if (previous && plotRef.current) {
+            previewMorphing.current = true
+            try { bounds = await animateMapView(target, null, current) }
+            finally { if (current()) previewMorphing.current = false }
+          }
+          if (!current()) return
+          const frame = { runId: id, epoch: target.epoch, total_epochs: target.total_epochs, generation: target.generation }
+          liveFrameRef.current = frame; setLiveFrame(frame); setView(target); setViewBounds(bounds)
+          setPickedCount(target.visible_count); setLoading(false); setSelectedId(''); setSelectedPoint(null)
+        }
+      } catch { /* A transient preview failure must not interrupt the fit. */ }
+      finally { if (current()) timer = window.setTimeout(poll, 500) }
+    }
+    void poll()
+    return () => { live = false; previewMorphing.current = false; if (timer !== undefined) window.clearTimeout(timer) }
+  }, [run?.id, previewActive])
+
+  useEffect(() => {
+    if (!run || run.status !== 'succeeded') {
+      if (!previewActive || liveFrameRef.current?.runId !== run?.id) {
+        liveFrameRef.current = null; setLiveFrame(null); setView(null); setNeighbors([])
+      }
+      return
+    }
+    if (liveFrameRef.current?.runId === run.id) {
+      // Finish with the authoritative saved map, including any local refinement.
+      // Cancelled/older previews cannot override this selected run.
+      let live = true
+      const id = run.id
+      const current = () => live && activeRunRef.current === id
+      setLoading(true); previewMorphing.current = true
+      api<View>(`/api/runs/${encodeURIComponent(id)}/view?limit=1000000`).then(async target => {
+        if (!current()) return
+        let bounds = target.bounds
+        previewMorphing.current = true
+        try { bounds = await animateMapView(target, null, current) }
+        finally { if (current()) previewMorphing.current = false }
+        if (!current()) return
+        if ((target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
+        liveFrameRef.current = null; setLiveFrame(null); setView(target); setViewBounds(bounds)
+        setPickedCount(target.visible_count); setLoading(false)
+      }).catch(e => { if (current()) { previewMorphing.current = false; liveFrameRef.current = null; setLiveFrame(null); setView(null); setError(e.message); setLoading(false) } })
+      return () => { live = false; previewMorphing.current = false }
+    }
     const cached = fullViewCache.current.get(run.id)
     const wholeMap = !viewBounds || !!cached && (
       viewBounds.xmin === cached.bounds.xmin && viewBounds.xmax === cached.bounds.xmax &&
@@ -1563,7 +1640,7 @@ function App() {
   }), [])
 
   const refreshViewport = (event: Record<string, unknown>) => {
-    if (viewportBusy) return
+    if (viewportBusy || previewMorphing.current) return
     if (event['xaxis.autorange'] === true || event['yaxis.autorange'] === true) {
       resetViewport()
       return
@@ -1596,7 +1673,7 @@ function App() {
   const mapGesture = useRef<{ id: number; x: number; y: number; active: boolean; moved: boolean; touch: boolean } | null>(null)
   useEffect(() => {
     const root = plotRef.current as (HTMLDivElement & { _fullLayout?: any; data?: any[] }) | null
-    if (!root || !run || !view) return
+    if (!root || run?.status !== 'succeeded' || !view) return
     const down = (event: PointerEvent) => {
       if (event.button !== 0) return
       if (mapGesture.current?.active && mapGesture.current.id !== event.pointerId) {
@@ -1739,6 +1816,8 @@ function App() {
   const busy = !!run && runningStatus(run.status)
   const imageUsesPixels = dataset?.modality === 'image' && vectorizer.method !== 'embeddinggemma'
   const ready = run?.status === 'succeeded'
+  const shownLiveFrame = (previewActive || ready) && liveFrame?.runId === run?.id ? liveFrame : null
+  const showMap = ready || !!shownLiveFrame
   const sidebarRail = collapsedCards.has('sidebar')
   const mapRail = collapsedCards.has('map')
   const neighborhoodRail = collapsedCards.has(ready && detailOpen ? 'item' : 'neighborhood')
@@ -1881,7 +1960,7 @@ function App() {
     setPreprocess(saved || null)
     if (saved) setVectorizer(!saved.settings.method && saved.settings.model_name ? { ...saved.settings, method: 'embeddinggemma' } : saved.settings)
   }
-  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? 'The map will appear when the embedding is ready.'
+  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? run?.settings.tuning ? 'The map will appear when tuning finishes.' : 'Live map appears from epoch 20, then every 200 epochs.'
       : !dataset ? 'Open a saved map or create a new one.'
       : !featuresReady ? 'Choose a feature representation and create your map.'
       : 'Fit IMSTE to create the 2D map.'
@@ -2364,7 +2443,7 @@ function App() {
 
     <section className={`panels explorer-views${mapRail ? ' has-map-rail' : ''}${neighborhoodRail ? ' has-neighborhood-rail' : ''}`} aria-label="Embedding views">
       <article id="workflow-explore" tabIndex={-1} className="panel global-panel" data-collapsed={collapsedCards.has('map')}>
-        <PanelHeading icon="map2d" onIconClick={() => toggleCard('map')} iconLabel="Collapse Global view column" caret={mapRail ? cardCaret('map', 'Global view') : undefined} title={localRefit ? 'Viewport refit' : 'Global view'} count={ready && view ? visiblePointCount : undefined} trailing={
+        <PanelHeading icon="map2d" onIconClick={() => toggleCard('map')} iconLabel="Collapse Global view column" caret={mapRail ? cardCaret('map', 'Global view') : undefined} title={localRefit ? 'Viewport refit' : 'Global view'} count={showMap && view ? visiblePointCount : undefined} trailing={
           (ready || localRefit) ? <div className="viewport-refit-actions">
             {ready && <button type="button" className="viewport-refit-action" aria-label="Refit viewport"
               disabled={!run?.feature_path || !view || viewportBusy}
@@ -2383,7 +2462,7 @@ function App() {
           </div> : undefined
         } />
         <div className="global-plot" data-viewport-busy={viewportBusy}>
-          {ready && view ? <Plot
+          {showMap && view ? <Plot
             ref={(node: any) => { plotRef.current = node?.el || node || null }}
             data={plotData} layout={plotLayout} config={plotConfig as any}
             onRelayout={refreshViewport as any}
@@ -2391,11 +2470,14 @@ function App() {
             onAfterPlot={() => recordPlotViewport(null, plotRef.current as PlotRoot)}
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
+          {shownLiveFrame && <span className="viewport-transition-status live-epoch-label" role="status">
+            {ready ? 'Finalizing map…' : `Live embedding · epoch ${shownLiveFrame.epoch.toLocaleString()} / ${shownLiveFrame.total_epochs.toLocaleString()}`}
+          </span>}
           {ready && view && inspectionMode === 'path' && run && !viewportBusy && <PathOverlay plotRef={plotRef} path={activePath} shape={pathShape} width={pathWidth}
             drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathFocus(null); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
           {ready && sizingAgreement && !coloringAgreement && !agreementColorValues && !viewportBusy &&
             <span className="viewport-transition-status" role="status">{activeAgreementColors?.status === 'error' ? `Agreement sizing unavailable: ${activeAgreementColors.message}` : `Calculating agreement sizes… ${Math.round(100*(activeAgreementColors?.progress ?? 0))}%`}</span>}
-          {ready && viewportBusy && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
+          {ready && viewportBusy && !shownLiveFrame && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label={coloringAgreement ? "Agreement color legend" : coloringClusters ? "Cluster color legend" : "Class color legend"}>
           {coloringAgreement && <div className="class-legend agreement-color-legend" role="status">

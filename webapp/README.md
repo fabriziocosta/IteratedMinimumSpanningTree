@@ -405,3 +405,14 @@ default; after a successful fit, the setup collapses automatically.
 The Agreement and Outliers contact sheets adapt their tile counts to panel
 width. Zoom in and out center on the selected instance without changing pan
 behavior.
+
+### Live fit preview
+
+When creating a map, the Global view shows the current full-resolution
+embedding after epoch 20 and then after epochs 200, 400, 600, and so on.
+Subsequent checkpoints morph with the same three-second transition as saved
+maps (or update directly when reduced motion is enabled). Optimization does
+not wait for the browser. A slower client can skip older buffered checkpoints;
+a completed map always replaces the preview, including any local refinement.
+Previews are temporary and never become saved runs. Neighborhood inspection
+becomes available when the map finishes.

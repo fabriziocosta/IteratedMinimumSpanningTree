@@ -249,6 +249,11 @@ class IteratedMinimumSpanningTreeEmbedder(
     progress_callback : callable or None, default=None
         Optional function called with ``(completed_epochs, total_epochs)`` after
         each optimization epoch, including multilevel refinement epochs.
+    embedding_snapshot_callback : callable or None, default=None
+        Optional read-only observer called with (coordinates, completed_epochs, total_epochs)
+        at the requested final-optimization epochs. Receives an independent copy.
+    embedding_snapshot_epochs : tuple of int, default=()
+        One-based epochs for the full embedding, not the coarse hierarchy.
     mst_progress_callback : callable or None, default=None
         Optional function called with ``(completed, total, detail)`` during MST
         construction and multilevel coarsening/refinement. FAMST's detail
@@ -317,6 +322,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         point_false_neighbor_repair: bool = True,
         point_false_neighbor_min_distance: float = 0.0,
         point_false_neighbor_max_samples: int = 10000,
+        embedding_snapshot_callback: Callable[[np.ndarray, int, int], None] | None = None,
+        embedding_snapshot_epochs: tuple[int, ...] = (),
     ) -> None:
         self.n_msts = n_msts
         self.n_components = n_components
@@ -348,6 +355,8 @@ class IteratedMinimumSpanningTreeEmbedder(
         self.mst_max_neighbors = mst_max_neighbors
         self.progress_callback = progress_callback
         self.mst_progress_callback = mst_progress_callback
+        self.embedding_snapshot_callback = embedding_snapshot_callback
+        self.embedding_snapshot_epochs = embedding_snapshot_epochs
         self.verbose = verbose
         self._active_progress_callback = progress_callback
         self._active_mst_progress_callback = mst_progress_callback
@@ -754,6 +763,8 @@ class IteratedMinimumSpanningTreeEmbedder(
             schedule_by_rank=schedule_by_rank,
             progress_callback=self._active_progress_callback,
             timing_callback=record_optimizer_timing,
+            snapshot_callback=self.embedding_snapshot_callback,
+            snapshot_epochs=frozenset(self.embedding_snapshot_epochs),
         )
         if options["label_strength"] > 0.0 or options["target_strength"] > 0.0:
             optimizer_kwargs["edge_weights"] = (
