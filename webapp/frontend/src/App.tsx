@@ -9,7 +9,7 @@ import { datasetChoices } from './datasetPicker'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import Plotly from 'plotly.js/dist/plotly'
-import { easeViewport, fitViewportAspect, viewportTargets, VIEWPORT_TRANSITION_MS } from './viewportTransition'
+import { easeViewport, fitViewportAspect, viewportTargets, viewportHasMotion, VIEWPORT_TRANSITION_MS } from './viewportTransition'
 import type { Data, Layout } from 'plotly.js'
 import { VectorDetail, VectorThumbnail } from './VectorDetail'
 import { ServerCard } from './ServerCard'
@@ -28,7 +28,7 @@ import { version as explorerVersion } from '../package.json'
 
 type Dataset = { id: string; name: string; modality: 'text' | 'image' | 'graph' | 'tabular'; item_count: number; metadata_columns: string[]; created_at: string; picker_hidden?: boolean }
 type DatasetSummary = { total: number; labeled: number; class_column: string; name_column: string | null; classes: { value: string; name: string; count: number }[] }
-type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { local_refinement_result?: { applied: boolean; seconds: number }; bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
+type Run = { id: string; dataset_id: string; name?: string | null; status: string; progress: number; stage: string; error?: string; feature_path?: string | null; created_at: string; updated_at?: string; settings: { embedding_transitions?: number; local_refinement_result?: { applied: boolean; seconds: number }; bridge_cluster_count?: number; multilevel_level_sizes?: number[]; viewport_refit?: { source_run_id: string; bounds: Bounds; count: number; depth?: number; root_run_id?: string; root_bounds?: Bounds }; vectorizer: Record<string, unknown>; estimator: Record<string, unknown>; target_column?: string | null; preprocess_id?: string | null; tuning?: { task: 'classification' | 'regression'; n_samples: number; n_initial_points: number; coverage_weight: number; scoring: string }; tuning_progress?: { completed: number; total: number; best_score: number; best_objective: number; best_params: Record<string, unknown> }; tuning_results?: { task: 'classification' | 'regression'; scoring: string; best_score: number; best_accuracy?: number; best_r2?: number; best_mae?: number; best_rmse?: number; best_spearman?: number; best_coverage: number; best_objective: number; best_params: Record<string, unknown> } } }
 type Preprocess = { id: string; dataset_id: string; status: string; progress: number; stage: string; error?: string; created_at: string; updated_at?: string; settings: Record<string, unknown> }
 type Parameter = { name: string; default: unknown; kind: string }
 type FitEmphasis = { value: number; label: string; estimator: Record<string, unknown> }
@@ -293,11 +293,16 @@ function App() {
   const progressRun = pendingRefitRun ?? run
   const [liveFrame, setLiveFrame] = useState<LiveFrame | null>(null)
   const liveFrameRef = useRef<LiveFrame | null>(null)
-  const previewActive = !!run && ["queued", "running", "paused", "stopping"].includes(run.status) && !run.settings.tuning
+  const previewActive = !!run && ["queued", "running", "paused", "stopping"].includes(run.status) && !run.settings.tuning && (run.settings.embedding_transitions ?? 4) > 0
   const previewMorphing = useRef(false)
   const previewActiveRef = useRef(previewActive)
   previewActiveRef.current = previewActive
-  const finalizingPreview = run?.status === 'succeeded' && liveFrame?.runId === run.id
+  // Only replay a fit that this view actually observed running; reopening an
+  // ordinary saved map must never replay its transient optimization history.
+  const previewSession = useRef<string | null>(null)
+  if (previewActive && run) previewSession.current = run.id
+  else if (previewSession.current !== run?.id) previewSession.current = null
+  const finalizingPreview = run?.status === 'succeeded' && previewSession.current === run.id
   const viewportBusy = refitStarting || !!pendingRefitId || !!mapMotion || finalizingPreview
   const activeRunRef = useRef(runId)
   activeRunRef.current = runId
@@ -343,6 +348,7 @@ function App() {
   const [uploading, setUploading] = useState(false)
   const [fitting, setFitting] = useState(false)
   const [fitMode, setFitMode] = useState<'fit' | 'tune'>(initialSession.fitMode)
+  const [embeddingTransitions, setEmbeddingTransitions] = useState(initialSession.embeddingTransitions)
   const [tuningTask, setTuningTask] = useState<'classification' | 'regression'>(initialSession.tuningTask)
   const [tuningScoring, setTuningScoring] = useState(initialSession.tuningScoring)
   const [tuningSamples, setTuningSamples] = useState(initialSession.tuningSamples)
@@ -458,11 +464,11 @@ function App() {
       datasetId, runId, startMode, modality,
       preprocessId: preprocess?.dataset_id === datasetId ? preprocess?.id || '' : datasetId === initialSession.datasetId ? pendingPreprocessId : '',
       estimator, vectorizer, targetColumn, colorColumn: savedColorColumn, hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats,
-      textColumn, idColumn, fitMode, tuningTask, tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight,
+      textColumn, idColumn, fitMode, embeddingTransitions, tuningTask, tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight,
       selectedId, selectedPoint, imageNaturalSize, graphLayout, gridSize, neighborTextFontSize, selectedTextFontSize, gridShape, viewBounds, detailOpen,
     })
   }, [datasetsLoaded, dataset, datasetId, runId, startMode, modality, preprocess, estimator, vectorizer, targetColumn, savedColorColumn,
-    hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, tuningTask,
+    hiddenCategories, selectedCategories, showTargetLabels, showDatasetStats, textColumn, idColumn, fitMode, embeddingTransitions, tuningTask,
     tuningScoring, tuningSamples, tuningInitialPoints, tuningCoverageWeight, selectedId, selectedPoint, imageNaturalSize, graphLayout,
     gridSize, neighborTextFontSize, selectedTextFontSize, gridShape, viewBounds, detailOpen, initialSession.datasetId, pendingPreprocessId])
 
@@ -556,6 +562,7 @@ function App() {
     const settings = savedFitOptions(withoutRetiredFitOptions(entry.settings.estimator || {}))
     setEstimator({ n_levels: settings.multilevel_init === false ? 0 : null, ...settings })
     setTargetColumn(entry.settings.target_column || '')
+    setEmbeddingTransitions(entry.settings.embedding_transitions ?? 4)
     if (!entry.settings.preprocess_id) { setPreprocess(null); setRestoringPipelineConfiguration(false); return }
     try {
       const cached = await api<Preprocess>(`/api/preprocesses/${entry.settings.preprocess_id}`)
@@ -849,7 +856,7 @@ function App() {
     if (root && sourceBounds && root.data?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const frames = viewportTargets(root.data, target.points ?? [], sourceBounds, destBounds)
       const indices = frames.flatMap((frame, index) => frame.found ? [index] : [])
-      if (indices.length) {
+      if (indices.length && viewportHasMotion(frames, sourceBounds)) {
         onAnimate?.()
         const started = performance.now()
         try {
@@ -992,7 +999,7 @@ function App() {
       }
       const created = await api<Run>(`/api/datasets/${dataset.id}/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vectorizer: input.settings, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: input.id, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
+        body: JSON.stringify({ vectorizer: input.settings, estimator: fitParameters, target_column: targetColumn || null, preprocess_id: input.id, embedding_transitions: embeddingTransitions, tuning: fitMode === 'tune' ? { task: tuningTask, scoring: tuningTask === 'regression' ? 'r2' : tuningScoring, n_samples: tuningSamples, n_initial_points: Math.min(tuningInitialPoints, tuningSamples), coverage_weight: tuningCoverageWeight } : null }),
       })
       createRunId.current = created.id
       setRuns((all) => [created, ...all]); setRunId(created.id); setSelectedId(''); setSelectedPoint(null)
@@ -1085,32 +1092,61 @@ function App() {
   }, [run?.id, previewActive])
 
   useEffect(() => {
+    if (!run || run.status !== 'succeeded' || previewSession.current !== run.id) return
+    // The optimizer never waits for animation. Drain any bounded, retained
+    // checkpoints in order, even if the fit finished before the next poll.
+    const id = run.id
+    let live = true
+    const current = () => live && activeRunRef.current === id
+    setLoading(true); previewMorphing.current = true
+    const finish = async () => {
+      try {
+        while (current()) {
+          const previous = liveFrameRef.current?.runId === id ? liveFrameRef.current : null
+          const params = new URLSearchParams({ after_epoch: String(previous?.epoch ?? 0), replay: 'true' })
+          if (previous) params.set('generation', previous.generation)
+          const frame = await api<LiveView | null>(`/api/runs/${encodeURIComponent(id)}/preview?${params}`)
+          if (!current()) return
+          if (!frame?.points?.length) break
+          const bounds = previous && plotRef.current ? await animateMapView(frame, null, current) : frame.bounds
+          if (!current()) return
+          const shown = { runId: id, epoch: frame.epoch, total_epochs: frame.total_epochs, generation: frame.generation }
+          liveFrameRef.current = shown; setLiveFrame(shown); setView(frame); setViewBounds(bounds)
+          setPickedCount(frame.visible_count)
+          // Allow the Plotly React wrapper to install the exact checkpoint
+          // before starting another morph (including for a first live frame).
+          await new Promise(resolve => window.setTimeout(resolve, 200))
+        }
+      } catch { /* A lost transient checkpoint may not block the saved map. */ }
+      if (!current()) return
+      const target = await api<View>(`/api/runs/${encodeURIComponent(id)}/view?limit=1000000`)
+      if (!current()) return
+      const bounds = liveFrameRef.current?.runId === id && plotRef.current
+        ? await animateMapView(target, null, current) : target.bounds
+      if (!current()) return
+      if ((target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
+      previewSession.current = null; previewMorphing.current = false
+      liveFrameRef.current = null; setLiveFrame(null); setView(target); setViewBounds(bounds)
+      setPickedCount(target.visible_count); setLoading(false)
+    }
+    void finish().catch(e => {
+      if (!current()) return
+      previewSession.current = null; previewMorphing.current = false
+      liveFrameRef.current = null; setLiveFrame(null); setView(null); setViewBounds(null)
+      setError(e.message); setLoading(false)
+    })
+    return () => { live = false; previewMorphing.current = false }
+  }, [run?.id, run?.status])
+
+  useEffect(() => {
     if (!run || run.status !== 'succeeded') {
       if (!previewActive || liveFrameRef.current?.runId !== run?.id) {
         liveFrameRef.current = null; setLiveFrame(null); setView(null); setNeighbors([])
       }
       return
     }
-    if (liveFrameRef.current?.runId === run.id) {
-      // Finish with the authoritative saved map, including any local refinement.
-      // Cancelled/older previews cannot override this selected run.
-      let live = true
-      const id = run.id
-      const current = () => live && activeRunRef.current === id
-      setLoading(true); previewMorphing.current = true
-      api<View>(`/api/runs/${encodeURIComponent(id)}/view?limit=1000000`).then(async target => {
-        if (!current()) return
-        let bounds = target.bounds
-        previewMorphing.current = true
-        try { bounds = await animateMapView(target, null, current) }
-        finally { if (current()) previewMorphing.current = false }
-        if (!current()) return
-        if ((target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
-        liveFrameRef.current = null; setLiveFrame(null); setView(target); setViewBounds(bounds)
-        setPickedCount(target.visible_count); setLoading(false)
-      }).catch(e => { if (current()) { previewMorphing.current = false; liveFrameRef.current = null; setLiveFrame(null); setView(null); setError(e.message); setLoading(false) } })
-      return () => { live = false; previewMorphing.current = false }
-    }
+    // The retained-checkpoint replay owns the map until the final result.
+    if (previewSession.current === run.id) return
     const cached = fullViewCache.current.get(run.id)
     const wholeMap = !viewBounds || !!cached && (
       viewBounds.xmin === cached.bounds.xmin && viewBounds.xmax === cached.bounds.xmax &&
@@ -1960,7 +1996,7 @@ function App() {
     setPreprocess(saved || null)
     if (saved) setVectorizer(!saved.settings.method && saved.settings.model_name ? { ...saved.settings, method: 'embeddinggemma' } : saved.settings)
   }
-  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? run?.settings.tuning ? 'The map will appear when tuning finishes.' : 'Live map appears from epoch 20, then every 200 epochs.'
+  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? run?.settings.tuning ? 'The map will appear when tuning finishes.' : (run.settings.embedding_transitions ?? 4) === 0 ? 'The map will appear when fitting and refinement finish.' : 'The live map will update at evenly spaced fit milestones.'
       : !dataset ? 'Open a saved map or create a new one.'
       : !featuresReady ? 'Choose a feature representation and create your map.'
       : 'Fit IMSTE to create the 2D map.'
@@ -2300,6 +2336,16 @@ function App() {
       {featuresReady && preprocess?.settings.method === 'tfidf' && !preprocess.settings.pca_dimensions && <p className="intake-hint">For large text datasets, use the Prim MST method to keep TF-IDF sparse. FAMST converts the features to a dense matrix.</p>}
       <div className="settings-content">
         {modality === 'image' && <p className="vectorizer-note">New image fits default to 2,000 epochs and 2 MSTs.</p>}
+        {fitMode === 'fit' && <div className="fit-emphasis field">
+          <div className="fit-emphasis-heading"><label htmlFor="embedding-transitions">Transitions</label>
+            <output htmlFor="embedding-transitions" aria-live="polite">{embeddingTransitions}</output></div>
+          <input id="embedding-transitions" type="range" min={0} max={8} step={1}
+            value={embeddingTransitions} style={rangeStyle(embeddingTransitions, 0, 8)}
+            aria-valuetext={embeddingTransitions === 0 ? 'Final map only' : `${embeddingTransitions} optimization milestones`}
+            disabled={workflowBusy || restoringPipelineConfiguration}
+            onChange={event => setEmbeddingTransitions(event.currentTarget.valueAsNumber)} />
+          <div className="fit-emphasis-ends" aria-hidden="true"><span>Final only</span><span>8 milestones</span></div>
+        </div>}
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure basic-fit" id="imste-default-parameters">
           <summary>Parameters</summary>
@@ -2471,13 +2517,13 @@ function App() {
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
           {shownLiveFrame && <span className="viewport-transition-status live-epoch-label" role="status">
-            {ready ? 'Finalizing map…' : `Live embedding · epoch ${shownLiveFrame.epoch.toLocaleString()} / ${shownLiveFrame.total_epochs.toLocaleString()}`}
+            {ready && shownLiveFrame.epoch === shownLiveFrame.total_epochs ? 'Finalizing map…' : `Live embedding · epoch ${shownLiveFrame.epoch.toLocaleString()} / ${shownLiveFrame.total_epochs.toLocaleString()}`}
           </span>}
           {ready && view && inspectionMode === 'path' && run && !viewportBusy && <PathOverlay plotRef={plotRef} path={activePath} shape={pathShape} width={pathWidth}
             drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathFocus(null); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}
           {ready && sizingAgreement && !coloringAgreement && !agreementColorValues && !viewportBusy &&
             <span className="viewport-transition-status" role="status">{activeAgreementColors?.status === 'error' ? `Agreement sizing unavailable: ${activeAgreementColors.message}` : `Calculating agreement sizes… ${Math.round(100*(activeAgreementColors?.progress ?? 0))}%`}</span>}
-          {ready && viewportBusy && !shownLiveFrame && <span className="viewport-transition-status" role="status">{mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
+          {ready && viewportBusy && !shownLiveFrame && <span className="viewport-transition-status" role="status">{finalizingPreview ? 'Preparing map transitions…' : mapMotion === 'animating' ? 'Animating transition · 3 seconds' : mapMotion === 'loading' ? 'Loading the next map…' : 'Refitting viewport · keeping current map'}</span>}
         </div>
         <div className="panel-footer global-legend-footer" aria-label={coloringAgreement ? "Agreement color legend" : coloringClusters ? "Cluster color legend" : "Class color legend"}>
           {coloringAgreement && <div className="class-legend agreement-color-legend" role="status">

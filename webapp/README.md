@@ -409,10 +409,15 @@ behavior.
 ### Live fit preview
 
 When creating a map, the Global view shows the current full-resolution
-embedding after epoch 20 and then after epochs 200, 400, 600, and so on.
+embedding at evenly spaced milestones, set by the Transitions slider (0–8,
+default 4). For example, four milestones in 2,000 epochs show epochs 500,
+1,000, 1,500, and 2,000. Zero shows only the final refined map.
 Subsequent checkpoints morph with the same three-second transition as saved
 maps (or update directly when reduced motion is enabled). Optimization does
-not wait for the browser. A slower client can skip older buffered checkpoints;
-a completed map always replaces the preview, including any local refinement.
+not wait for the browser. Remaining checkpoints replay in order after fitting;
+a completed map then replaces the preview, including any local refinement
+and resizing. An identical screen layout does not animate again. Transient
+frames are bounded in memory and expire after completion; huge maps or older
+checkpoints may be skipped to respect this bound.
 Previews are temporary and never become saved runs. Neighborhood inspection
 becomes available when the map finishes.

@@ -40,3 +40,13 @@ export function viewportTargets(traces: MapTrace[], points: MapPoint[], source: 
   })
   return result
 }
+
+/** Skip a redundant transition when every destination screen position is
+ * already effectively identical (including an equivalent uniform rescale).
+ * The authoritative target data and fitted bounds are still installed. */
+export function viewportHasMotion(frames: ReturnType<typeof viewportTargets>, bounds: MapBounds) {
+  const epsilonX = Math.abs(bounds.xmax - bounds.xmin) * 1e-6
+  const epsilonY = Math.abs(bounds.ymax - bounds.ymin) * 1e-6
+  return frames.some(frame => frame.found && frame.x.some((x, i) =>
+    Math.abs(frame.tx[i] - x) > epsilonX || Math.abs(frame.ty[i] - frame.y[i]) > epsilonY))
+}

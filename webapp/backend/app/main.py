@@ -40,7 +40,7 @@ from .graphviz_style import graphviz_source
 from .ingest import parse_upload
 from .intake_preview import inspect_upload, IMAGE
 from .local_refinement import refine_local_map
-from .live_embedding import LiveEmbeddings, preview_epochs
+from .live_embedding import DEFAULT_TRANSITIONS, MAX_TRANSITIONS, LiveEmbeddings, preview_epochs
 from .neighborhood_agreement import neighborhood_agreement, agreement_fractions
 from .viewport_alignment import align_viewport_coordinates
 from .store import Store
@@ -617,11 +617,13 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
             def report_snapshot(coordinates: np.ndarray, epoch: int, total: int) -> None:
                 _live_embeddings.publish(run_id, preview_generation, epoch, total, align_local(coordinates))
 
+            snapshots = preview_epochs(int(estimator_options.get("n_epochs", _EXPLORER_FIT_DEFAULTS["n_epochs"])),
+                                       settings.get("embedding_transitions", DEFAULT_TRANSITIONS))
             estimator.set_params(**{
                 "progress_callback": report_optimization,
                 "mst_progress_callback": report_mst,
-                "embedding_snapshot_callback": report_snapshot,
-                "embedding_snapshot_epochs": preview_epochs(int(estimator_options.get("n_epochs", _EXPLORER_FIT_DEFAULTS["n_epochs"]))),
+                "embedding_snapshot_callback": report_snapshot if snapshots else None,
+                "embedding_snapshot_epochs": snapshots,
             })
             coordinates = estimator.fit_transform(features, y=y) if y is not None else estimator.fit_transform(features)
         if local_refinement:
@@ -661,8 +663,9 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
     except Exception as exc:  # expose a concise job failure to the UI
         store.update_run(run_id, status="failed", stage="failed", error=f"{type(exc).__name__}: {exc}")
     finally:
-        _live_embeddings.finish(run_id, preview_generation)
-        if store.run(run_id)["status"] != "paused":
+        status = store.run(run_id)["status"]
+        _live_embeddings.finish(run_id, preview_generation, retain=status == "succeeded")
+        if status != "paused":
             with _run_controls_lock:
                 _run_controls.pop(run_id, None)
 
@@ -1383,6 +1386,9 @@ def create_run(
         raise HTTPException(404, "Dataset not found.")
     if len(store.items(dataset_id)) < 2:
         raise HTTPException(400, "At least two items are required to fit IMSTE.")
+    transitions = settings.get("embedding_transitions", DEFAULT_TRANSITIONS)
+    if type(transitions) is not int or not 0 <= transitions <= MAX_TRANSITIONS:
+        raise HTTPException(400, "Embedding transitions must be an integer from 0 to 8.")
     vectorizer_options = _validated_vectorizer(dataset, settings.get("vectorizer", {}))
     estimator_options = _fit_estimator_options(settings.get("estimator", {}), dataset["modality"])
     target_column = settings.get("target_column")
@@ -1464,6 +1470,7 @@ def create_run(
         "estimator": estimator_options,
         "target_column": target_column,
         "preprocess_id": preprocess_id,
+        "embedding_transitions": transitions,
     }
     run = store.create_run(dataset_id, run_settings, run_name)
     _run_control(run["id"])
@@ -1547,6 +1554,7 @@ def refit_viewport(run_id: str, body: dict[str, Any], background_tasks: Backgrou
         "estimator": estimator,
         "vectorizer": base.get("vectorizer", {}),
         "target_column": base.get("target_column"),
+        "embedding_transitions": base.get("embedding_transitions", DEFAULT_TRANSITIONS),
         "viewport_refit": {"source_run_id": run_id, "source_rows": source_rows, "rows": rows,
                            "bounds": bounds, "count": len(rows), "depth": depth,
                            "root_run_id": root_run_id, "root_bounds": root_bounds, "align_to_source": align_to_source},
@@ -1723,10 +1731,10 @@ def view_points(
 
 
 @app.get("/api/runs/{run_id}/preview")
-def preview_points(run_id: str, after_epoch: int = 0, generation: str | None = None) -> dict[str, Any] | None:
+def preview_points(run_id: str, after_epoch: int = 0, generation: str | None = None, replay: bool = False) -> dict[str, Any] | None:
     """Next available frame; saved-map endpoints remain completed-map only."""
     run = get_run(run_id)
-    if run["status"] not in {"queued", "running", "paused", "stopping"}:
+    if run["status"] not in {"queued", "running", "paused", "stopping"} and not (replay and run["status"] == "succeeded"):
         return None
     frame = _live_embeddings.next(run_id, after_epoch, generation)
     if frame is None:

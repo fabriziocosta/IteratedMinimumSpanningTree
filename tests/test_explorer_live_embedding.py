@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import pytest
+from fastapi import BackgroundTasks, HTTPException
 
 from imste import IteratedMinimumSpanningTreeEmbedder
 from webapp.backend.app.live_embedding import LiveEmbeddings, preview_epochs
@@ -14,9 +16,12 @@ from webapp.backend.app.store import Store
 
 class LiveEmbeddingTests(unittest.TestCase):
     def test_exact_checkpoint_cadence_and_independent_optimizer_copy(self):
-        self.assertEqual(preview_epochs(19), ())
-        self.assertEqual(preview_epochs(20), (20,))
-        self.assertEqual(preview_epochs(401), (20, 200, 400))
+        self.assertEqual(preview_epochs(2000, 0), ())
+        self.assertEqual(preview_epochs(2000), (500, 1000, 1500, 2000))
+        self.assertEqual(preview_epochs(401), (101, 201, 301, 401))
+        self.assertEqual(preview_epochs(2000, 1), (2000,))
+        self.assertEqual(preview_epochs(3, 8), (1, 2, 3))
+        self.assertEqual(preview_epochs(17, 8), (3, 5, 7, 9, 11, 13, 15, 17))
         x = np.random.default_rng(7).normal(size=(12, 4))
         options = dict(n_msts=1, n_epochs=401, n_levels=0, mst_method="prim", device="cpu",
                        negative_ratio=1, random_state=42)
@@ -34,7 +39,7 @@ class LiveEmbeddingTests(unittest.TestCase):
             **options, embedding_snapshot_callback=observe,
             embedding_snapshot_epochs=preview_epochs(401),
         ).fit_transform(x)
-        self.assertEqual([epoch for epoch, _ in frames], [20, 200, 400])
+        self.assertEqual([epoch for epoch, _ in frames], [101, 201, 301, 401])
         self.assertFalse(np.array_equal(frames[0][1], frames[1][1]))
         np.testing.assert_array_equal(result, baseline)
 
@@ -66,6 +71,29 @@ class LiveEmbeddingTests(unittest.TestCase):
         cache.finish("one", restarted)
         self.assertIsNone(cache.next("one", 0, None))
 
+    def test_completed_replay_retains_order_but_expires_and_respects_budget(self):
+        cache = LiveEmbeddings(max_frames=8, max_bytes=96, retention_seconds=10)
+        coords = np.zeros((2, 2), dtype=np.float32)
+        with patch("webapp.backend.app.live_embedding.monotonic", return_value=100):
+            g = cache.begin("first")
+            for epoch in (5, 10, 15, 20):
+                cache.publish("first", g, epoch, 20, coords)
+            cache.finish("first", g, retain=True)
+            after = 0
+            for epoch in (5, 10, 15, 20):
+                frame = cache.next("first", after, g)
+                self.assertEqual(frame.epoch, epoch)
+                after = epoch
+            second = cache.begin("second")
+            for epoch in (10, 20, 30):
+                cache.publish("second", second, epoch, 30, coords)
+            cache.finish("second", second, retain=True)
+            # 64 + 48 bytes exceeds the shared 96-byte completed budget.
+            self.assertIsNone(cache.next("first", 0, g))
+            self.assertEqual(cache.next("second", 0, second).epoch, 10)
+        with patch("webapp.backend.app.live_embedding.monotonic", return_value=111):
+            self.assertIsNone(cache.next("second", 0, second))
+
     def test_explorer_endpoint_returns_points_without_saving_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp))
@@ -93,3 +121,63 @@ class LiveEmbeddingTests(unittest.TestCase):
                 self.assertFalse((store.run_dir(run_id) / "coordinates.npy").exists())
                 store.update_run(run_id, status="succeeded")
                 self.assertIsNone(main.preview_points(run_id))
+                self.assertEqual(main.preview_points(run_id, replay=True)["epoch"], 20)
+
+def test_real_create_map_observes_selected_milestones_and_zero(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    live = LiveEmbeddings()
+    monkeypatch.setattr(main, "_live_embeddings", live)
+    x = np.random.default_rng(9).normal(size=(32, 4))
+    dataset = store.create_dataset("Transitions", "tabular",
+                                   [{"id": str(i), "vector": row.tolist()} for i, row in enumerate(x)])
+    prep = main.start_preprocess(dataset["id"], BackgroundTasks(), {"vectorizer": {}})
+    main._run_preprocess(prep["id"])
+    settings = {
+        "preprocess_id": prep["id"],
+        "estimator": {"n_msts": 1, "n_epochs": 17, "n_levels": 0, "random_state": 42,
+                      "device": "cpu", "mst_method": "prim", "negative_ratio": 1},
+    }
+
+    for invalid in (True, -1, 9, 2.5, "4"):
+        with pytest.raises(HTTPException, match="Embedding transitions"):
+            main.create_run(dataset["id"], BackgroundTasks(), {**settings, "embedding_transitions": invalid})
+
+    events = []
+    publish = live.publish
+
+    def observe(run_id, generation, epoch, total, coordinates):
+        previous = events[-1] if events else 0
+        publish(run_id, generation, epoch, total, coordinates)
+        frame = main.preview_points(run_id, previous, generation)
+        assert frame["epoch"] == epoch
+        assert len(frame["points"]) == len(x)
+        assert store.run(run_id)["coordinate_path"] is None
+        events.append(epoch)
+
+    monkeypatch.setattr(live, "publish", observe)
+
+    def fit(transitions):
+        events.clear()
+        run = main.create_run(dataset["id"], BackgroundTasks(),
+                              {**settings, "embedding_transitions": transitions})
+        assert run["settings"]["embedding_transitions"] == transitions
+        assert "embedding_transitions" not in run["settings"]["estimator"]
+        main._run_fit(run["id"])
+        result = store.run(run["id"])
+        assert result["status"] == "succeeded", result["error"]
+        assert result["settings"]["local_refinement_result"]["applied"]
+        assert events == list(preview_epochs(17, transitions))
+        assert main.preview_points(run["id"]) is None
+        replayed = []
+        while True:
+            frame = main.preview_points(run["id"], replayed[-1] if replayed else 0,
+                                        live.next(run["id"], 0, None).generation if replayed else None,
+                                        replay=True)
+            if frame is None:
+                break
+            replayed.append(frame["epoch"])
+        assert replayed == list(preview_epochs(17, transitions))
+        return np.load(result["coordinate_path"])
+
+    np.testing.assert_array_equal(fit(8), fit(0))

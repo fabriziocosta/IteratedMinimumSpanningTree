@@ -19,6 +19,7 @@ export type ExplorerSession = {
   textColumn: string
   idColumn: string
   fitMode: 'fit' | 'tune'
+  embeddingTransitions: number
   tuningTask: 'classification' | 'regression'
   tuningScoring: string
   tuningSamples: number
@@ -111,6 +112,7 @@ export function loadExplorerSession(): ExplorerSession {
     textColumn: string(stored.textColumn, 'text'),
     idColumn: string(stored.idColumn, 'id'),
     fitMode: stored.fitMode === 'tune' ? 'tune' : 'fit',
+    embeddingTransitions: Math.round(number(stored.embeddingTransitions, 4, 0, 8)),
     tuningTask: stored.tuningTask === 'regression' ? 'regression' : 'classification',
     tuningScoring: string(stored.tuningScoring, 'accuracy'),
     tuningSamples,

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { easeViewport, fitViewportAspect, viewportTargets, VIEWPORT_TRANSITION_MS } from '../src/viewportTransition.ts'
+import { easeViewport, fitViewportAspect, viewportTargets, viewportHasMotion, VIEWPORT_TRANSITION_MS } from '../src/viewportTransition.ts'
 
 test('matches Semantic Studio cubic easing and timing', () => {
   assert.equal(VIEWPORT_TRANSITION_MS, 3000)
@@ -24,4 +24,14 @@ test('preserves IDs across changes in order and subsets', () => {
 test('equal scale axes expand without cropping', () => {
   assert.deepEqual(fitViewportAspect({xmin:0,xmax:4,ymin:0,ymax:4}, 800,400),
     {xmin:-2,xmax:6,ymin:0,ymax:4})
+})
+
+test('skips an identical or uniformly resized screen layout, but animates a changed layout', () => {
+  const source = {xmin:0,xmax:100,ymin:0,ymax:100}
+  const target = {xmin:0,xmax:10,ymin:0,ymax:10}
+  const traces = [{x:[20,70],y:[40,80],customdata:['a','b']}]
+  const unchanged = viewportTargets(traces, [{id:'a',x:2,y:4},{id:'b',x:7,y:8}], source, target)
+  assert.equal(viewportHasMotion(unchanged, source), false)
+  const changed = viewportTargets(traces, [{id:'a',x:2,y:4},{id:'b',x:6,y:8}], source, target)
+  assert.equal(viewportHasMotion(changed, source), true)
 })
