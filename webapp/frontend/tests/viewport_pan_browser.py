@@ -473,7 +473,7 @@ def check_label_agreement_colors(page, base, session):
     assert requests
     assert legend_a.get_attribute("aria-pressed") == "true"
     assert page.locator(".class-legend-item").filter(has_text="B").first.get_attribute("aria-pressed") == "false"
-    assert page.evaluate("""()=>{const root=document.querySelector('.global-plot .js-plotly-plot');return root.data.filter(t=>t.name==='A'||t.name==='B').every(t=>{const base=t.name==='A'?'#526fdd':'#e87967';return t.customdata.every((id,i)=>{const factor=.1+.9*[0,.5,1][Number(id)%3];const expected='#'+[1,3,5].map(j=>Math.round(parseInt(base.slice(j,j+2),16)*factor).toString(16).padStart(2,'0')).join('');return t.marker.color[i]===expected})})}""")
+    assert page.evaluate("""()=>{const root=document.querySelector('.global-plot .js-plotly-plot');return root.data.filter(t=>t.name==='A'||t.name==='B').every(t=>{const base=t.name==='A'?'#526fdd':'#e87967';return t.customdata.every((id,i)=>{const factor=[0,.5,1][Number(id)%3];const rgb=[1,3,5].map(j=>parseInt(base.slice(j,j+2),16));const light=(Math.max(...rgb)+Math.min(...rgb))/2;const expected='#'+rgb.map(c=>Math.round(light+factor*(c-light)).toString(16).padStart(2,'0')).join('');return t.marker.color[i]===expected})})}""")
     assert page.evaluate("""()=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='B').visible===false""")
     size_toggle = page.get_by_role("switch", name="Size by agreement", exact=True)
     size_toggle.check()
@@ -487,7 +487,7 @@ def check_label_agreement_colors(page, base, session):
     selector.select_option("@imste/label-agreement:label")
     page.wait_for_function("""()=>Array.isArray(document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.color)""")
     assert page.locator(".global-panel").evaluate("(el)=>el.scrollWidth<=el.clientWidth+2")
-    print("Label & agreement: exact brightness endpoints, pending base hues, persistent class filters, independent sizing and mobile fit.")
+    print("Label & agreement: exact saturation endpoints, pending base hues, persistent class filters, independent sizing and mobile fit.")
 
 
 

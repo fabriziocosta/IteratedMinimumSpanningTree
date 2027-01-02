@@ -1463,6 +1463,6 @@ main.explorer-shell { --header-offset: var(--header-height); }
 .explorer-views .selected-item-font-control input[type="range"] { flex:1; width:auto; min-width:0; }
 
 /* Combined label & agreement: preserve the class toggles below a compact
-   brightness scale, allowing the progress note to wrap on narrow screens. */
+   saturation scale, allowing the progress note to wrap on narrow screens. */
 .explorer-views .label-agreement-legend { width:100%; min-width:0; }
 .explorer-views .label-agreement-legend .agreement-color-legend { flex-wrap:wrap; white-space:normal; text-align:center; }

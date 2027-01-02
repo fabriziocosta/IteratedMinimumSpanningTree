@@ -26,28 +26,35 @@ test('all continuous agreement palettes increase in perceptual luminance',()=>{
  }
 })
 
-test('label agreement uses an exact linear RGB blend, preserving the palette endpoint', () => {
-  assert.equal(labelAgreementColor('#ff8040', 0), '#1a0d06')
-  assert.equal(labelAgreementColor('#ff8040', .5), '#8c4623')
+test('label agreement uses an linear HSL desaturation, preserving hue, lightness and the palette endpoint', () => {
+  assert.equal(labelAgreementColor('#ff8040', 0), '#a0a0a0')
+  assert.equal(labelAgreementColor('#ff8040', .5), '#cf9070')
   assert.equal(labelAgreementColor('#ff8040', 1), '#ff8040')
   for (const palette of Object.values(PALETTES)) {
     for (const base of palette.colors) {
-      const dark = labelAgreementColor(base, 0)
       const channels = text => text.slice(1).match(/../g).map(pair => parseInt(pair, 16))
-      assert.deepEqual(channels(dark), channels(base).map(channel => Math.round(.1 * channel)))
+      const original = channels(base)
+      const lightness = (Math.max(...original) + Math.min(...original)) / 2
+      assert.deepEqual(channels(labelAgreementColor(base, 0)), original.map(() => Math.round(lightness)))
+      for (const score of [.25, .5, .75]) {
+        const result = channels(labelAgreementColor(base, score))
+        assert.deepEqual(result, original.map(channel => Math.round(lightness + score * (channel - lightness))))
+        assert.ok(Math.abs((Math.max(...result) + Math.min(...result)) / 2 - lightness) <= .5)
+        assert.ok(Math.abs(Math.max(...result) - Math.min(...result) - score * (Math.max(...original) - Math.min(...original))) <= 1)
+      }
       assert.equal(labelAgreementColor(base, 1), base)
       assert.equal(labelAgreementColor(base, undefined), base)
       assert.equal(labelAgreementColor(base, null), base)
       assert.equal(labelAgreementColor(base, NaN), base)
     }
   }
-  assert.equal(labelAgreementColor('#ff8040', -1), '#1a0d06')
+  assert.equal(labelAgreementColor('#ff8040', -1), '#a0a0a0')
   assert.equal(labelAgreementColor('#ff8040', 2), '#ff8040')
 })
 
-test('point row mapping uses cached per-point agreement without darkening missing values', () => {
+test('point row mapping uses cached per-point agreement without desaturating missing values', () => {
   assert.deepEqual(labelAgreementColors('#ff8040', [2, 0, 1, 4, undefined, 0], [0, .5, 1]), [
-    '#ff8040', '#1a0d06', '#8c4623', '#ff8040', '#ff8040', '#1a0d06',
+    '#ff8040', '#a0a0a0', '#cf9070', '#ff8040', '#ff8040', '#a0a0a0',
   ])
   assert.equal(agreementHover(0), '0%')
   assert.equal(agreementHover(.5), '50%')

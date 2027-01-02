@@ -1657,7 +1657,7 @@ function App() {
             : { color: grouped || plotAppearance.palette !== 'explorer' ? paletteColor(mapPalette, index) : '#315486' }) },
       visible: !grouped || isCategoryVisible(group.name),
       ...((coloringLabelAgreement || sizingAgreement && !coloringAgreement) ? { text: group.ids.map((id,i) => agreementHover(agreementAt(id,group.rows[i]))) } : {}),
-      hovertemplate: coloringAgreement && agreementColorValues ? `Agreement (k=${activeAgreementColors?.k ?? 15}): %{marker.color:.0%}<br>ID: %{customdata}<extra></extra>` : grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}${coloringLabelAgreement || sizingAgreement && agreementColorValues ? '<br>Agreement: %{text}' : ''}<extra></extra>` : `ID: %{customdata}${sizingAgreement && agreementColorValues ? '<br>Agreement: %{text}' : ''}<extra></extra>`,
+      hovertemplate: coloringAgreement && agreementColorValues ? `Agreement (k=${activeAgreementColors?.k ?? 15}): %{marker.color:.0%}<br>ID: %{customdata}<extra></extra>` : grouped ? `${coloringClusters ? '' : `${colorColumn}: `}${group.name}<br>ID: %{customdata}${coloringLabelAgreement ? '<br>Agreement (saturation): %{text}' : sizingAgreement && agreementColorValues ? '<br>Agreement: %{text}' : ''}<extra></extra>` : `ID: %{customdata}${sizingAgreement && agreementColorValues ? '<br>Agreement: %{text}' : ''}<extra></extra>`,
       name: grouped ? group.name : 'Items', showlegend: false,
     }))
     // Move the largest class behind the others without changing its palette slot.
@@ -2610,7 +2610,7 @@ function App() {
               {categoryValues.length > CLASS_PALETTE.length ? <span>Choose a label column with no more than {CLASS_PALETTE.length} categories.</span>
                 : !groupedColors ? <span>Loading label colors…</span>
                 : activeAgreementColors?.status === 'error' ? <span title={activeAgreementColors.message}>Agreement unavailable; showing label colors.</span>
-                : agreementColorValues ? <><strong>Agreement · k={activeAgreementColors?.k ?? 15}</strong><span>0%</span><span className="agreement-color-ramp" style={{ background: `linear-gradient(to right,${labelAgreementColor('#808080', 0)},#808080)` }} /><span>100%</span></>
+                : agreementColorValues ? <><strong title="Agreement controls saturation, preserving each label’s lightness">Saturation · k={activeAgreementColors?.k ?? 15}</strong><span>0%</span><span className="agreement-color-ramp" title="Gray at 0% agreement; original label color at 100%" style={{ background: `linear-gradient(to right,${labelAgreementColor(mapPalette[0], 0)},${mapPalette[0]})` }} /><span>100%</span></>
                 : <span>Calculating agreement… {Math.round(100 * (activeAgreementColors?.progress ?? 0))}% · showing label colors</span>}
             </div>
             {groupedColors && <ClassLegend categories={categoryValues} palette={mapPalette} isVisible={isCategoryVisible}

@@ -72,13 +72,16 @@ export function agreementMarkerDiameter(fraction: number | undefined, contrast: 
   return scale * Math.min(28, Math.max(2.5, base * (.5 + agreement) ** contrast))
 }
 
-// Label hue is unchanged at full agreement; at zero only 10% of each RGB
-// channel remains. Unknown values deliberately retain their base label color.
+// Reduce HSL saturation linearly, preserving hue and lightness. Mixing each
+// RGB channel toward (max + min) / 2 is exactly this HSL operation before
+// rounding to 8-bit RGB. Unknown values retain their base label color.
 export function labelAgreementColor(base: string, fraction: number | null | undefined): string {
   if (typeof fraction !== 'number' || !Number.isFinite(fraction) || fraction >= 1) return base
   if (!/^#[0-9a-f]{6}$/i.test(base)) return base
-  const factor = .1 + .9 * Math.max(0, fraction)
-  return '#' + [1, 3, 5].map(offset => Math.round(parseInt(base.slice(offset, offset + 2), 16) * factor)
+  const channels = [1, 3, 5].map(offset => parseInt(base.slice(offset, offset + 2), 16))
+  const lightness = (Math.min(...channels) + Math.max(...channels)) / 2
+  const saturation = Math.max(0, fraction)
+  return '#' + channels.map(channel => Math.round(lightness + saturation * (channel - lightness))
     .toString(16).padStart(2, '0')).join('')
 }
 
