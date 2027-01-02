@@ -9,7 +9,7 @@ import { datasetChoices } from './datasetPicker'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Plot from 'react-plotly.js'
 import Plotly from 'plotly.js/dist/plotly'
-import { easeViewport, fitViewportAspect, viewportTargets, viewportHasMotion, VIEWPORT_TRANSITION_MS } from './viewportTransition'
+import { easeViewport, fitViewportAspect, viewportTargets, viewportHasMotion, resizeMilestones, interpolateBounds, VIEWPORT_TRANSITION_MS } from './viewportTransition'
 import type { Data, Layout } from 'plotly.js'
 import { VectorDetail, VectorThumbnail } from './VectorDetail'
 import { ServerCard } from './ServerCard'
@@ -46,8 +46,13 @@ const AGREEMENT_GROUPS: { category: AgreementCategory; label: string; color: str
 ]
 type Bounds = { xmin: number; xmax: number; ymin: number; ymax: number }
 type View = { visible_count: number; bounds: Bounds; points?: Point[] }
-type LiveView = View & { generation: string; epoch: number; total_epochs: number }
-type LiveFrame = Pick<LiveView, "generation" | "epoch" | "total_epochs"> & { runId: string }
+type LiveStage = "optimization" | "refinement" | "resizing"
+type LiveView = View & { generation: string; epoch: number; total_epochs: number; sequence: number; stage: LiveStage; step: number; stage_steps: number }
+type LiveFrame = Pick<LiveView, "generation" | "epoch" | "total_epochs" | "sequence" | "stage" | "step" | "stage_steps"> & { runId: string }
+function liveFrameFor(runId: string, frame: LiveView): LiveFrame {
+  return { runId, generation: frame.generation, epoch: frame.epoch, total_epochs: frame.total_epochs,
+    sequence: frame.sequence, stage: frame.stage, step: frame.step, stage_steps: frame.stage_steps }
+}
 type Item = { id: string; modality: string; text?: string; vector?: number[]; feature_names?: string[]; metadata?: Record<string, unknown>; asset_url?: string; graph_svg_url?: string; force_graph?: { directed?: boolean; nodes: { id: string; label?: string; node_type?: string; focal?: boolean }[]; edges: { source: string; target: string; label?: string }[] }; graph_view?: { directed?: boolean; nodes: { id: string; x: number; y: number; label?: string; metadata?: Record<string, unknown> }[]; edges: { source: string; target: string; label?: string }[] } }
 type Cell = { row: number; col: number; point?: Point; center?: boolean }
 type NeighborResponse = { center: { id: string; x: number; y: number; metadata?: Record<string, unknown>; cluster?: number; word_count?: number; item_size?: number }; neighbors: Point[]; legend_filtered?: boolean }
@@ -886,6 +891,33 @@ function App() {
     return destBounds
   }
 
+  // Final fit-to-view uses the real axes, not temporary point coordinates.
+  // This is much cheaper than restyling every point for an ordinary zoom.
+  const animateMapResize = async (target: Bounds, current: () => boolean) => {
+    const root = plotRef.current as PlotRoot | null
+    const source = actualViewport(root)
+    if (!root || !source) return
+    const apply = (bounds: Bounds) => Plotly.relayout(root, {
+      'xaxis.range': [bounds.xmin, bounds.xmax], 'yaxis.range': [bounds.ymin, bounds.ymax],
+    })
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (current()) await apply(target)
+      return
+    }
+    const started = performance.now()
+    await new Promise<void>((resolve, reject) => {
+      const tick = async (now: number) => {
+        if (!current() || plotRef.current !== root) { resolve(); return }
+        const progress = Math.min(1, (now - started) / VIEWPORT_TRANSITION_MS)
+        try {
+          await apply(interpolateBounds(source, target, easeViewport(progress)))
+          if (progress >= 1) resolve(); else requestAnimationFrame(tick)
+        } catch (error) { reject(error) }
+      }
+      requestAnimationFrame(tick)
+    })
+  }
+
   const transitionToMap = async (id: string, bounds: Bounds | null, sourceId: string, token: number) => {
     const current = () => transitionSequence.current === token && activeRunRef.current === sourceId
     if (!current()) return
@@ -1068,7 +1100,7 @@ function App() {
     const poll = async () => {
       try {
         const previous = liveFrameRef.current?.runId === id ? liveFrameRef.current : null
-        const params = new URLSearchParams({ after_epoch: String(previous?.epoch ?? 0) })
+        const params = new URLSearchParams({ after_frame: String(previous?.sequence ?? 0) })
         if (previous) params.set('generation', previous.generation)
         const target = await api<LiveView | null>(`/api/runs/${encodeURIComponent(id)}/preview?${params}`)
         if (!current()) return
@@ -1076,11 +1108,16 @@ function App() {
           let bounds = target.bounds
           if (previous && plotRef.current) {
             previewMorphing.current = true
-            try { bounds = await animateMapView(target, null, current) }
+            // Leave the last scientific checkpoint in the previous actual
+            // viewport so fit-to-view resizing can follow as its own stage.
+            const lastScientific = target.step === target.stage_steps &&
+              (target.stage === 'refinement' || run.settings.estimator.local_refinement !== true)
+            const preserved = lastScientific ? actualViewport(plotRef.current as PlotRoot) : null
+            try { bounds = await animateMapView(target, preserved, current) }
             finally { if (current()) previewMorphing.current = false }
           }
           if (!current()) return
-          const frame = { runId: id, epoch: target.epoch, total_epochs: target.total_epochs, generation: target.generation }
+          const frame = liveFrameFor(id, target)
           liveFrameRef.current = frame; setLiveFrame(frame); setView(target); setViewBounds(bounds)
           setPickedCount(target.visible_count); setLoading(false); setSelectedId(''); setSelectedPoint(null)
         }
@@ -1103,14 +1140,17 @@ function App() {
       try {
         while (current()) {
           const previous = liveFrameRef.current?.runId === id ? liveFrameRef.current : null
-          const params = new URLSearchParams({ after_epoch: String(previous?.epoch ?? 0), replay: 'true' })
+          const params = new URLSearchParams({ after_frame: String(previous?.sequence ?? 0), replay: 'true' })
           if (previous) params.set('generation', previous.generation)
           const frame = await api<LiveView | null>(`/api/runs/${encodeURIComponent(id)}/preview?${params}`)
           if (!current()) return
           if (!frame?.points?.length) break
-          const bounds = previous && plotRef.current ? await animateMapView(frame, null, current) : frame.bounds
+          const lastScientific = frame.step === frame.stage_steps &&
+            (frame.stage === 'refinement' || run.settings.estimator.local_refinement !== true)
+          const preserved = lastScientific ? actualViewport(plotRef.current as PlotRoot | null) : null
+          const bounds = previous && plotRef.current ? await animateMapView(frame, preserved, current) : frame.bounds
           if (!current()) return
-          const shown = { runId: id, epoch: frame.epoch, total_epochs: frame.total_epochs, generation: frame.generation }
+          const shown = liveFrameFor(id, frame)
           liveFrameRef.current = shown; setLiveFrame(shown); setView(frame); setViewBounds(bounds)
           setPickedCount(frame.visible_count)
           // Allow the Plotly React wrapper to install the exact checkpoint
@@ -1121,8 +1161,34 @@ function App() {
       if (!current()) return
       const target = await api<View>(`/api/runs/${encodeURIComponent(id)}/view?limit=1000000`)
       if (!current()) return
-      const bounds = liveFrameRef.current?.runId === id && plotRef.current
-        ? await animateMapView(target, null, current) : target.bounds
+      // Any post-optimizer repair is rendered at the current zoom first.
+      // Resize then interpolates the real current axes to the fitted final
+      // viewport, holding the authoritative coordinates constant throughout.
+      const previous = liveFrameRef.current?.runId === id ? liveFrameRef.current : null
+      const root = plotRef.current as PlotRoot | null
+      const source = previous ? actualViewport(root) : null
+      const size = root?._fullLayout?._size
+      const fitted = fitViewportAspect(target.bounds, size?.w ?? root?.clientWidth ?? 1, size?.h ?? root?.clientHeight ?? 1)
+      let bounds = source && root ? await animateMapView(target, source, current) : fitted
+      if (!current()) return
+      if (source && previous && root) {
+        setView(target); setViewBounds(bounds); setPickedCount(target.visible_count)
+        await new Promise(resolve => window.setTimeout(resolve, 200))
+        const milestones = resizeMilestones(bounds, fitted, run.settings.embedding_transitions ?? 4)
+        for (let i = 0; i < milestones.length; i++) {
+          if (!current()) return
+          const shown: LiveFrame = { ...previous, stage: 'resizing', step: i + 1, stage_steps: milestones.length }
+          liveFrameRef.current = shown; setLiveFrame(shown)
+          // Point data are fixed during resize; update only the real axes.
+          bounds = milestones[i]
+          try { await animateMapResize(bounds, current) }
+          catch { /* Still install the exact fitted bounds below. */ }
+          if (!current()) return
+          setViewBounds(bounds)
+          await new Promise(resolve => window.setTimeout(resolve, 200))
+        }
+      }
+      bounds = fitted
       if (!current()) return
       if ((target.points?.length ?? 0) <= 125000) remember(fullViewCache.current, id, target, 5)
       previewSession.current = null; previewMorphing.current = false
@@ -1996,7 +2062,7 @@ function App() {
     setPreprocess(saved || null)
     if (saved) setVectorizer(!saved.settings.method && saved.settings.model_name ? { ...saved.settings, method: 'embeddinggemma' } : saved.settings)
   }
-  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? run?.settings.tuning ? 'The map will appear when tuning finishes.' : (run.settings.embedding_transitions ?? 4) === 0 ? 'The map will appear when fitting and refinement finish.' : 'The live map will update at evenly spaced fit milestones.'
+  const mapStatus = localRefit && !ready ? busy ? 'Refitting the selected viewport in Plotly…' : run?.error || 'Viewport refit did not finish.' : ready ? (loading ? 'Loading map…' : 'Waiting for map data…') : busy ? run?.settings.tuning ? 'The map will appear when tuning finishes.' : (run.settings.embedding_transitions ?? 4) === 0 ? 'The map will appear when fitting and refinement finish.' : 'The live map will update during optimization, refinement and final resizing.'
       : !dataset ? 'Open a saved map or create a new one.'
       : !featuresReady ? 'Choose a feature representation and create your map.'
       : 'Fit IMSTE to create the 2D map.'
@@ -2341,10 +2407,10 @@ function App() {
             <output htmlFor="embedding-transitions" aria-live="polite">{embeddingTransitions}</output></div>
           <input id="embedding-transitions" type="range" min={0} max={8} step={1}
             value={embeddingTransitions} style={rangeStyle(embeddingTransitions, 0, 8)}
-            aria-valuetext={embeddingTransitions === 0 ? 'Final map only' : `${embeddingTransitions} optimization milestones`}
+            aria-valuetext={embeddingTransitions === 0 ? 'Final map only' : `${embeddingTransitions} milestones per stage`}
             disabled={workflowBusy || restoringPipelineConfiguration}
             onChange={event => setEmbeddingTransitions(event.currentTarget.valueAsNumber)} />
-          <div className="fit-emphasis-ends" aria-hidden="true"><span>Final only</span><span>8 milestones</span></div>
+          <div className="fit-emphasis-ends" aria-hidden="true"><span>Final only</span><span>8 per stage</span></div>
         </div>}
         <label className="field target-field"><span>Metadata target</span><select value={targetColumn} onChange={(e) => setTargetColumn(e.target.value)}><option value="">Unsupervised</option>{dataset.metadata_columns.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
         <details className="settings-disclosure basic-fit" id="imste-default-parameters">
@@ -2517,7 +2583,7 @@ function App() {
             style={{ width: '100%', height: '100%' }} useResizeHandler
           /> : <div className="empty-map"><div className="map-center">{mapStatus}</div></div>}
           {shownLiveFrame && <span className="viewport-transition-status live-epoch-label" role="status">
-            {ready && shownLiveFrame.epoch === shownLiveFrame.total_epochs ? 'Finalizing map…' : `Live embedding · epoch ${shownLiveFrame.epoch.toLocaleString()} / ${shownLiveFrame.total_epochs.toLocaleString()}`}
+            {shownLiveFrame.stage === 'optimization' ? 'Optimization' : shownLiveFrame.stage === 'refinement' ? 'Refinement' : 'Resizing'} · {shownLiveFrame.step} / {shownLiveFrame.stage_steps}
           </span>}
           {ready && view && inspectionMode === 'path' && run && !viewportBusy && <PathOverlay plotRef={plotRef} path={activePath} shape={pathShape} width={pathWidth}
             drawing={pathDrawing && !detailOpen} runId={run.id} onFinish={path => { setMapPath(path); setPathDrawing(false); setPathFocus(null); setPathError(null) }} onCancel={() => setPathDrawing(false)} />}

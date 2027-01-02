@@ -409,9 +409,13 @@ behavior.
 ### Live fit preview
 
 When creating a map, the Global view shows the current full-resolution
-embedding at evenly spaced milestones, set by the Transitions slider (0–8,
-default 4). For example, four milestones in 2,000 epochs show epochs 500,
-1,000, 1,500, and 2,000. Zero shows only the final refined map.
+embedding at evenly spaced milestones, set by the Transitions slider (0–8 per
+stage, default 4). For example, four milestones in 2,000 epochs show epochs
+500, 1,000, 1,500, and 2,000; local refinement shows four real OpenTSNE states
+near equally spaced iterations, including its exact result. Final resizing
+interpolates the actual current and fitted viewport bounds in four steps
+without changing coordinates. Absent stages or redundant motion are skipped.
+Zero shows only the final refined map.
 Subsequent checkpoints morph with the same three-second transition as saved
 maps (or update directly when reduced motion is enabled). Optimization does
 not wait for the browser. Remaining checkpoints replay in order after fitting;

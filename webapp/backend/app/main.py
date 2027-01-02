@@ -532,6 +532,7 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
 
         estimator_options = _without_retired_passes(settings.get("estimator", {}))
         local_refinement = estimator_options.pop("local_refinement", False)
+        transitions = settings.get("embedding_transitions", DEFAULT_TRANSITIONS)
         fit_end = 0.82 if local_refinement else 0.99
 
         def report_optimization(done: int, total: int) -> None:
@@ -614,11 +615,12 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
         else:
             estimator_options["progress_callback"] = report_optimization
             estimator_options["mst_progress_callback"] = report_mst
-            def report_snapshot(coordinates: np.ndarray, epoch: int, total: int) -> None:
-                _live_embeddings.publish(run_id, preview_generation, epoch, total, align_local(coordinates))
+            snapshots = preview_epochs(int(estimator_options.get("n_epochs", _EXPLORER_FIT_DEFAULTS["n_epochs"])), transitions)
+            snapshot_steps = {epoch: i + 1 for i, epoch in enumerate(snapshots)}
 
-            snapshots = preview_epochs(int(estimator_options.get("n_epochs", _EXPLORER_FIT_DEFAULTS["n_epochs"])),
-                                       settings.get("embedding_transitions", DEFAULT_TRANSITIONS))
+            def report_snapshot(coordinates: np.ndarray, epoch: int, total: int) -> None:
+                _live_embeddings.publish(run_id, preview_generation, epoch, total, align_local(coordinates),
+                                         step=snapshot_steps[epoch], stage_steps=len(snapshots))
             estimator.set_params(**{
                 "progress_callback": report_optimization,
                 "mst_progress_callback": report_mst,
@@ -636,7 +638,13 @@ def _run_fit(run_id: str, resume_after_restart: bool = False) -> None:
                 store.update_run(run_id, status="running", stage=stage, progress=progress)
 
             report_local("starting", 0.0)
-            refined = refine_local_map(features, coordinates, seed=estimator.random_state, report=report_local)
+            def report_refinement_snapshot(coordinates, epoch, total, step, stage_steps):
+                _live_embeddings.publish(run_id, preview_generation, epoch, total, align_local(coordinates),
+                                         stage="refinement", step=step, stage_steps=stage_steps)
+
+            refined = refine_local_map(features, coordinates, seed=estimator.random_state, report=report_local,
+                                       snapshot=report_refinement_snapshot if transitions and not tuning else None,
+                                       transitions=transitions)
             settings["local_refinement_result"] = {
                 "applied": refined is not None, "seconds": time.perf_counter() - started,
             }
@@ -1731,16 +1739,17 @@ def view_points(
 
 
 @app.get("/api/runs/{run_id}/preview")
-def preview_points(run_id: str, after_epoch: int = 0, generation: str | None = None, replay: bool = False) -> dict[str, Any] | None:
+def preview_points(run_id: str, after_epoch: int = 0, generation: str | None = None, replay: bool = False, after_frame: int | None = None) -> dict[str, Any] | None:
     """Next available frame; saved-map endpoints remain completed-map only."""
     run = get_run(run_id)
     if run["status"] not in {"queued", "running", "paused", "stopping"} and not (replay and run["status"] == "succeeded"):
         return None
-    frame = _live_embeddings.next(run_id, after_epoch, generation)
+    frame = _live_embeddings.next(run_id, after_epoch, generation, after_sequence=after_frame)
     if frame is None:
         return None
     return {**_view_points(run, frame.coordinates, limit=1_000_000, preview=True),
-            "generation": frame.generation, "epoch": frame.epoch, "total_epochs": frame.total}
+            "generation": frame.generation, "epoch": frame.epoch, "total_epochs": frame.total,
+            "sequence": frame.sequence, "stage": frame.stage, "step": frame.step, "stage_steps": frame.stage_steps}
 
 
 def _view_points(run, coords, *, xmin=None, xmax=None, ymin=None, ymax=None, limit=10_000, preview=False):

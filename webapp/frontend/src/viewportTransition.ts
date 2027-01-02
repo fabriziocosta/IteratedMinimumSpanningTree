@@ -50,3 +50,20 @@ export function viewportHasMotion(frames: ReturnType<typeof viewportTargets>, bo
   return frames.some(frame => frame.found && frame.x.some((x, i) =>
     Math.abs(frame.tx[i] - x) > epsilonX || Math.abs(frame.ty[i] - frame.y[i]) > epsilonY))
 }
+
+/** The actual final fit-to-view operation, split into equally spaced bounds.
+ * No coordinates are generated or changed. Equal bounds need no resize. */
+export function interpolateBounds(source: MapBounds, target: MapBounds, fraction: number): MapBounds {
+  if (fraction >= 1) return target
+  if (fraction <= 0) return source
+  const keys: (keyof MapBounds)[] = ['xmin', 'xmax', 'ymin', 'ymax']
+  return Object.fromEntries(keys.map(key => [key, source[key] + fraction * (target[key] - source[key])])) as MapBounds
+}
+
+export function resizeMilestones(source: MapBounds, target: MapBounds, steps: number): MapBounds[] {
+  const keys: (keyof MapBounds)[] = ['xmin', 'xmax', 'ymin', 'ymax']
+  const tolerance = 1e-6 * Math.max(source.xmax - source.xmin, source.ymax - source.ymin,
+    target.xmax - target.xmin, target.ymax - target.ymin)
+  if (steps <= 0 || keys.every(key => Math.abs(source[key] - target[key]) <= tolerance)) return []
+  return Array.from({ length: steps }, (_, i) => interpolateBounds(source, target, (i + 1) / steps))
+}

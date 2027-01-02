@@ -10,6 +10,7 @@ from fastapi import BackgroundTasks, HTTPException
 
 from imste import IteratedMinimumSpanningTreeEmbedder
 from webapp.backend.app.live_embedding import LiveEmbeddings, preview_epochs
+from webapp.backend.app.local_refinement import refinement_checkpoints
 from webapp.backend.app import main
 from webapp.backend.app.store import Store
 
@@ -144,21 +145,25 @@ def test_real_create_map_observes_selected_milestones_and_zero(tmp_path, monkeyp
             main.create_run(dataset["id"], BackgroundTasks(), {**settings, "embedding_transitions": invalid})
 
     events = []
+    published = []
     publish = live.publish
 
-    def observe(run_id, generation, epoch, total, coordinates):
-        previous = events[-1] if events else 0
-        publish(run_id, generation, epoch, total, coordinates)
-        frame = main.preview_points(run_id, previous, generation)
+    def observe(run_id, generation, epoch, total, coordinates, **kwargs):
+        previous = len(events)
+        publish(run_id, generation, epoch, total, coordinates, **kwargs)
+        frame = main.preview_points(run_id, generation=generation, after_frame=previous)
+        assert frame["sequence"] == previous + 1
         assert frame["epoch"] == epoch
         assert len(frame["points"]) == len(x)
         assert store.run(run_id)["coordinate_path"] is None
-        events.append(epoch)
+        events.append((frame["stage"], epoch, frame["step"], frame["stage_steps"]))
+        published.append(coordinates.copy())
 
     monkeypatch.setattr(live, "publish", observe)
 
     def fit(transitions):
         events.clear()
+        published.clear()
         run = main.create_run(dataset["id"], BackgroundTasks(),
                               {**settings, "embedding_transitions": transitions})
         assert run["settings"]["embedding_transitions"] == transitions
@@ -167,17 +172,39 @@ def test_real_create_map_observes_selected_milestones_and_zero(tmp_path, monkeyp
         result = store.run(run["id"])
         assert result["status"] == "succeeded", result["error"]
         assert result["settings"]["local_refinement_result"]["applied"]
-        assert events == list(preview_epochs(17, transitions))
+        expected = []
+        for stage, epochs in (("optimization", preview_epochs(17, transitions)),
+                              ("refinement", refinement_checkpoints(transitions))):
+            expected.extend((stage, epoch, i + 1, len(epochs)) for i, epoch in enumerate(epochs))
+        assert events == expected
+        if expected:
+            assert not np.array_equal(published[-2], published[-1])
+            np.testing.assert_array_equal(np.asarray(published[-1], dtype=np.float32),
+                                          np.load(result["coordinate_path"]))
         assert main.preview_points(run["id"]) is None
         replayed = []
         while True:
-            frame = main.preview_points(run["id"], replayed[-1] if replayed else 0,
-                                        live.next(run["id"], 0, None).generation if replayed else None,
-                                        replay=True)
+            frame = main.preview_points(run["id"], generation=live.next(run["id"], 0, None).generation if replayed else None,
+                                        replay=True, after_frame=len(replayed))
             if frame is None:
                 break
-            replayed.append(frame["epoch"])
-        assert replayed == list(preview_epochs(17, transitions))
+            replayed.append((frame["stage"], frame["epoch"], frame["step"], frame["stage_steps"]))
+        assert replayed == expected
         return np.load(result["coordinate_path"])
 
     np.testing.assert_array_equal(fit(8), fit(0))
+
+def test_checkpoint_cursor_spans_optimization_and_refinement_with_overlapping_epochs():
+    cache = LiveEmbeddings()
+    gen = cache.begin("multi")
+    coords = np.arange(6).reshape(3, 2)
+    cache.publish("multi", gen, 500, 1000, coords, step=1, stage_steps=2)
+    cache.publish("multi", gen, 1000, 1000, coords + 1, step=2, stage_steps=2)
+    cache.publish("multi", gen, 859, 1720, coords + 2, stage="refinement", step=1, stage_steps=2)
+    cache.publish("multi", gen, 1720, 1720, coords + 3, stage="refinement", step=2, stage_steps=2)
+    cache.finish("multi", gen, retain=True)
+    frames = [cache.next("multi", 0, gen, after_sequence=seq) for seq in range(4)]
+    assert [(f.stage, f.epoch) for f in frames] == [("optimization", 500), ("optimization", 1000),
+                                                   ("refinement", 859), ("refinement", 1720)]
+    assert [f.sequence for f in frames] == [1, 2, 3, 4]
+    assert cache.next("multi", 0, gen, after_sequence=4) is None

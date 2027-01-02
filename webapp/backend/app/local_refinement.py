@@ -5,6 +5,24 @@ from scipy import sparse
 from sklearn.neighbors import NearestNeighbors
 
 from imste.mst import iterated_graph_edges
+from .live_embedding import preview_epochs
+
+
+REFINEMENT_ITERATIONS = 1720
+
+def refinement_checkpoints(transitions):
+    """Nearest real OpenTSNE callback states, plus its exact returned result.
+
+    Callbacks run before the numbered gradient update, every 20 iterations.
+    Keeping that cadence avoids extra objective evaluations and changes to the
+    existing optimizer schedule.
+    """
+    milestones = preview_epochs(REFINEMENT_ITERATIONS, transitions)
+    if not milestones:
+        return ()
+    available = range(19, REFINEMENT_ITERATIONS, 20)
+    return tuple(min(available, key=lambda x: abs(x - step)) for step in milestones[:-1]) + (REFINEMENT_ITERATIONS,)
+
 
 
 def _neighbors(features, seed, jobs):
@@ -36,7 +54,7 @@ def _neighbors(features, seed, jobs):
     return ids.astype(np.int64, copy=False), distances.astype(np.float64, copy=False)
 
 
-def refine_local_map(features, coordinates, *, seed, report):
+def refine_local_map(features, coordinates, *, seed, report, snapshot=None, transitions=0):
     """Return refined coordinates or None if a 2D map has too little structure.
 
     Replays the screened hybrid schedule using the features and starting map
@@ -73,10 +91,17 @@ def refine_local_map(features, coordinates, *, seed, report):
     mix = affinity.PrecomputedAffinities(.8 * local + .2 * trees)
     del graph, ids, distances, trees, local
 
+    snapshots = refinement_checkpoints(transitions) if snapshot is not None else ()
+    step_by_epoch = {epoch: i + 1 for i, epoch in enumerate(snapshots)}
+
     def callback(offset):
         def progress(steps, _error, _embedding):
             done = offset + steps
-            report(f"{done:,} / 1,720 steps", .12 + .88 * done / 1720)
+            report(f"{done:,} / 1,720 steps", .12 + .88 * done / REFINEMENT_ITERATIONS)
+            # OpenTSNE reports immediately before applying this update.
+            actual = done - 1
+            if actual in step_by_epoch:
+                snapshot(np.asarray(_embedding).copy(), actual, REFINEMENT_ITERATIONS, step_by_epoch[actual], len(snapshots))
             return False
         return progress
 
@@ -95,4 +120,6 @@ def refine_local_map(features, coordinates, *, seed, report):
     result = np.asarray(opt)
     if not np.isfinite(result).all():
         raise ValueError("Local refinement returned non-finite coordinates. Turn it off to fit plain IMSTE.")
+    if snapshots:
+        snapshot(result.copy(), REFINEMENT_ITERATIONS, REFINEMENT_ITERATIONS, len(snapshots), len(snapshots))
     return result
