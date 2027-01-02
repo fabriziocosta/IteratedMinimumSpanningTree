@@ -449,11 +449,56 @@ def check_agreement_colors(page, base, session):
     print("Agreement colors: continuous 0–100 Plasma, fixed k=15, stable per-row colors across pan and mode changes.")
 
 
+def check_label_agreement_colors(page, base, session):
+    """Exercise the real color selector, Plotly markers, legend and shared cache."""
+    page.add_init_script("sessionStorage.setItem('imste-explorer-session-v1', " + json.dumps(session) + ")")
+    page.goto(base)
+    selector = page.get_by_role("combobox", name="Color by metadata")
+    selector.select_option("label")
+    page.wait_for_function("""()=>document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.name==='A'&&typeof t.marker?.color==='string')""")
+    legend_a = page.locator(".class-legend-item").filter(has_text="A").first
+    legend_a.click()
+    page.wait_for_function("""()=>document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.name==='B'&&t.visible===false)""")
+    requests = []
+    # Use the real server cache after a short simulated in-progress response.
+    def pending(route):
+        requests.append(route.request.url)
+        route.fulfill(json={"status":"running","progress":.25,"k":15,"metric":"euclidean"})
+    page.route("**/agreement-colors*", pending)
+    selector.select_option("@imste/label-agreement:label")
+    page.wait_for_function("document.querySelector('.agreement-color-legend')?.textContent.includes('25%')")
+    assert page.evaluate("""()=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.color==='#526fdd'""")
+    page.unroute("**/agreement-colors*", pending)
+    page.wait_for_function("""()=>document.querySelector('.global-plot .js-plotly-plot')?.data?.some(t=>t.name==='A'&&Array.isArray(t.marker?.color))""")
+    assert requests
+    assert legend_a.get_attribute("aria-pressed") == "true"
+    assert page.locator(".class-legend-item").filter(has_text="B").first.get_attribute("aria-pressed") == "false"
+    assert page.evaluate("""()=>{const root=document.querySelector('.global-plot .js-plotly-plot');return root.data.filter(t=>t.name==='A'||t.name==='B').every(t=>{const base=t.name==='A'?'#526fdd':'#e87967';return t.customdata.every((id,i)=>{const factor=.1+.9*[0,.5,1][Number(id)%3];const expected='#'+[1,3,5].map(j=>Math.round(parseInt(base.slice(j,j+2),16)*factor).toString(16).padStart(2,'0')).join('');return t.marker.color[i]===expected})})}""")
+    assert page.evaluate("""()=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='B').visible===false""")
+    size_toggle = page.get_by_role("switch", name="Size by agreement", exact=True)
+    size_toggle.check()
+    page.wait_for_function("""()=>document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.size instanceof Array""")
+    assert page.evaluate("""()=>Array.isArray(document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.color)""")
+    size_toggle.uncheck()
+    page.wait_for_function("""()=>typeof document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.size==='number'""")
+    selector.select_option("label")
+    page.wait_for_function("""()=>typeof document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.color==='string'""")
+    assert page.locator(".class-legend-item").filter(has_text="B").first.get_attribute("aria-pressed") == "false"
+    selector.select_option("@imste/label-agreement:label")
+    page.wait_for_function("""()=>Array.isArray(document.querySelector('.global-plot .js-plotly-plot').data.find(t=>t.name==='A').marker.color)""")
+    assert page.locator(".global-panel").evaluate("(el)=>el.scrollWidth<=el.clientWidth+2")
+    print("Label & agreement: exact brightness endpoints, pending base hues, persistent class filters, independent sizing and mobile fit.")
+
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="imste-pan-regression-") as workspace:
         env = {**os.environ, "IMSTE_WEBAPP_WORKSPACE": workspace}
         session = subprocess.check_output([BACKEND, "-c", SEED], cwd=ROOT, env=env, text=True).strip()
         color_session = subprocess.check_output([BACKEND,"-c",SEED.replace("np.save(fp, xy)","np.save(fp, xy[np.random.default_rng(5).permutation(len(xy))])")],cwd=ROOT,env=env,text=True).strip()
+        label_seed = SEED.replace("'vector': p.tolist()", "'vector': p.tolist(), 'metadata': {'label': 'A' if i%2==0 else 'B'}").replace(
+            'np.save(fp, xy)', 'np.save(fp, xy)\nnp.save(cp.parent / "agreement-k15-v1.npy", np.resize([0., .5, 1.], len(xy)))')
+        label_session = subprocess.check_output([BACKEND, "-c", label_seed], cwd=ROOT, env=env, text=True).strip()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -492,6 +537,10 @@ def main():
                     page=browser.new_page(viewport={"width":1440,"height":900})
                     check_agreement_colors(page, base, color_session)
                     page.close()
+                    for width in (1440, 390):
+                        page = browser.new_page(viewport={"width":width,"height":900})
+                        check_label_agreement_colors(page, base, label_session)
+                        page.close()
                     browser.close()
             finally:
                 server.terminate()

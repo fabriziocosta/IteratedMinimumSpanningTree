@@ -71,3 +71,46 @@ export function agreementMarkerDiameter(fraction: number | undefined, contrast: 
   const agreement = typeof fraction === 'number' && Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : .5
   return scale * Math.min(28, Math.max(2.5, base * (.5 + agreement) ** contrast))
 }
+
+// Label hue is unchanged at full agreement; at zero only 10% of each RGB
+// channel remains. Unknown values deliberately retain their base label color.
+export function labelAgreementColor(base: string, fraction: number | null | undefined): string {
+  if (typeof fraction !== 'number' || !Number.isFinite(fraction) || fraction >= 1) return base
+  if (!/^#[0-9a-f]{6}$/i.test(base)) return base
+  const factor = .1 + .9 * Math.max(0, fraction)
+  return '#' + [1, 3, 5].map(offset => Math.round(parseInt(base.slice(offset, offset + 2), 16) * factor)
+    .toString(16).padStart(2, '0')).join('')
+}
+
+// Store the mode with its concrete metadata label column in the existing
+// session color selection. All class-based filters still receive the plain
+// column name, not the virtual mode identifier.
+const LABEL_AGREEMENT_PREFIX = '@imste/label-agreement:'
+export function labelAgreementMode(column: string): string {
+  return column ? LABEL_AGREEMENT_PREFIX + column : ''
+}
+export function labelAgreementColumn(mode: string): string {
+  return mode.startsWith(LABEL_AGREEMENT_PREFIX) ? mode.slice(LABEL_AGREEMENT_PREFIX.length) : ''
+}
+export function resolveLabelAgreementColumn(mode: string, columns: string[], target: string, conventional: string): string {
+  return [labelAgreementColumn(mode), mode, target, conventional].find(column => column && columns.includes(column)) ?? ''
+}
+export function agreementHover(fraction: number | null | undefined): string {
+  return typeof fraction === 'number' && Number.isFinite(fraction)
+    ? `${Math.round(100 * Math.min(1, Math.max(0, fraction)))}%` : 'Unavailable'
+}
+
+// Agreement has only a handful of distinct fractions for a fixed k. Reuse
+// each shade within its class rather than converting RGB for every point.
+export function labelAgreementColors(base: string, rows: readonly (number | undefined)[], values: readonly number[]): string[] {
+  const shades = new Map<number, string>()
+  return rows.map(row => {
+    const score = row === undefined ? undefined : values[row]
+    if (typeof score !== 'number' || !Number.isFinite(score)) return base
+    const cached = shades.get(score)
+    if (cached !== undefined) return cached
+    const color = labelAgreementColor(base, score)
+    shades.set(score, color)
+    return color
+  })
+}

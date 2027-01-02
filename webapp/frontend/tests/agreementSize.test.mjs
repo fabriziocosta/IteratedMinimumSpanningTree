@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agreementMarkerDiameter, loadAppearance, AGREEMENT_PALETTES } from '../src/plotlyAppearance.ts'
+import { agreementMarkerDiameter, loadAppearance, AGREEMENT_PALETTES, PALETTES, labelAgreementColor, labelAgreementColors, labelAgreementMode, labelAgreementColumn, resolveLabelAgreementColumn, agreementHover } from '../src/plotlyAppearance.ts'
 
 test('agreement sizes are monotonic, zero stays visible, contrast zero gives uniform dots',()=>{
  for (const base of [5,8]) {
@@ -24,4 +24,44 @@ test('all continuous agreement palettes increase in perceptual luminance',()=>{
   const values=palette.colors.map(luminance)
   assert.ok(values.every((v,i)=>i===0||v>values[i-1]),palette.label)
  }
+})
+
+test('label agreement uses an exact linear RGB blend, preserving the palette endpoint', () => {
+  assert.equal(labelAgreementColor('#ff8040', 0), '#1a0d06')
+  assert.equal(labelAgreementColor('#ff8040', .5), '#8c4623')
+  assert.equal(labelAgreementColor('#ff8040', 1), '#ff8040')
+  for (const palette of Object.values(PALETTES)) {
+    for (const base of palette.colors) {
+      const dark = labelAgreementColor(base, 0)
+      const channels = text => text.slice(1).match(/../g).map(pair => parseInt(pair, 16))
+      assert.deepEqual(channels(dark), channels(base).map(channel => Math.round(.1 * channel)))
+      assert.equal(labelAgreementColor(base, 1), base)
+      assert.equal(labelAgreementColor(base, undefined), base)
+      assert.equal(labelAgreementColor(base, null), base)
+      assert.equal(labelAgreementColor(base, NaN), base)
+    }
+  }
+  assert.equal(labelAgreementColor('#ff8040', -1), '#1a0d06')
+  assert.equal(labelAgreementColor('#ff8040', 2), '#ff8040')
+})
+
+test('point row mapping uses cached per-point agreement without darkening missing values', () => {
+  assert.deepEqual(labelAgreementColors('#ff8040', [2, 0, 1, 4, undefined, 0], [0, .5, 1]), [
+    '#ff8040', '#1a0d06', '#8c4623', '#ff8040', '#ff8040', '#1a0d06',
+  ])
+  assert.equal(agreementHover(0), '0%')
+  assert.equal(agreementHover(.5), '50%')
+  assert.equal(agreementHover(undefined), 'Unavailable')
+})
+
+test('combined mode preserves a concrete label column for legend filters and session restore', () => {
+  const columns = ['label', 'custom', 'target']
+  const encoded = labelAgreementMode('custom')
+  assert.equal(labelAgreementColumn(encoded), 'custom')
+  assert.equal(resolveLabelAgreementColumn(encoded, columns, 'target', 'label'), 'custom')
+  assert.equal(resolveLabelAgreementColumn('label', columns, 'target', 'label'), 'label')
+  assert.equal(resolveLabelAgreementColumn('@imste/agreement', columns, 'target', 'label'), 'target')
+  assert.equal(resolveLabelAgreementColumn('@imste/agreement', columns, '', 'label'), 'label')
+  assert.equal(resolveLabelAgreementColumn('', ['name'], '', ''), '')
+  assert.equal(resolveLabelAgreementColumn(labelAgreementMode('label'), [], '', ''), '')
 })

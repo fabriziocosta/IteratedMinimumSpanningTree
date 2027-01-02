@@ -425,3 +425,15 @@ frames are bounded in memory and expire after completion; huge maps or older
 checkpoints may be skipped to respect this bound.
 Previews are temporary and never become saved runs. Neighborhood inspection
 becomes available when the map finishes.
+
+### Label & agreement colors
+
+On a completed map with original input features and a label column, choose
+**Color: label & agreement**. It uses the selected metadata label (or the
+configured/conventional label) and the same cached local-neighborhood agreement
+as continuous Agreement coloring. At 100% agreement the original label palette
+color is unchanged; at 0% only 10% of its RGB channels remain, with linear
+interpolation between. Unavailable or not-yet-calculated scores retain the
+base color rather than appearing falsely dark. The class legend, label
+visibility filters, categorical color palette, and independent Size by
+agreement control continue to work.
